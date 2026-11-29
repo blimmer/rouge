@@ -44,3 +44,8 @@ path = "tests/macros/component_test.rs"
 name = "web_card_test"
 path = "tests/web_card_test.rs"
 required-features = ["webview"]
+
+[[test]]
+name = "board_test"
+path = "tests/board_test.rs"
+required-features = ["webview"]

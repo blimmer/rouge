@@ -107,6 +107,10 @@ gloo-timers = { version = "0.4", features = ["futures"] }
 wasm-bindgen-test = "0.3"
 web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ClipboardEventInit", "DataTransfer", "History", "HtmlElement", "ImageData", "MouseEventInit", "PointerEventInit"] }
 
+[[example]]
+name = "board"
+required-features = ["webview"]
+
 [[test]]
 name = "platform_web_test"
 path = "tests/platform/web_test.rs"

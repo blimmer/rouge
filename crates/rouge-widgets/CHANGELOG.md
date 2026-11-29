@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - *(widgets)* `WebCard::bottom_dock` leaves the composer dock uncovered and in reach while a page is full screen
 - *(widgets)* `WebCard::footer` adds a bar below the page, and `WebCard::awake` keeps it interactive without focus
+- *(widgets)* `board(artboards)` lays out web pages on a canvas that pans, zooms and fits
 
 ## [0.7.0](https://github.com/jcarver989/rouge/compare/rouge-widgets-v0.6.0...rouge-widgets-v0.7.0) - 2026-11-28
 

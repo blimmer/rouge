@@ -2,6 +2,8 @@ mod action_bar;
 mod alert;
 mod avatar;
 mod badge;
+#[cfg(feature = "webview")]
+mod board;
 mod breadcrumb;
 mod chip;
 mod choice;
@@ -66,6 +68,8 @@ pub use action_bar::{ActionBar, action_bar};
 pub use alert::{Alert, alert};
 pub use avatar::{Avatar, AvatarGroup, avatar, avatar_group};
 pub use badge::badge;
+#[cfg(feature = "webview")]
+pub use board::{Artboard, Board, Camera, board};
 pub use breadcrumb::{Breadcrumb, breadcrumb};
 pub use chip::{Chip, chip, chip_row};
 pub use choice::{Radio, Toggle, radio, toggle};
