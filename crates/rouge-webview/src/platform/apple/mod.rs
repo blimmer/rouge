@@ -84,6 +84,10 @@ impl EnginePage for Page {
             command => self.web.run(command),
         }
     }
+
+    fn has_content_script(&self) -> bool {
+        self.web.has_content_script()
+    }
 }
 
 fn round(layer: &CALayer, corners: Corners) {

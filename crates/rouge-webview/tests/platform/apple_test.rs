@@ -16,7 +16,7 @@ mod harness;
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::documents::{ANNOUNCES, AWKWARD, ECHOES, echo};
+    use super::documents::{ANNOUNCES, AWKWARD, ECHOES, NOTES, SECRETIVE, assert_isolation, echo};
     use super::harness;
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
@@ -48,7 +48,7 @@ mod macos {
     pub(super) fn run() -> TestResult {
         let mtm = MainThreadMarker::new().ok_or("the engine test runs on the main thread")?;
         let _app = NSApplication::sharedApplication(mtm);
-        let tests: [(&str, Test); 4] = [
+        let tests: [(&str, Test); 6] = [
             (
                 "an_inline_page_runs_again_when_reloaded",
                 an_inline_page_runs_again_when_reloaded,
@@ -64,6 +64,14 @@ mod macos {
             (
                 "a_page_scaled_at_one_layout_size_is_never_resized",
                 a_page_scaled_at_one_layout_size_is_never_resized,
+            ),
+            (
+                "a_content_script_shares_the_document_but_not_the_page_globals",
+                a_content_script_shares_the_document_but_not_the_page_globals,
+            ),
+            (
+                "a_content_script_runs_where_the_page_forbids_scripts",
+                a_content_script_runs_where_the_page_forbids_scripts,
             ),
         ];
         for (name, test) in harness::selected(&tests) {
@@ -145,6 +153,34 @@ mod macos {
         Ok(())
     }
 
+    fn a_content_script_shares_the_document_but_not_the_page_globals(
+        mtm: MainThreadMarker,
+    ) -> TestResult {
+        let mut stage = Stage::with(mtm, WebViewOptions::default().content_script(NOTES))?;
+        stage
+            .page
+            .apply(PageCommand::Load(WebContent::html(SECRETIVE)));
+        let ready = stage.script_message();
+        let public = stage.message();
+        stage.page.apply(PageCommand::PostToScript(AWKWARD.into()));
+        assert_isolation(&public, &[ready, stage.script_message()]);
+        Ok(())
+    }
+
+    fn a_content_script_runs_where_the_page_forbids_scripts(mtm: MainThreadMarker) -> TestResult {
+        let mut stage = Stage::with(mtm, WebViewOptions::default().content_script(NOTES))?;
+        stage
+            .page
+            .apply(PageCommand::Load(WebContent::html(LOCKED)));
+        assert_eq!(stage.script_message(), "ready Locked undefined");
+        stage.page.apply(PageCommand::PostToScript("r".into()));
+        assert_eq!(stage.script_message(), "heard r");
+        Ok(())
+    }
+
+    const LOCKED: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">\
+                          <title>Locked</title>";
+
     struct Stage {
         page: Box<dyn EnginePage>,
         events: Receiver<WebViewEvent>,
@@ -152,10 +188,14 @@ mod macos {
 
     impl Stage {
         fn open(mtm: MainThreadMarker) -> Result<Self, Box<dyn Error>> {
+            Stage::with(mtm, WebViewOptions::default())
+        }
+
+        fn with(mtm: MainThreadMarker, options: WebViewOptions) -> Result<Self, Box<dyn Error>> {
             let (sender, events) = channel();
             let engine = SystemEngine(Host(NSView::new(mtm)));
             let page = engine.open(
-                WebViewOptions::default(),
+                options,
                 WebViewEvents::new(move |event| {
                     let _ = sender.send(event);
                 }),
@@ -164,10 +204,24 @@ mod macos {
         }
 
         fn message(&self) -> String {
+            self.next(|event| match event {
+                WebViewEvent::Message(text) => Some(text),
+                _ => None,
+            })
+        }
+
+        fn script_message(&self) -> String {
+            self.next(|event| match event {
+                WebViewEvent::ScriptMessage(text) => Some(text),
+                _ => None,
+            })
+        }
+
+        fn next<T>(&self, wanted: impl Fn(WebViewEvent) -> Option<T>) -> T {
             loop {
                 while let Ok(event) = self.events.try_recv() {
-                    if let WebViewEvent::Message(text) = event {
-                        return text;
+                    if let Some(found) = wanted(event) {
+                        return found;
                     }
                 }
                 NSRunLoop::currentRunLoop().runMode_beforeDate(

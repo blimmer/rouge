@@ -2,6 +2,7 @@
 mod java_page;
 
 use super::SystemEngine;
+use super::shared::bridge;
 use crate::content::WebContent;
 use crate::engine::{
     EnginePage, Layout, PageCommand, Placement, WebEngine, WebViewEvent, WebViewEvents,
@@ -94,6 +95,19 @@ impl JavaPageNativeInterface for JavaPageAPI {
         Ok(())
     }
 
+    fn on_script_message<'local>(
+        env: &mut Env<'local>,
+        _class: JClass<'local>,
+        peer: jlong,
+        message: JString<'local>,
+    ) -> JniResult<()> {
+        hear(
+            peer,
+            WebViewEvent::ScriptMessage(message.try_to_string(env)?),
+        );
+        Ok(())
+    }
+
     fn on_closed<'local>(
         _env: &mut Env<'local>,
         _class: JClass<'local>,
@@ -118,23 +132,38 @@ impl WebEngine for SystemEngine<AndroidApp> {
         options: WebViewOptions,
         events: WebViewEvents,
     ) -> Result<Box<dyn EnginePage>, WebViewError> {
-        let listener = Box::into_raw(Box::new(events));
         let opened = java(&self.0, |env, activity| {
             JavaPageAPI::get(env, &LoaderContext::FromObject(activity))?;
-            let page = JavaPage::new(env, activity, listener as jlong, options.inspectable)?;
-            env.new_global_ref(page)
-        });
-        match opened {
-            Ok(page) => Ok(Box::new(Page {
-                app: self.0.clone(),
-                java: Some(page),
-            })),
-            Err(error) => {
+            let scripted =
+                options.content_script.is_some() && JavaPage::supports_isolated_scripts(env)?;
+            let script = match &options.content_script {
+                Some(script) if scripted => env.new_string(bridge::android_source(script))?,
+                _ => JString::null(),
+            };
+            let listener = Box::into_raw(Box::new(events));
+            let page = JavaPage::new(
+                env,
+                activity,
+                listener as jlong,
+                options.inspectable,
+                &script,
+            )
+            .inspect_err(|_| {
                 // SAFETY: no Java page was made to receive this peer, so nothing else frees it.
                 drop(unsafe { Box::from_raw(listener) });
-                Err(WebViewError::Create(error.to_string()))
-            }
-        }
+            })?;
+            let global = env.new_global_ref(&page).inspect_err(|_| {
+                let _ = page.close(env);
+            })?;
+            Ok((global, scripted))
+        })
+        .map_err(|error| WebViewError::Create(error.to_string()))?;
+        let (page, scripted) = opened;
+        Ok(Box::new(Page {
+            app: self.0.clone(),
+            java: Some(page),
+            scripted,
+        }))
     }
 }
 
@@ -155,6 +184,7 @@ fn java<T>(
 struct Page {
     app: AndroidApp,
     java: Option<Global<JavaPage<'static>>>,
+    scripted: bool,
 }
 
 impl Page {
@@ -198,6 +228,13 @@ impl Page {
             java.place(env, interactive, placement.opacity, &placed, zoom, &radii)
         });
     }
+
+    fn post(&self, to_script: bool, message: String) {
+        self.call(|env, java| {
+            let message = env.new_string(message)?;
+            java.post(env, to_script, &message)
+        });
+    }
 }
 
 impl EnginePage for Page {
@@ -220,11 +257,13 @@ impl EnginePage for Page {
             PageCommand::Stop => self.call(|env, java| java.stop(env)),
             PageCommand::Back => self.call(|env, java| java.go_back(env)),
             PageCommand::Forward => self.call(|env, java| java.go_forward(env)),
-            PageCommand::Post(message) => self.call(|env, java| {
-                let message = env.new_string(message)?;
-                java.post(env, &message)
-            }),
+            PageCommand::Post(message) => self.post(false, message),
+            PageCommand::PostToScript(message) => self.post(true, message),
         }
+    }
+
+    fn has_content_script(&self) -> bool {
+        self.scripted
     }
 }
 

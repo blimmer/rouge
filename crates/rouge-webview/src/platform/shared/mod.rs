@@ -1,11 +1,16 @@
-cfg_select! {
-    any(target_os = "macos", target_os = "ios", target_os = "linux") => {
-        pub(super) mod document;
-        pub(super) mod inline;
-        pub(super) mod message_handler;
-    }
-    target_arch = "wasm32" => {
-        pub(super) mod document;
-    }
-    _ => {}
-}
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "macos"
+))]
+pub(super) mod bridge;
+#[cfg(any(
+    target_arch = "wasm32",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "macos"
+))]
+pub(super) mod document;
+#[cfg(any(target_os = "ios", target_os = "linux", target_os = "macos"))]
+pub(super) mod inline;

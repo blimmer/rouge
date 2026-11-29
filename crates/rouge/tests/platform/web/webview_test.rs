@@ -3,12 +3,14 @@
 mod support;
 
 use rouge::core::{Corners, Styled, div, focus_handle, view, window_handle};
-use rouge::webview::{WebContent, web_page, web_view};
+use rouge::webview::{
+    SystemEngine, WebContent, WebEngine, WebViewEvents, WebViewOptions, web_page, web_view,
+};
 use rouge::{App, WindowOptions};
 use support::{click, container, document, drawn, next_frame, until};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
-use web_sys::{Element, HtmlElement};
+use web_sys::{Element, HtmlCanvasElement, HtmlElement};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -91,5 +93,21 @@ async fn a_web_view_is_an_iframe_over_the_canvas_that_talks_to_the_app() -> Resu
     click(&canvas)?;
     until("the sleeping iframe", || clip.has_attribute("inert")).await?;
     assert_eq!(style.get_property_value("pointer-events")?, "none");
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+fn an_iframe_shows_the_page_without_its_content_script() -> Result<(), JsValue> {
+    let document = document()?;
+    let host = container(&document, "isolated-web-view-host")?;
+    let canvas: HtmlCanvasElement = document.create_element("canvas")?.dyn_into()?;
+    host.append_child(&canvas)?;
+    let options = WebViewOptions::default().content_script("rouge.post('ready');");
+    let page = SystemEngine(canvas)
+        .open(options, WebViewEvents::new(|_| {}))
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    assert!(!page.has_content_script());
+    drop(page);
+    host.remove();
     Ok(())
 }

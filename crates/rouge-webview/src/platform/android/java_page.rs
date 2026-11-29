@@ -3,7 +3,7 @@ use jni::bind_java_type;
 bind_java_type! {
     pub(super) JavaPage => rouge.webview.WebPage,
     constructors {
-        fn new(activity: android.app.Activity, peer: jlong, inspectable: bool),
+        fn new(activity: android.app.Activity, peer: jlong, inspectable: bool, script: JString),
     },
     methods {
         fn load_url(url: JString),
@@ -14,7 +14,8 @@ bind_java_type! {
         fn stop(),
         fn go_back(),
         fn go_forward(),
-        fn post(message: JString),
+        static fn supports_isolated_scripts() -> bool,
+        fn post(to_script: bool, message: JString),
         fn close(),
     },
     native_methods_export = false,
@@ -26,6 +27,7 @@ bind_java_type! {
         static fn on_history(peer: jlong, back: bool, forward: bool),
         static fn on_failed(peer: jlong, reason: JString),
         static fn on_message(peer: jlong, message: JString),
+        static fn on_script_message(peer: jlong, message: JString),
         static fn on_closed(peer: jlong),
     },
 }

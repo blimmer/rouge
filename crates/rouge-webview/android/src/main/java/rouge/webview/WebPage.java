@@ -15,6 +15,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import androidx.webkit.JavaScriptExecutionWorld;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
@@ -24,6 +25,8 @@ import java.util.Set;
 
 public final class WebPage {
     private static final String BRIDGE_NAME = "rougeBridge";
+    private static final String SCRIPT_BRIDGE = "rougeScript";
+    private static final String SCRIPT_WORLD = "rouge";
     private static final Set<String> ANY_ORIGIN = Collections.singleton("*");
     private static final char HELLO = 'h';
     private static final char MESSAGE = 'm';
@@ -44,6 +47,7 @@ public final class WebPage {
     private FrameLayout clip;
     private WebView web;
     private JavaScriptReplyProxy reply;
+    private JavaScriptReplyProxy scriptReply;
     private boolean interactive = true;
     private boolean closed;
 
@@ -61,12 +65,18 @@ public final class WebPage {
 
     private static native void onMessage(long peer, String message);
 
+    private static native void onScriptMessage(long peer, String message);
+
     private static native void onClosed(long peer);
 
-    public WebPage(Activity activity, long peer, boolean inspectable) {
+    public WebPage(Activity activity, long peer, boolean inspectable, String script) {
         this.activity = activity;
         this.peer = peer;
-        activity.runOnUiThread(() -> open(inspectable));
+        activity.runOnUiThread(() -> open(inspectable, script));
+    }
+
+    public static boolean supportsIsolatedScripts() {
+        return WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD);
     }
 
     public void loadUrl(String url) {
@@ -124,10 +134,11 @@ public final class WebPage {
         onUi(() -> web.goForward());
     }
 
-    public void post(String message) {
+    public void post(boolean toScript, String message) {
         onUi(() -> {
-            if (reply != null) {
-                reply.postMessage(message);
+            JavaScriptReplyProxy target = toScript ? scriptReply : reply;
+            if (target != null) {
+                target.postMessage(message);
             }
         });
     }
@@ -156,7 +167,7 @@ public final class WebPage {
         }
     }
 
-    private void open(boolean inspectable) {
+    private void open(boolean inspectable, String script) {
         WebView.setWebContentsDebuggingEnabled(inspectable);
         web = new WebView(activity);
         web.getSettings().setJavaScriptEnabled(true);
@@ -170,10 +181,14 @@ public final class WebPage {
         } else {
             Log.w("Rouge", "this WebView is too old to exchange messages with its page");
         }
+        if (script != null) {
+            installScript(script);
+        }
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (!closed) {
+                    scriptReply = null;
                     onLoading(peer, true);
                     onUrl(peer, text(url));
                 }
@@ -240,6 +255,22 @@ public final class WebPage {
         });
         clip.setVisibility(View.GONE);
         activity.addContentView(clip, new FrameLayout.LayoutParams(1, 1));
+    }
+
+    private void installScript(String source) {
+        JavaScriptExecutionWorld world = WebViewCompat.getExecutionWorld(web, SCRIPT_WORLD);
+        WebViewCompat.addWebMessageListener(web, SCRIPT_BRIDGE, ANY_ORIGIN, world,
+                (view, message, origin, mainFrame, proxy) -> {
+                    if (!closed && mainFrame && message.getType() == WebMessageCompat.TYPE_STRING) {
+                        String data = message.getData();
+                        if (data != null) {
+                            scriptReply = proxy;
+                            onScriptMessage(peer, data);
+                        }
+                    }
+                });
+        WebViewCompat.addJavaScriptOnEvent(
+                web, source, WebViewCompat.INJECTION_EVENT_DOCUMENT_END, ANY_ORIGIN, world);
     }
 
     private void heard(

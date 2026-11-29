@@ -16,7 +16,7 @@ mod harness;
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::documents::{ANNOUNCES, AWKWARD, ECHOES, echo};
+    use super::documents::{ANNOUNCES, AWKWARD, ECHOES, NOTES, SECRETIVE, assert_isolation, echo};
     use super::harness;
     use gdkx11::X11Window;
     use glib::object::Cast;
@@ -27,7 +27,9 @@ mod linux {
     use rouge_core::testing::{TestUi, TestUiBuilder};
     use rouge_core::{Styled, div, view};
     use rouge_reactive::{Runtime, Scope, Signal, signal};
-    use rouge_webview::{SystemEngine, WebContent, provide_web_engine, web_page, web_view};
+    use rouge_webview::{
+        SystemEngine, WebContent, WebViewOptions, provide_web_engine, web_page, web_view,
+    };
     use std::error::Error;
     use std::os::raw::c_ulong;
     use std::thread::sleep;
@@ -39,7 +41,7 @@ mod linux {
     const PATIENCE: Duration = Duration::from_secs(30);
 
     pub(super) fn run() -> TestResult {
-        let tests: [(&str, Test); 2] = [
+        let tests: [(&str, Test); 3] = [
             (
                 "pages_showing_the_same_html_each_reload_their_own_document",
                 pages_showing_the_same_html_each_reload_their_own_document,
@@ -47,6 +49,10 @@ mod linux {
             (
                 "a_posted_message_reaches_the_page_as_it_was_written",
                 a_posted_message_reaches_the_page_as_it_was_written,
+            ),
+            (
+                "a_content_script_shares_the_document_but_not_the_page_globals",
+                a_content_script_shares_the_document_but_not_the_page_globals,
             ),
         ];
         for (name, test) in harness::selected(&tests) {
@@ -101,6 +107,31 @@ mod linux {
         page.post_message(AWKWARD);
         until(&mut ui, || heard.with(Vec::len) == 2)?;
         assert_eq!(heard.get(), vec!["ready".to_owned(), echo()]);
+        Ok(())
+    }
+
+    fn a_content_script_shares_the_document_but_not_the_page_globals() -> TestResult {
+        let _rt = Runtime::new().enter();
+        let host = Host::open()?;
+        let public = signal(String::new());
+        let heard: Signal<Vec<String>> = signal(Vec::new());
+        let (mut ui, page) = TestUiBuilder::default().size(800.0, 600.0).build_with(|| {
+            provide_web_engine(SystemEngine(host));
+            let page = WebViewOptions::default()
+                .content_script(NOTES)
+                .open(WebContent::html(SECRETIVE))
+                .on_message(move |message: String| public.set(message))
+                .on_script_message(move |message: String| {
+                    heard.update(|heard| heard.push(message));
+                });
+            (view! { <web_view page w=200.0 h=100.0/> }, page)
+        });
+        until(&mut ui, || heard.with(Vec::len) == 1)?;
+        page.post_to_script(AWKWARD);
+        until(&mut ui, || {
+            heard.with(Vec::len) == 2 && !public.with(String::is_empty)
+        })?;
+        assert_isolation(&public.get(), &heard.get());
         Ok(())
     }
 

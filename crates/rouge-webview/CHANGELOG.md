@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- *(webview)* a page's `content_script` runs in an isolated world that shares the document but not the page's globals, and talks to the app over `on_script_message` and `post_to_script`; engines without isolated worlds show the page without it, which `WebPage::has_content_script()` reports
+
 ## [0.7.0](https://github.com/jcarver989/rouge/compare/rouge-webview-v0.6.0...rouge-webview-v0.7.0) - 2026-11-28
 
 ### Added

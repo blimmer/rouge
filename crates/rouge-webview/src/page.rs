@@ -39,7 +39,7 @@ impl PageState {
                 self.loading = false;
                 self.failure = Some(reason);
             }
-            WebViewEvent::Message(_) => {}
+            WebViewEvent::Message(_) | WebViewEvent::ScriptMessage(_) => {}
         }
     }
 }
@@ -75,6 +75,7 @@ impl WebViewOptions {
                 error,
                 content,
                 on_message: Callback::default(),
+                on_script_message: Callback::default(),
                 presentation: None,
             }),
             state: signal(PageState::default()),
@@ -107,6 +108,16 @@ impl WebPage {
         self
     }
 
+    pub fn has_content_script(self) -> bool {
+        self.with_inner(|inner| inner.native.has_content_script()) == Some(true)
+    }
+
+    pub fn on_script_message(self, on_message: impl Into<Callback<(String,)>>) -> Self {
+        let on_message = on_message.into();
+        self.with_inner(|inner| inner.on_script_message = on_message);
+        self
+    }
+
     pub fn load(self, content: WebContent) {
         self.with_inner(|inner| {
             if inner.content != content {
@@ -134,6 +145,10 @@ impl WebPage {
 
     pub fn post_message(self, message: impl Into<String>) {
         self.send(PageCommand::Post(message.into()));
+    }
+
+    pub fn post_to_script(self, message: impl Into<String>) {
+        self.send(PageCommand::PostToScript(message.into()));
     }
 
     pub(crate) fn attach(self, exclusive: bool, request: impl Fn() -> (Placement, Rect) + 'static) {
@@ -164,6 +179,11 @@ impl WebPage {
                     on_message.call(message);
                 }
             }
+            WebViewEvent::ScriptMessage(message) => {
+                if let Some(on_message) = self.with_inner(|inner| inner.on_script_message) {
+                    on_message.call(message);
+                }
+            }
             event => self.state.update(|state| state.record(event)),
         }
     }
@@ -178,6 +198,7 @@ struct Inner {
     error: Option<WebViewError>,
     content: WebContent,
     on_message: Callback<(String,)>,
+    on_script_message: Callback<(String,)>,
     presentation: Option<Presentation>,
 }
 

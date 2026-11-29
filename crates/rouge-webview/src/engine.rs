@@ -5,9 +5,17 @@ use rouge_reactive::provide_context;
 use std::rc::Rc;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WebViewOptions {
     pub inspectable: bool,
+    pub content_script: Option<String>,
+}
+
+impl WebViewOptions {
+    pub fn content_script(mut self, source: impl Into<String>) -> Self {
+        self.content_script = Some(source.into());
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,6 +140,7 @@ pub enum PageCommand {
     Back,
     Forward,
     Post(String),
+    PostToScript(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,6 +152,7 @@ pub enum WebViewEvent {
     History { back: bool, forward: bool },
     Failed(String),
     Message(String),
+    ScriptMessage(String),
 }
 
 #[derive(Clone)]
@@ -160,6 +170,10 @@ impl WebViewEvents {
 
 pub trait EnginePage {
     fn apply(&mut self, command: PageCommand);
+
+    fn has_content_script(&self) -> bool {
+        false
+    }
 }
 
 pub trait WebEngine: 'static {

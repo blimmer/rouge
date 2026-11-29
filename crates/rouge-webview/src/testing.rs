@@ -17,6 +17,7 @@ struct Opened {
 #[derive(Default)]
 struct State {
     failure: Option<WebViewError>,
+    without_scripts: bool,
     pages: Vec<Rc<Opened>>,
 }
 
@@ -38,6 +39,11 @@ impl FakeEngine {
         self
     }
 
+    pub fn without_content_scripts(self) -> Self {
+        self.0.borrow_mut().without_scripts = true;
+        self
+    }
+
     pub fn opened(&self) -> usize {
         self.0.borrow().pages.len()
     }
@@ -47,7 +53,7 @@ impl FakeEngine {
     }
 
     pub fn options(&self, page: usize) -> Option<WebViewOptions> {
-        self.page(page).map(|page| page.options)
+        self.page(page).map(|page| page.options.clone())
     }
 
     pub fn calls(&self, page: usize) -> Vec<PageCommand> {
@@ -104,6 +110,7 @@ impl WebEngine for FakeEngine {
         if let Some(error) = state.failure.clone() {
             return Err(error);
         }
+        let scripted = options.content_script.is_some() && !state.without_scripts;
         let page = Rc::new(Opened {
             options,
             events,
@@ -111,15 +118,19 @@ impl WebEngine for FakeEngine {
             closed: Cell::new(false),
         });
         state.pages.push(page.clone());
-        Ok(Box::new(FakePage(page)))
+        Ok(Box::new(FakePage(page, scripted)))
     }
 }
 
-struct FakePage(Rc<Opened>);
+struct FakePage(Rc<Opened>, bool);
 
 impl EnginePage for FakePage {
     fn apply(&mut self, command: PageCommand) {
         self.0.calls.borrow_mut().push(command);
+    }
+
+    fn has_content_script(&self) -> bool {
+        self.1
     }
 }
 

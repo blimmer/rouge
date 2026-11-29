@@ -1,7 +1,7 @@
 use super::wk_web_view::WebKitView;
 use crate::engine::{PageCommand, WebViewEvent, WebViewEvents, WebViewOptions};
+use crate::platform::shared::bridge::webkit;
 use crate::platform::shared::inline::{Inline, SCHEME};
-use crate::platform::shared::message_handler::{BRIDGE_NAME, BRIDGE_SCRIPT};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{
@@ -66,10 +66,17 @@ define_class!(
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn received(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
             // SAFETY: WebKit hands a live message on the main thread.
-            let body = unsafe { message.body() };
-            if let Ok(text) = body.downcast::<NSString>() {
-                self.ivars().send(WebViewEvent::Message(text.to_string()));
-            }
+            let (body, name) = unsafe { (message.body(), message.name()) };
+            let Ok(text) = body.downcast::<NSString>() else {
+                return;
+            };
+            let message = text.to_string();
+            let event = match name.to_string().as_str() {
+                webkit::PAGE_HANDLER => WebViewEvent::Message(message),
+                webkit::SCRIPT_HANDLER => WebViewEvent::ScriptMessage(message),
+                _ => return,
+            };
+            self.ivars().send(event);
         }
     }
 
@@ -180,6 +187,7 @@ pub(super) struct WebKit {
     observer: Retained<Observer>,
     controller: Retained<WKUserContentController>,
     inline: Retained<InlinePages>,
+    world: Option<Retained<WKContentWorld>>,
 }
 
 impl WebKit {
@@ -192,7 +200,7 @@ impl WebKit {
         let inline = InlinePages::new(mtm);
         // SAFETY: WebKit objects are created and configured on the main thread, with live
         // arguments of the types each selector declares.
-        let (configuration, controller) = unsafe {
+        let (configuration, controller, world) = unsafe {
             let configuration = WKWebViewConfiguration::new(mtm);
             configuration.setURLSchemeHandler_forURLScheme(
                 Some(ProtocolObject::from_ref(&*inline)),
@@ -201,16 +209,35 @@ impl WebKit {
             let controller = configuration.userContentController();
             let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
                 WKUserScript::alloc(mtm),
-                &NSString::from_str(BRIDGE_SCRIPT),
+                &NSString::from_str(webkit::PAGE_SOURCE),
                 WKUserScriptInjectionTime::AtDocumentStart,
                 true,
             );
             controller.addUserScript(&script);
             controller.addScriptMessageHandler_name(
                 ProtocolObject::from_ref(&*observer),
-                &NSString::from_str(BRIDGE_NAME),
+                &NSString::from_str(webkit::PAGE_HANDLER),
             );
-            (configuration, controller)
+            let world = options.content_script.map(|script| {
+                let world =
+                    WKContentWorld::worldWithName(&NSString::from_str(webkit::SCRIPT_WORLD), mtm);
+                controller.addScriptMessageHandler_contentWorld_name(
+                    ProtocolObject::from_ref(&*observer),
+                    &world,
+                    &NSString::from_str(webkit::SCRIPT_HANDLER),
+                );
+                controller.addUserScript(
+                    &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                        WKUserScript::alloc(mtm),
+                        &NSString::from_str(&webkit::content_source(&script)),
+                        WKUserScriptInjectionTime::AtDocumentEnd,
+                        true,
+                        &world,
+                    ),
+                );
+                world
+            });
+            (configuration, controller, world)
         };
         let view = WebKitView::init(WebKitView::alloc(mtm), CGRect::ZERO, &configuration);
         view.set_navigation_delegate(Some(&observer));
@@ -233,6 +260,7 @@ impl WebKit {
             observer,
             controller,
             inline,
+            world,
         }
     }
 
@@ -254,32 +282,41 @@ impl WebKit {
         self.load_url(&address)
     }
 
+    pub(super) fn has_content_script(&self) -> bool {
+        self.world.is_some()
+    }
+
     pub(super) fn run(&self, command: PageCommand) {
         match command {
             PageCommand::Reload => drop(self.view.reload()),
             PageCommand::Stop => self.view.stop_loading(),
             PageCommand::Back => drop(self.view.go_back()),
             PageCommand::Forward => drop(self.view.go_forward()),
-            PageCommand::Post(message) => self.post(&message),
+            PageCommand::Post(message) => {
+                // SAFETY: the page world is read on the main thread this view lives on.
+                let world = unsafe { WKContentWorld::pageWorld(self.view.mtm()) };
+                self.post(&world, webkit::DELIVER_PAGE, &message);
+            }
+            PageCommand::PostToScript(message) => {
+                if let Some(world) = &self.world {
+                    self.post(world, webkit::DELIVER_SCRIPT, &message);
+                }
+            }
             PageCommand::Load(_) | PageCommand::Place(_) => {}
         }
     }
-}
 
-impl WebKit {
-    fn post(&self, message: &str) {
+    fn post(&self, world: &WKContentWorld, body: &str, message: &str) {
         let message = NSString::from_str(message);
         let arguments = NSDictionary::<NSString, AnyObject>::from_slices(
             &[ns_string!("message")],
             &[message.as_ref()],
         );
-        // SAFETY: the page world is read on the main thread this view lives on.
-        let world = unsafe { WKContentWorld::pageWorld(self.view.mtm()) };
         self.view.call_async_java_script(
-            ns_string!("window.dispatchEvent(new MessageEvent('message',{data:message}))"),
+            &NSString::from_str(body),
             Some(&arguments),
             None,
-            &world,
+            world,
             None,
         );
     }
@@ -298,7 +335,14 @@ impl Drop for WebKit {
         // SAFETY: removes the handler added in `open`, on the main thread.
         unsafe {
             self.controller
-                .removeScriptMessageHandlerForName(&NSString::from_str(BRIDGE_NAME));
+                .removeScriptMessageHandlerForName(&NSString::from_str(webkit::PAGE_HANDLER));
+            if let Some(world) = &self.world {
+                self.controller
+                    .removeScriptMessageHandlerForName_contentWorld(
+                        &NSString::from_str(webkit::SCRIPT_HANDLER),
+                        world,
+                    );
+            }
         }
     }
 }

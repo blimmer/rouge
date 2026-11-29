@@ -195,7 +195,10 @@ impl EnginePage for Page {
                     let _ = Window::post_message(&window, &JsValue::from_str(&message), "*");
                 }
             }
-            PageCommand::Stop | PageCommand::Back | PageCommand::Forward => {}
+            PageCommand::PostToScript(_)
+            | PageCommand::Stop
+            | PageCommand::Back
+            | PageCommand::Forward => {}
         }
     }
 }

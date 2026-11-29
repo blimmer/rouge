@@ -16,7 +16,11 @@ const SITE: &str = "https://example.com/";
 fn a_web_view_is_placed_where_layout_puts_it_and_shows_its_content() -> TestResult {
     let _rt = Runtime::new().enter();
     let (engine, mut ui) = stage(|| {
-        let page = WebViewOptions { inspectable: true }.open(WebContent::url(SITE));
+        let page = WebViewOptions {
+            inspectable: true,
+            ..WebViewOptions::default()
+        }
+        .open(WebContent::url(SITE));
         view! {
             <div p=20.0>
                 <web_view page w=300.0 h=200.0 rounded={Corners::all(8.0)} test_id="page"
@@ -469,6 +473,39 @@ fn messages_from_the_page_reach_its_listener() -> TestResult {
 }
 
 #[test]
+fn a_content_script_hears_its_host_and_reaches_only_its_own_listener() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let (page_heard, script_heard): (Signal<Vec<String>>, Signal<Vec<String>>) =
+        (signal(Vec::new()), signal(Vec::new()));
+    let (engine, mut ui, page) = stage_with(move || {
+        let page = WebViewOptions::default()
+            .content_script("rouge.post('ready')")
+            .open(WebContent::url(SITE))
+            .on_message(move |message: String| page_heard.update(|heard| heard.push(message)))
+            .on_script_message(move |message: String| {
+                script_heard.update(|heard| heard.push(message));
+            });
+        (view! { <web_view page w=300.0 h=200.0/> }, page)
+    })?;
+    let options = engine.options(0).ok_or("options")?;
+    assert_eq!(
+        options.content_script.as_deref(),
+        Some("rouge.post('ready')")
+    );
+    assert!(page.has_content_script());
+    engine.emit(0, WebViewEvent::ScriptMessage("ready".into()));
+    ui.wait_for_idle()?;
+    assert_eq!(script_heard.get(), vec!["ready"]);
+    assert_eq!(page_heard.get(), Vec::<String>::new());
+    page.post_to_script("hello");
+    assert_eq!(
+        engine.calls(0).last(),
+        Some(&PageCommand::PostToScript("hello".into()))
+    );
+    Ok(())
+}
+
+#[test]
 fn a_window_without_a_web_view_shows_the_fallback() -> TestResult {
     let _rt = Runtime::new().enter();
     let engine = FakeEngine::new().failing(WebViewError::Unsupported);
@@ -484,6 +521,24 @@ fn a_window_without_a_web_view_shows_the_fallback() -> TestResult {
         ui.text_bounds("no system web view is available on this platform")
             .is_some()
     );
+    Ok(())
+}
+
+#[test]
+fn an_engine_without_isolated_worlds_shows_the_page_without_its_script() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let engine = FakeEngine::new().without_content_scripts();
+    let (mut ui, page) = TestUiBuilder::default()
+        .setup(engine.install())
+        .build_with(|| {
+            let page = WebViewOptions::default()
+                .content_script("rouge.post('hi')")
+                .open(WebContent::url(SITE));
+            (web_view(page), page)
+        });
+    ui.wait_for_idle()?;
+    assert_eq!((page.error(), engine.opened()), (None, 1));
+    assert!(!page.has_content_script());
     Ok(())
 }
 

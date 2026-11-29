@@ -1,6 +1,6 @@
 use super::SystemEngine;
+use super::shared::bridge::webkit;
 use super::shared::inline::{Inline, SCHEME};
-use super::shared::message_handler::{BRIDGE_NAME, BRIDGE_SCRIPT};
 use crate::content::WebContent;
 use crate::engine::{
     EnginePage, PageCommand, Placement, WebEngine, WebViewEvent, WebViewEvents, WebViewOptions,
@@ -119,6 +119,7 @@ struct Page {
     web: WebView,
     shown: Shown,
     visible: bool,
+    scripted: bool,
 }
 
 impl Page {
@@ -136,20 +137,42 @@ impl Page {
         let host = X11Window::foreign_new_for_display(&display, parent);
 
         let manager = UserContentManager::new();
-        manager.register_script_message_handler(BRIDGE_NAME);
+        manager.register_script_message_handler(webkit::PAGE_HANDLER);
         manager.add_script(&UserScript::new(
-            BRIDGE_SCRIPT,
+            webkit::PAGE_SOURCE,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::Start,
             &[],
             &[],
         ));
         let messages = events.clone();
-        manager.connect_script_message_received(Some(BRIDGE_NAME), move |_, result| {
+        manager.connect_script_message_received(Some(webkit::PAGE_HANDLER), move |_, result| {
             if let Some(value) = result.js_value() {
                 messages.send(WebViewEvent::Message(value.to_string()));
             }
         });
+        if let Some(script) = &options.content_script {
+            let (handler, world) = (webkit::SCRIPT_HANDLER, webkit::SCRIPT_WORLD);
+            if !manager.register_script_message_handler_in_world(handler, world) {
+                return Err(failed(
+                    "WebKit could not register an isolated message handler",
+                ));
+            }
+            manager.add_script(&UserScript::for_world(
+                &webkit::content_source(script),
+                UserContentInjectedFrames::TopFrame,
+                UserScriptInjectionTime::End,
+                world,
+                &[],
+                &[],
+            ));
+            let messages = events.clone();
+            manager.connect_script_message_received(Some(handler), move |_, result| {
+                if let Some(value) = result.js_value() {
+                    messages.send(WebViewEvent::ScriptMessage(value.to_string()));
+                }
+            });
+        }
         let shown = Shown::default();
         let web = WebView::builder()
             .web_context(&context(&shown))
@@ -178,6 +201,7 @@ impl Page {
             web,
             shown,
             visible: false,
+            scripted: options.content_script.is_some(),
         })
     }
 
@@ -293,6 +317,19 @@ impl Page {
         };
         self.surface.input_shape_combine_region(&hears, 0, 0);
     }
+
+    fn post(&self, world: Option<&str>, body: &str, message: &str) {
+        let arguments = VariantDict::new(None);
+        arguments.insert("message", message);
+        self.web.call_async_javascript_function(
+            body,
+            Some(&arguments.end()),
+            world,
+            None,
+            None::<&Cancellable>,
+            |_| {},
+        );
+    }
 }
 
 impl EnginePage for Page {
@@ -304,19 +341,15 @@ impl EnginePage for Page {
             PageCommand::Stop => self.web.stop_loading(),
             PageCommand::Back => self.web.go_back(),
             PageCommand::Forward => self.web.go_forward(),
-            PageCommand::Post(message) => {
-                let arguments = VariantDict::new(None);
-                arguments.insert("message", message);
-                self.web.call_async_javascript_function(
-                    "window.dispatchEvent(new MessageEvent('message',{data:message}))",
-                    Some(&arguments.end()),
-                    None,
-                    None,
-                    None::<&Cancellable>,
-                    |_| {},
-                );
+            PageCommand::Post(message) => self.post(None, webkit::DELIVER_PAGE, &message),
+            PageCommand::PostToScript(message) => {
+                self.post(Some(webkit::SCRIPT_WORLD), webkit::DELIVER_SCRIPT, &message);
             }
         }
+    }
+
+    fn has_content_script(&self) -> bool {
+        self.scripted
     }
 }
 

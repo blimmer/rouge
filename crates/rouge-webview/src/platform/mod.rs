@@ -8,6 +8,7 @@ cfg_select! {
     target_os = "android" => {
         #[allow(unsafe_code)]
         mod android;
+        mod shared;
     }
     target_os = "linux" => {
         mod linux;
