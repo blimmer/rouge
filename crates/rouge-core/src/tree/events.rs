@@ -1,7 +1,7 @@
 use super::layers::Slot;
 use super::{Element, ElementId, Interaction, Tree};
 use crate::event::{
-    Chord, Cursor, DragEvent, FileDropEvent, FocusEvent, ImeEvent, KeyEvent, Modifiers,
+    Chord, Cursor, DragEvent, FileDropEvent, FocusEvent, ImeEvent, KeyEvent, Modifiers, PinchEvent,
     PointerEvent, ScrollEvent,
 };
 use crate::keymap::Keymap;
@@ -30,6 +30,7 @@ pub(crate) enum On {
     Ime,
     Drag,
     Scroll,
+    Pinch,
     FileDrop,
 }
 
@@ -43,6 +44,7 @@ pub(crate) enum Event<'a> {
     Ime(&'a ImeEvent),
     Drag(&'a DragEvent),
     Scroll(&'a ScrollEvent),
+    Pinch(&'a PinchEvent),
     FileDrop(&'a FileDropEvent),
 }
 
@@ -52,6 +54,7 @@ impl Event<'_> {
             Event::Pointer(event) => event.stopped.get(),
             Event::Key(event) => event.stopped.get(),
             Event::Scroll(event) => event.stopped.get(),
+            Event::Pinch(event) => event.stopped.get(),
             Event::FileDrop(event) => event.stopped.get(),
             _ => false,
         }

@@ -3,7 +3,8 @@ use crate::clipboard::Clipboard;
 use crate::compositor::{Commit, CompositorEvent, LayerId};
 use crate::event::{
     Chord, Cursor, DragAxis, DragEvent, DragPhase, FileDropEvent, FileDropPhase, ImeEvent,
-    IntoChord, Key, KeyEvent, Modifiers, PointerButton, PointerEvent, ScrollEvent, TouchPhase,
+    IntoChord, Key, KeyEvent, Modifiers, PinchEvent, PointerButton, PointerEvent, ScrollEvent,
+    TouchPhase,
 };
 use crate::keymap::Keymap;
 use crate::motion::UiContext;
@@ -1085,6 +1086,18 @@ impl Ui {
         };
         self.refresh_pointer();
         handled
+    }
+
+    pub fn pinch(&mut self, scale: f32) -> bool {
+        let Some(position) = self.pointer.filter(|_| scale.is_finite() && scale > 0.0) else {
+            return false;
+        };
+        self.flush();
+        let listeners = self.tree.listeners(self.tree.hover_path(), On::Pinch);
+        let event = PinchEvent::new(position, scale);
+        self.emit(&listeners, Event::Pinch(&event));
+        self.refresh_pointer();
+        event.stopped.get()
     }
 
     pub fn scroll_drag(&mut self, delta: Point) {

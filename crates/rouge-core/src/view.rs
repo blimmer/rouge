@@ -5,7 +5,7 @@ use crate::clipboard::{ClipboardTarget, Pasted};
 use crate::compositor::{EffectSlot, MotionId, ScrollLinked, ScrollState};
 use crate::event::{
     Cursor, DragAxis, DragEvent, FileDropEvent, FocusEvent, ImeEvent, IntoChord, Key, KeyEvent,
-    Modifiers, PointerEvent, ScrollEvent,
+    Modifiers, PinchEvent, PointerEvent, ScrollEvent,
 };
 use crate::focus::FocusHandle;
 use crate::motion::{MotionOp, MotionProp};
@@ -519,6 +519,15 @@ impl Div {
     pub fn on_scroll(self, f: impl Fn(&ScrollEvent) + 'static) -> Self {
         self.listen(On::Scroll, move |event| {
             if let Event::Scroll(event) = *event {
+                f(event);
+            }
+        })
+    }
+
+    #[track_caller]
+    pub fn on_pinch(self, f: impl Fn(&PinchEvent) + 'static) -> Self {
+        self.listen(On::Pinch, move |event| {
+            if let Event::Pinch(event) = *event {
                 f(event);
             }
         })

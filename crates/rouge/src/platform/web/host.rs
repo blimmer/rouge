@@ -55,6 +55,7 @@ enum Source {
     Resolution,
 }
 
+const PINCH_PER_PIXEL: f64 = 0.01;
 const PAGE_EVENTS: &[&str] = &["resize", "scroll", "focus", "blur", "hashchange"];
 const DOCUMENT_EVENTS: &[&str] = &["visibilitychange"];
 const CANVAS_EVENTS: &[&str] = &[
@@ -747,9 +748,6 @@ impl Host {
     }
 
     fn wheel(&self, state: &mut State, event: &WheelEvent) {
-        if event.ctrl_key() {
-            return;
-        }
         let unit = match event.delta_mode() {
             WheelEvent::DOM_DELTA_LINE => f64::from(LINE_SCROLL),
             WheelEvent::DOM_DELTA_PAGE => self.rect().height(),
@@ -757,8 +755,15 @@ impl Host {
         };
         let ui = state.driver.ui();
         let position = self.local(event, ui);
-        let unit = unit / self.zoom(ui);
         ui.pointer_moved(position);
+        if event.ctrl_key() {
+            let scale = (-event.delta_y() * unit * PINCH_PER_PIXEL).exp() as f32;
+            if ui.pinch(scale) {
+                event.prevent_default();
+            }
+            return;
+        }
+        let unit = unit / self.zoom(ui);
         if ui.scroll(Point::new(
             (-event.delta_x() * unit) as f32,
             (-event.delta_y() * unit) as f32,

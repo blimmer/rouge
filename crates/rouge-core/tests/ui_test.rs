@@ -255,7 +255,7 @@ fn a_window_that_shrinks_and_grows_back_matches_one_drawn_fresh_at_that_size() -
 }
 
 #[test]
-fn clicks_and_scrolls_bubble_from_the_element_under_the_pointer_and_can_be_stopped() {
+fn clicks_scrolls_and_pinches_bubble_from_the_element_under_the_pointer_and_can_be_stopped() {
     let _rt = Runtime::new().enter();
     let log = signal(Vec::<(&'static str, f32)>::new());
     let mut ui = TestUi::new(|| {
@@ -263,6 +263,12 @@ fn clicks_and_scrolls_bubble_from_the_element_under_the_pointer_and_can_be_stopp
             div()
                 .on_click(move |e| {
                     log.update(|l| l.push((name, 0.0)));
+                    if stop {
+                        e.stop_propagation();
+                    }
+                })
+                .on_pinch(move |e| {
+                    log.update(|l| l.push((name, e.scale)));
                     if stop {
                         e.stop_propagation();
                     }
@@ -279,6 +285,7 @@ fn clicks_and_scrolls_bubble_from_the_element_under_the_pointer_and_can_be_stopp
             .size_full()
             .child(inner.child(layer("stopper", true).size(20.0)))
     });
+    assert!(!ui.pinch(1.5));
     ui.scroll(Point::new(0.0, -8.0));
     assert!(
         log.get_untracked().is_empty(),
@@ -287,20 +294,27 @@ fn clicks_and_scrolls_bubble_from_the_element_under_the_pointer_and_can_be_stopp
 
     ui.click(Point::new(50.0, 40.0));
     ui.scroll(Point::new(0.0, -8.0));
+    assert!(!ui.pinch(1.5));
     assert_eq!(
         log.get_untracked(),
         [
             ("inner", 0.0),
             ("outer", 0.0),
             ("inner", -8.0),
-            ("outer", -8.0)
+            ("outer", -8.0),
+            ("inner", 1.5),
+            ("outer", 1.5),
         ]
     );
 
     log.set(Vec::new());
     ui.click(Point::new(5.0, 5.0));
     ui.scroll(Point::new(0.0, 4.0));
-    assert_eq!(log.get_untracked(), [("stopper", 0.0), ("stopper", 4.0)]);
+    assert!(ui.pinch(0.5));
+    assert_eq!(
+        log.get_untracked(),
+        [("stopper", 0.0), ("stopper", 4.0), ("stopper", 0.5)]
+    );
 }
 
 #[test]

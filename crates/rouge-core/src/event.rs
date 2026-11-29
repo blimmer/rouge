@@ -362,6 +362,27 @@ impl ScrollEvent {
     }
 }
 
+#[derive(Debug)]
+pub struct PinchEvent {
+    pub position: Point,
+    pub scale: f32,
+    pub(crate) stopped: Cell<bool>,
+}
+
+impl PinchEvent {
+    pub(crate) fn new(position: Point, scale: f32) -> Self {
+        PinchEvent {
+            position,
+            scale,
+            stopped: Cell::new(false),
+        }
+    }
+
+    pub fn stop_propagation(&self) {
+        self.stopped.set(true);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TouchPhase {
     Start,

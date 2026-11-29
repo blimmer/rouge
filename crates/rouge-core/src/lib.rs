@@ -44,8 +44,8 @@ pub use control::{Each, IntoItems, Show, dynamic, each, overlay, show, switch};
 pub use editable::{Editable, editable};
 pub use event::{
     APPLE, Chord, ChordError, Cursor, DragAxis, DragEvent, DragPhase, FileDropEvent, FileDropPhase,
-    FocusEvent, ImeEvent, IntoChord, Key, KeyEvent, Modifiers, PointerButton, PointerEvent,
-    ScrollEvent, TouchPhase,
+    FocusEvent, ImeEvent, IntoChord, Key, KeyEvent, Modifiers, PinchEvent, PointerButton,
+    PointerEvent, ScrollEvent, TouchPhase,
 };
 pub use focus::{FocusHandle, focus_handle};
 pub use image::{Fit, Image, ImageLoadError, ImageSource, decode_image, image};

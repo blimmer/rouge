@@ -428,6 +428,9 @@ impl WindowState {
                 ui.pointer_moved(position);
             }
             WindowEvent::CursorLeft { .. } => ui.pointer_left(),
+            WindowEvent::PinchGesture { delta, .. } => {
+                ui.pinch(1.0 + delta as f32);
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,
