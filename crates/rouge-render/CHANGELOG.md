@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- *(render)* `Rect::around` splits a rect into the parts around a hole
+
 ## [0.7.0](https://github.com/jcarver989/rouge/compare/rouge-render-v0.6.0...rouge-render-v0.7.0) - 2026-11-28
 
 ### Added

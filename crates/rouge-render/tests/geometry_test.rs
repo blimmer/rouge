@@ -43,6 +43,25 @@ fn intersect_and_contains() {
     assert_eq!(a.intersect(&Rect::EVERYTHING), a);
 }
 
+#[test]
+fn the_rects_around_a_hole_cover_everything_else() {
+    let window = Rect::new(0.0, 0.0, 800.0, 600.0);
+    assert_eq!(
+        window.around(&Rect::new(200.0, 500.0, 600.0, 200.0)),
+        [
+            Rect::new(0.0, 0.0, 800.0, 500.0),
+            Rect::new(0.0, 500.0, 200.0, 100.0),
+            Rect::new(800.0, 500.0, 0.0, 100.0),
+            Rect::new(200.0, 600.0, 600.0, 0.0),
+        ]
+    );
+    let outside = Rect::new(900.0, 0.0, 10.0, 10.0);
+    assert_eq!(
+        window.around(&outside),
+        [window, Rect::ZERO, Rect::ZERO, Rect::ZERO]
+    );
+}
+
 fn near(a: Point, b: Point) -> bool {
     (a.x - b.x).abs() < 1e-4 && (a.y - b.y).abs() < 1e-4
 }

@@ -120,6 +120,26 @@ impl Rect {
         )
     }
 
+    pub fn around(&self, hole: &Rect) -> [Rect; 4] {
+        let hole = hole.intersect(self);
+        if hole.is_empty() {
+            return [*self, Rect::ZERO, Rect::ZERO, Rect::ZERO];
+        }
+        let (min, max, inner) = (self.origin, self.max(), hole.max());
+        [
+            Rect::from_min_max(min, Point::new(max.x, hole.origin.y)),
+            Rect::from_min_max(
+                Point::new(min.x, hole.origin.y),
+                Point::new(hole.origin.x, max.y),
+            ),
+            Rect::from_min_max(Point::new(inner.x, hole.origin.y), max),
+            Rect::from_min_max(
+                Point::new(hole.origin.x, inner.y),
+                Point::new(inner.x, max.y),
+            ),
+        ]
+    }
+
     pub fn translate(&self, by: Point) -> Rect {
         Rect {
             origin: self.origin + by,
