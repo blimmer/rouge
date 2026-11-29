@@ -620,7 +620,9 @@ impl Host {
         match (source, name) {
             (Source::Page, "resize" | "scroll") => self.invalidate_rect(),
             (Source::Page, "focus") => state.driver.ui().set_focused(true),
-            (Source::Page, "blur") => self.blur(state),
+            (Source::Page, "blur") if !self.document.has_focus().unwrap_or(false) => {
+                self.blur(state);
+            }
             (Source::Page, "hashchange") => state.driver.ui().set_route(route(&self.window)),
             (Source::Document, _) => self.visibility(state),
             (Source::Scheme, _) => state.driver.ui().set_appearance(appearance(&self.window)),

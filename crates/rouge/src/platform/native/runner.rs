@@ -235,6 +235,7 @@ impl Runner {
                 match command {
                     WindowCommand::Close => open = false,
                     WindowCommand::Quit => quit = true,
+                    WindowCommand::ClaimKeyboard => Current::claim_keyboard(&state.window),
                     command => window_command(&state.window, command),
                 }
             }

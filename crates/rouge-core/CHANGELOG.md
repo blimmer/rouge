@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- *(core)* `Div::on_pinch` hears trackpad and ctrl-wheel pinches (`Ui::pinch`)
+- *(core)* `Div::on_pinch` hears trackpad and ctrl-wheel pinches (`Ui::pinch`), and `focus_scope_with` lets a focus scope's Tab cycle reach a tracked region outside it
+- *(core)* [**breaking**] programmatic focus sends `WindowCommand::ClaimKeyboard` so a host can take the keyboard back from an embedded page
 
 ## [0.7.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.6.0...rouge-core-v0.7.0) - 2026-11-28
 

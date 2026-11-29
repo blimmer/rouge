@@ -3,6 +3,7 @@ use super::events::{Event, Listener, On};
 use super::{Element, ElementId, Interaction, Tree};
 use crate::event::FocusEvent;
 use crate::style::Dirty;
+use crate::window::{Sent, WindowCommand};
 use rouge_reactive::{Signal, batch};
 use std::rc::Rc;
 
@@ -128,6 +129,7 @@ impl Tree {
             return;
         };
         if focus {
+            self.queue.post(Sent::Window(WindowCommand::ClaimKeyboard));
             self.set_focus(Some(element), self.focus_visible);
         } else if self.focused == Some(element) {
             self.set_focus(None, false);
@@ -136,6 +138,7 @@ impl Tree {
 
     pub(crate) fn autofocus(&mut self, id: ElementId) {
         if self.is_focusable(id) && self.focused != Some(id) {
+            self.queue.post(Sent::Window(WindowCommand::ClaimKeyboard));
             self.restore.push((id, self.focused));
             self.set_focus(Some(id), self.focus_visible);
         }
@@ -251,8 +254,39 @@ impl Tree {
 
     fn tab_stops(&self) -> Vec<ElementId> {
         let scoped = |id: &ElementId| self.elements[*id].flags.focus_scope;
+        let extension = |id: ElementId| {
+            self.elements[id]
+                .extras()
+                .and_then(|extras| extras.focus_extension)
+        };
+        let tracked = |id: ElementId| {
+            self.elements[id]
+                .extras()
+                .and_then(|extras| extras.bounds_observer)
+        };
         let scope = if let Some(focused) = self.focused {
-            self.chain(focused).into_iter().rev().find(scoped)
+            let path = self.chain(focused);
+            let mut owner = path.iter().rev().find(|id| scoped(id)).copied();
+            for &id in path.iter().rev() {
+                if Some(id) == owner {
+                    break;
+                }
+                if let Some(region) = tracked(id)
+                    && let Some(overlay) = self.overlay
+                {
+                    let mut found = Vec::new();
+                    self.collect(
+                        overlay,
+                        &mut |scope| extension(scope) == Some(region),
+                        &mut found,
+                    );
+                    if let Some(scope) = found.pop() {
+                        owner = Some(scope);
+                        break;
+                    }
+                }
+            }
+            owner
         } else {
             let mut found = Vec::new();
             self.collect(self.root, &mut |id| scoped(&id), &mut found);
@@ -265,6 +299,19 @@ impl Tree {
                 .is_some_and(|focus| focus.tab_index >= 0)
         };
         self.collect(scope.unwrap_or(self.root), &mut |id| stop(id), &mut stops);
+        if let Some(region) = scope.and_then(extension)
+            && !region.get_untracked().is_empty()
+        {
+            let mut regions = Vec::new();
+            self.collect(
+                self.root,
+                &mut |id| tracked(id) == Some(region),
+                &mut regions,
+            );
+            for id in regions {
+                self.collect(id, &mut |id| stop(id), &mut stops);
+            }
+        }
         stops.sort_by_key(
             |id| match self.elements[*id].focus().map_or(0, |f| f.tab_index) {
                 0 => i32::MAX,

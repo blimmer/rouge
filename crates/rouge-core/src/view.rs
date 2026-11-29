@@ -702,6 +702,11 @@ impl Div {
         self
     }
 
+    pub fn focus_scope_with(mut self, tracked_region: Signal<Rect>) -> Self {
+        self.spec.extras().focus_extension = Some(tracked_region);
+        self.focus_scope()
+    }
+
     pub fn pass_through(mut self) -> Self {
         self.spec.flags.pass_through = true;
         self

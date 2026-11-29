@@ -256,6 +256,7 @@ pub enum WindowCommand {
     StartResize(ResizeEdge),
     Quit,
     Focus,
+    ClaimKeyboard,
     Menu(MenuItem),
 }
 

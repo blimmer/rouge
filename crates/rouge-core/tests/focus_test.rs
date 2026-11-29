@@ -3,7 +3,7 @@ use rouge_core::testing::{
 };
 use rouge_core::{
     Chord, ChordError, Color, Cursor, FocusHandle, ImeEvent, Key, KeyEvent, Modifiers, Point,
-    Styled, div, focus_handle, show,
+    Styled, WindowCommand, div, focus_handle, show,
 };
 use rouge_reactive::{Runtime, signal};
 use std::cell::RefCell;
@@ -210,6 +210,30 @@ fn focus_handles_focus_blur_and_report_events() {
 }
 
 #[test]
+fn focusing_from_code_asks_the_host_for_the_keyboard_but_tabbing_does_not() {
+    let _rt = Runtime::new().enter();
+    let (mut ui, handle) = TestUiBuilder::default().build_with(|| {
+        let handle = focus_handle();
+        let root = div()
+            .child(div().track_focus(handle))
+            .child(div().focusable());
+        (root, handle)
+    });
+    ui.key_down(KeyEvent::new(Key::Tab));
+    assert_eq!(claims(&mut ui), 0);
+    handle.focus();
+    ui.flush();
+    assert_eq!(claims(&mut ui), 1);
+    handle.focus();
+    ui.flush();
+    assert_eq!(
+        claims(&mut ui),
+        1,
+        "already focused here, but a native page may hold the keyboard"
+    );
+}
+
+#[test]
 fn autofocus_takes_focus_inside_a_scope_and_restores_it_when_removed() {
     let _rt = Runtime::new().enter();
     let open = signal(false);
@@ -340,6 +364,13 @@ fn ime_events_reach_the_focused_element_and_cursor_follows_hover() {
     assert!(ui.accepts_text());
     ui.ime(ImeEvent::Commit("日本".into()));
     assert_eq!(*committed.borrow(), "日本");
+}
+
+fn claims(ui: &mut TestUi) -> usize {
+    ui.take_window_commands()
+        .iter()
+        .filter(|command| matches!(command, WindowCommand::ClaimKeyboard))
+        .count()
 }
 
 fn focused(handles: &[FocusHandle]) -> Vec<bool> {

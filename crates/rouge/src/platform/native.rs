@@ -96,6 +96,8 @@ pub(crate) trait WinitPlatform: Platform + Sized {
 
     fn sync(_window: &Window, _ui: &mut Ui) {}
 
+    fn claim_keyboard(_window: &Window) {}
+
     fn menu_events(&mut self, _ui: Option<&mut Ui>) -> bool {
         false
     }
@@ -271,6 +273,7 @@ pub(crate) fn window_command(window: &Window, command: WindowCommand) {
         }
         WindowCommand::Close
         | WindowCommand::Quit
+        | WindowCommand::ClaimKeyboard
         | WindowCommand::Menu(_)
         | WindowCommand::Navigate(_) => {}
     }

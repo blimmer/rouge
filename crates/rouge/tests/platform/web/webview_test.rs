@@ -2,11 +2,10 @@
 
 mod support;
 
-use rouge::core::{Corners, Styled, div, view, window_handle};
-use rouge::reactive::signal;
+use rouge::core::{Corners, Styled, div, focus_handle, view, window_handle};
 use rouge::webview::{WebContent, web_page, web_view};
 use rouge::{App, WindowOptions};
-use support::{click, container, document, drawn, until};
+use support::{click, container, document, drawn, next_frame, until};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use web_sys::{Element, HtmlElement};
@@ -28,18 +27,18 @@ async fn a_web_view_is_an_iframe_over_the_canvas_that_talks_to_the_app() -> Resu
                 .title("web view")
                 .canvas("web-view-host"),
             || {
-                let awake = signal(false);
+                let focus = focus_handle();
                 let page = web_page(WebContent::html(PAGE));
                 page.on_message(move |message: String| {
                     if message == "ready" {
-                        awake.set(true);
+                        focus.focus();
                         page.post_message("hello");
                     }
                     window_handle().set_title(message);
                 });
                 view! {
-                    <div size_full p=10.0 on_click={move |_| awake.set(false)}>
-                        <web_view page interactive={move || awake.get()} page_zoom=0.5 w=120.0 h=60.0
+                    <div size_full p=10.0 track_focus=focus on_click={move |_| focus.blur()}>
+                        <web_view page interactive={move || focus.is_focused()} page_zoom=0.5 w=120.0 h=60.0
                              rounded={Corners::all(6.0)}/>
                     </div>
                 }
@@ -82,6 +81,12 @@ async fn a_web_view_is_an_iframe_over_the_canvas_that_talks_to_the_app() -> Resu
             .get_attribute("sandbox")
             .is_some_and(|sandbox| !sandbox.contains("allow-same-origin")),
         "inline HTML must not share the app's origin"
+    );
+    frame.focus()?;
+    next_frame().await?;
+    assert!(
+        !clip.has_attribute("inert"),
+        "moving focus into the page keeps it interactive"
     );
     click(&canvas)?;
     until("the sleeping iframe", || clip.has_attribute("inert")).await?;

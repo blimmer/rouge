@@ -7,7 +7,7 @@ use muda::{
     Menu as NativeMenu, MenuEvent, MenuId, MenuItem as NativeItem, PredefinedMenuItem, Submenu,
 };
 use objc2::{AnyThread, MainThreadMarker};
-use objc2_app_kit::{NSApplication, NSImage};
+use objc2_app_kit::{NSApplication, NSImage, NSView};
 use objc2_foundation::NSData;
 use rouge_core::{Chord, Clipboard, Key, Menu, MenuItem, Ui};
 use std::collections::HashMap;
@@ -23,7 +23,8 @@ use winit::event::KeyEvent;
 use winit::event_loop::EventLoopProxy;
 use winit::keyboard::Key as WinitKey;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::Icon;
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::{Icon, Window};
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -90,6 +91,28 @@ impl WinitPlatform for MacOs {
 
     fn menu_events(&mut self, ui: Option<&mut Ui>) -> bool {
         self.menus.dispatch(ui)
+    }
+
+    #[allow(unsafe_code)]
+    fn claim_keyboard(window: &Window) {
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            return;
+        };
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        let Some(native) = view.window() else {
+            return;
+        };
+        let held = native.firstResponder().is_some_and(|responder| {
+            responder
+                .downcast_ref::<NSView>()
+                .is_some_and(|held| held != view && held.isDescendantOf(view))
+        });
+        if held {
+            native.makeFirstResponder(Some(view));
+        }
     }
 }
 
