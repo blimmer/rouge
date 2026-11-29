@@ -9,13 +9,16 @@ use crate::typography::UiStyles;
 use crate::util::{TestId, by_touch, chrome};
 use rouge_core::{
     AnyView, BackdropBlur, BoxShadow, BuildCx, Color, Corners, Cursor, DelegateStyle, Div, Ease,
-    Edges, Fill, FocusHandle, Key, Motion, PaintRegion, Rect, Role, Size, StyleDelta, Styled,
-    Theme, Tween, View, access, component, div, focus_handle, motion, overlay, safe_area, show,
-    text, view,
+    Edges, Fill, FocusHandle, IntoProp, Key, Motion, PaintRegion, Prop, Rect, Role, Size,
+    StyleDelta, Styled, Theme, Tween, View, access, component, div, focus_handle, motion, overlay,
+    safe_area, show, text, view,
 };
 use rouge_reactive::{Callback, Signal, memo, signal, spawn};
 use rouge_webview::{WebPage, web_view};
 use std::f32::consts::PI;
+use std::rc::Rc;
+
+type Action = Rc<dyn Fn() -> AnyView>;
 
 pub struct WebCard {
     page: WebPage,
@@ -25,7 +28,10 @@ pub struct WebCard {
     page_size: Size,
     fill: bool,
     focus: Option<FocusHandle>,
-    actions: Vec<AnyView>,
+    actions: Vec<Action>,
+    footer: Option<Action>,
+    awake: Prop<bool>,
+    bottom_dock: Option<Signal<Rect>>,
     on_open: Callback,
     on_expand: Option<Callback>,
     test_id: Option<String>,
@@ -43,6 +49,9 @@ pub fn web_card(page: WebPage, #[prop(into)] name: String) -> WebCard {
         fill: false,
         focus: None,
         actions: Vec::new(),
+        footer: None,
+        awake: Prop::Static(false),
+        bottom_dock: None,
         on_open: Callback::default(),
         on_expand: None,
         test_id: None,
@@ -76,8 +85,23 @@ impl WebCard {
         self
     }
 
-    pub fn action(mut self, action: impl View) -> Self {
-        self.actions.push(action.into_any());
+    pub fn action<T: View>(mut self, action: impl Fn() -> T + 'static) -> Self {
+        self.actions.push(Rc::new(move || action().into_any()));
+        self
+    }
+
+    pub fn footer<T: View>(mut self, footer: impl Fn() -> T + 'static) -> Self {
+        self.footer = Some(Rc::new(move || footer().into_any()));
+        self
+    }
+
+    pub fn awake<T>(mut self, awake: impl IntoProp<bool, T>) -> Self {
+        self.awake = awake.into_prop();
+        self
+    }
+
+    pub fn bottom_dock(mut self, dock: Signal<Rect>) -> Self {
+        self.bottom_dock = Some(dock);
         self
     }
 
@@ -101,7 +125,10 @@ impl View for WebCard {
         let focus = on_expand
             .is_none()
             .then(|| self.focus.unwrap_or_else(focus_handle));
-        let awake = move || focus.is_some_and(|focus| focus.is_focused());
+        let held = self.awake;
+        let held = memo(move || held.get());
+        let focused = move || focus.is_some_and(|focus| focus.is_focused());
+        let awake = move || focused() || held.get();
         let unavailable = page.error().is_some();
         let hint = by_touch("Tap", "Click");
         let state = page.state();
@@ -111,7 +138,7 @@ impl View for WebCard {
                 Some(reason) => format!("Couldn't load: {reason}"),
                 None if state.loading => "Loading".to_owned(),
                 None if on_expand.is_some() => format!("{hint} to open"),
-                None if awake() => format!("{hint} outside to return"),
+                None if focused() => format!("{hint} outside to return"),
                 None => format!("{hint} to interact"),
             })
         };
@@ -130,8 +157,11 @@ impl View for WebCard {
             icon: self.icon,
             tag: self.tag,
             open: self.on_open,
+            actions: self.actions.into(),
+            footer: self.footer,
         };
-        let morph = on_expand.is_none().then(Morph::new);
+        let dock = self.bottom_dock;
+        let morph = on_expand.is_none().then(|| Morph::new(dock));
         let (expand, expand_label) = match (on_expand, morph) {
             (Some(callback), _) => (callback, "Expand"),
             (None, morph) => (
@@ -146,17 +176,18 @@ impl View for WebCard {
         let screen = morph
             .map(|morph| full_screen(header.clone(), card, status, morph, self.test_id.clone()));
         let status = view! { <text small muted truncate test_id?=self.test_id.part("status")>{status}</text> };
-        let mut actions = self.actions;
-        actions.push(view! {
+        let expand = view! {
             <icon_button icon=IconName::Maximize label=expand_label on_click=expand disabled=unavailable
                  test_id?=self.test_id.part("expand")/>
-        }.into_any());
-        let header = header.bar(Some(status.into_any()), actions, &self.test_id);
+        };
+        let bottom = if header.footer.is_some() { 0.0 } else { inner };
+        let foot = header.foot(self.test_id.part("footer"));
+        let header = header.bar(status, expand, &self.test_id);
         let corners = Corners {
             top_left: 0.0,
             top_right: 0.0,
-            bottom_right: inner,
-            bottom_left: inner,
+            bottom_right: bottom,
+            bottom_left: bottom,
         };
         let expands = on_expand.filter(|_| !unavailable);
         let viewport = view! {
@@ -189,12 +220,12 @@ impl View for WebCard {
 
         let theme = Theme::current();
         let ring = move || {
-            let alpha = if awake() { TINT_ALPHA / 2.0 } else { 0.0 };
+            let alpha = if focused() { TINT_ALPHA / 2.0 } else { 0.0 };
             let color = theme.resolve(Fill::Role(Role::Text)).with_alpha(alpha);
             BoxShadow::new(0.0, 0.0, 0.0, color).spread(3.0)
         };
         let border = move || {
-            if awake() {
+            if focused() {
                 Role::TextMuted
             } else {
                 Role::BorderSubtle
@@ -207,6 +238,7 @@ impl View for WebCard {
                  opacity={move || if lifted() { 0.0 } else { 1.0 }} test_id?=self.test_id>
                 {header}
                 {viewport}
+                {foot}
                 {screen}
             </div>
         };
@@ -221,10 +253,16 @@ struct Header {
     icon: IconName,
     tag: Option<String>,
     open: Callback,
+    actions: Rc<[Action]>,
+    footer: Option<Action>,
 }
 
 impl Header {
-    fn bar(&self, status: Option<AnyView>, actions: Vec<AnyView>, id: &impl TestId) -> Div {
+    fn foot(&self, id: Option<String>) -> Option<Div> {
+        self.footer.as_ref().map(|build| foot(build(), id))
+    }
+
+    fn bar(&self, status: impl View, toggle: impl View, id: &impl TestId) -> Div {
         let (page, open) = (self.page, self.open);
         let state = page.state();
         view! {
@@ -235,7 +273,8 @@ impl Header {
                 <show when={move || state.with(|state| state.loading)}>
                     <spinner size=ICON_SIZE_SMALL flex_none/>
                 </show>
-                {..actions}
+                {..self.actions.iter().map(|build| build()).collect::<Vec<_>>()}
+                {toggle}
                 <icon_button icon=IconName::RotateCw label="Reload" on_click={move || page.reload()}
                      disabled={page.error().is_some()} test_id?=id.part("reload")/>
                 {open.is_set().then(|| view! {
@@ -254,16 +293,18 @@ struct Morph {
     fade: Motion,
     turn: Signal<u64>,
     still: bool,
+    dock: Option<Signal<Rect>>,
 }
 
 impl Morph {
-    fn new() -> Self {
+    fn new(dock: Option<Signal<Rect>>) -> Self {
         Morph {
             shown: signal(false),
             grown: motion(0.0),
             fade: motion(1.0),
             turn: signal(0),
             still: MotionScale::current() == MotionScale::None,
+            dock,
         }
     }
 
@@ -319,6 +360,16 @@ impl Morph {
     }
 }
 
+fn foot(content: AnyView, id: Option<String>) -> Div {
+    view! {
+        <div flex flex_none items_center gap=Space::X2 min_h=FOOTER_HEIGHT border_t=HAIRLINE
+             border_color=Role::BorderSubtle px=Space::X3 small muted overflow_hidden
+             test_id?=id>
+            {content}
+        </div>
+    }
+}
+
 fn full_screen(
     header: Header,
     card: Signal<PaintRegion>,
@@ -326,18 +377,34 @@ fn full_screen(
     morph: Morph,
     id: Option<String>,
 ) -> impl View {
-    let (page, grown) = (header.page, morph.grown);
+    let (page, grown, dock) = (header.page, morph.grown, morph.dock);
     let leave = move || morph.collapse();
     let (insets, theme) = (safe_area(), Theme::current());
     let radius = UiStyle::current().radii.px(Radius::Floating);
     let (window, area) = (signal(Rect::ZERO), signal(Rect::ZERO));
     let progress = move || grown.value().clamp(0.0, 1.0);
+    let layout = memo(move || {
+        let bounds = window.get();
+        let dock = dock.map_or(Rect::ZERO, |dock| dock.get().intersect(&bounds));
+        let height = if dock.is_empty() {
+            bounds.size.height
+        } else {
+            dock.origin.y - bounds.origin.y
+        };
+        (
+            Rect {
+                size: Size::new(bounds.size.width, height),
+                ..bounds
+            },
+            bounds.around(&dock),
+        )
+    });
     let toward = move |from| {
-        let to = window.get();
-        if to.is_empty() {
+        let target = layout.get().0;
+        if window.get().is_empty() {
             from
         } else {
-            between(from, to, grown.value())
+            between(from, target, grown.value())
         }
     };
     let frame = memo(move || card.with(|region| toward(region.frame)));
@@ -376,9 +443,9 @@ fn full_screen(
                 </div>
             </div>
         };
-        let bar = header.bar(Some(status.into_any()), vec![swap.into_any()], &None);
+        let bar = header.bar(status, swap, &None);
         view! {
-                <div absolute inset=0.0 focus_scope autofocus tab_index=-1 track_bounds=window
+                <div absolute inset=0.0 pass_through focus_scope focus_scope_with?=dock autofocus tab_index=-1 track_bounds=window
                      role=access::Role::Dialog access_label={header.name.clone()}
                      on_key_down={move |event| {
                          if event.key == Key::Escape {
@@ -387,8 +454,15 @@ fn full_screen(
                          }
                      }}
                      test_id?=id.part("screen")>
-                    <div absolute inset=0.0 pass_through bg=Role::Scrim backdrop=BackdropBlur::new(SCRIM_BLUR)
-                         opacity=grown.map(SCRIM_RISES, [0.0, 1.0])/>
+                    {VEILS.into_iter().enumerate().map(|(index, fill)| {
+                        let at = move || layout.get().1[index];
+                        view! {
+                            <div absolute bg=fill backdrop=BackdropBlur::new(SCRIM_BLUR)
+                                 opacity=grown.map(SCRIM_RISES, [0.0, 1.0])
+                                 left={move || at().origin.x} top={move || at().origin.y}
+                                 w={move || at().size.width} h={move || at().size.height}/>
+                        }
+                    }).collect::<Vec<_>>()}
                     <div absolute rounded=corners bg=Role::Surface shadow=lift
                          left={move || clip.get().origin.x} top={move || clip.get().origin.y}
                          w={move || clip.get().size.width} h={move || clip.get().size.height}/>
@@ -409,6 +483,7 @@ fn full_screen(
                                      page_opacity={move || morph.fade.value()}
                                      access_label={header.name.clone()} test_id?=id.part("screen-page")/>
                             </div>
+                            {header.foot(id.part("screen-footer"))}
                         </div>
                     </div>
                 </div>
@@ -457,10 +532,12 @@ fn between(from: Rect, to: Rect, progress: f32) -> Rect {
     )
 }
 
+const FOOTER_HEIGHT: f32 = 34.0;
 const PAGE: Size = Size::new(960.0, 600.0);
 const LEAVES: [f32; 2] = [0.0, 0.3];
 const ENTERS: [f32; 2] = [0.3, 0.9];
 const SCRIM_RISES: [f32; 2] = [0.0, 0.5];
+const VEILS: [Role; 4] = [Role::Scrim, Role::Canvas, Role::Canvas, Role::Canvas];
 const SCRIM_BLUR: f32 = 8.0;
 const LIFT_Y: f32 = 12.0;
 const LIFT_BLUR: f32 = 36.0;

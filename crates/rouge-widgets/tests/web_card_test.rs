@@ -1,6 +1,6 @@
-use rouge_core::testing::{TestError, TestResult, TestUi};
+use rouge_core::testing::{TestError, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{
-    Corners, FocusHandle, InputKind, Rect, Styled, View, div, focus_handle, occlusions, view,
+    Corners, FocusHandle, InputKind, Rect, Styled, View, div, focus_handle, occlusions, text, view,
 };
 use rouge_reactive::{Runtime, memo, signal};
 use rouge_webview::testing::FakeEngine;
@@ -64,6 +64,39 @@ fn a_card_sleeps_until_it_is_clicked_and_sleeps_again_on_a_click_outside() -> Te
     ui.wait_for_idle()?;
     assert!(!focus.is_focused());
     assert!(!engine.placement(0).ok_or("asleep again")?.interactive);
+    Ok(())
+}
+
+#[test]
+fn an_awake_card_takes_pointer_input_while_focus_stays_elsewhere() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let engine = FakeEngine::new();
+    let annotating = signal(false);
+    let (mut ui, (focus, composer)) = host(&engine).build_with(move || {
+        let (focus, composer) = (focus_handle(), focus_handle());
+        let view = view! {
+            <div size_full flex col items_start>
+                <web_card page={pricing()} name="pricing.html" track_focus=focus
+                     awake={move || annotating.get()} w=480.0 test_id="card"/>
+                <div test_id="composer" track_focus=composer w=480.0 h=100.0/>
+            </div>
+        };
+        (view, (focus, composer))
+    });
+    ui.wait_for_idle()?;
+    composer.focus();
+    annotating.set(true);
+    ui.wait_for_idle()?;
+    assert!(engine.placement(0).ok_or("awake")?.interactive);
+    assert!(composer.is_focused() && !focus.is_focused());
+    assert_eq!(
+        ui.text_of("card-status").as_deref(),
+        Some("Click to interact"),
+        "only a focused card says how to leave it"
+    );
+    annotating.set(false);
+    ui.wait_for_idle()?;
+    assert!(!engine.placement(0).ok_or("asleep")?.interactive);
     Ok(())
 }
 
@@ -136,14 +169,14 @@ fn an_expandable_card_given_a_focus_handle_still_expands() -> TestResult {
     let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let expanded = signal(0);
-    let (mut ui, focus) = component_test().size(800.0, 600.0).setup(engine.install()).build_with(|| {
-            let focus = focus_handle();
-            let view = view! {
-                <web_card page={pricing()} name="pricing.html"
-                     on_expand={move || expanded.update(|count| *count += 1)} track_focus=focus w=480.0
-                     test_id="card"/>
-            };
-            (view, focus)
+    let (mut ui, focus) = host(&engine).build_with(|| {
+        let focus = focus_handle();
+        let view = view! {
+            <web_card page={pricing()} name="pricing.html"
+                 on_expand={move || expanded.update(|count| *count += 1)} track_focus=focus w=480.0
+                 test_id="card"/>
+        };
+        (view, focus)
     });
     ui.click_on("card-viewport")?;
     focus.focus();
@@ -213,17 +246,14 @@ fn the_page_fades_out_of_the_card_rides_a_growing_container_and_fades_in_full_sc
 {
     let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
-    let (mut ui, blocked) = component_test()
-        .size(800.0, 600.0)
-        .setup(engine.install())
-        .build_with(|| {
-            let view = view! {
-                <div absolute top=18.0 left=25.0 w=500.0 h=205.0 overflow_hidden>
-                    <web_card page={pricing()} name="pricing.html" ml=-20.0 w=480.0 test_id="card"/>
-                </div>
-            };
-            (view, memo(occlusions))
-        });
+    let (mut ui, blocked) = host(&engine).build_with(|| {
+        let view = view! {
+            <div absolute top=18.0 left=25.0 w=500.0 h=205.0 overflow_hidden>
+                <web_card page={pricing()} name="pricing.html" ml=-20.0 w=480.0 test_id="card"/>
+            </div>
+        };
+        (view, memo(occlusions))
+    });
     ui.wait_for_idle()?;
     let inline = engine.placement(0).ok_or("in the card")?;
     let card = ui.rect_of("card")?;
@@ -357,6 +387,134 @@ fn with_motion_off_the_page_is_full_screen_at_once() -> TestResult {
 }
 
 #[test]
+fn a_cards_actions_follow_its_page_full_screen() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let engine = FakeEngine::new();
+    let (built, noted) = (signal(0), signal(0));
+    let mut ui = stage(&engine, move || {
+        MotionScale::None.provide();
+        let note = move || {
+            let id = format!("note-{}", built.get_untracked());
+            built.update(|count| *count += 1);
+            view! { <div test_id=id w=24.0 h=24.0 on_click={move |_| noted.update(|count| *count += 1)}/> }
+        };
+        view! { <web_card page={pricing()} name="pricing.html" action=note w=480.0 test_id="card"/> }
+    })?;
+    ui.click_on("note-0")?;
+    ui.click_on("card-expand")?;
+    ui.advance_frames(1);
+    assert!(
+        ui.rect_of("note-1")?.origin.x > 480.0,
+        "in the header that spans the window"
+    );
+    ui.click_on("note-1")?;
+    ui.wait_for_idle()?;
+    assert_eq!(noted.get(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_footer_sits_below_the_page_in_the_card_and_full_screen() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let engine = FakeEngine::new();
+    let built = signal(0);
+    let mut ui = stage(&engine, move || {
+        MotionScale::None.provide();
+        let footer = move || {
+            built.update(|count| *count += 1);
+            text("2 comments")
+        };
+        view! { <web_card page={pricing()} name="pricing.html" footer=footer w=480.0 test_id="card"/> }
+    })?;
+    let (viewport, footer) = (ui.rect_of("card-viewport")?, ui.rect_of("card-footer")?);
+    assert_eq!(footer.origin.y, viewport.max().y, "right below the page");
+    assert!(footer.contains(ui.text_bounds("2 comments").ok_or("footer text")?.center()));
+    assert_eq!(
+        engine.placement(0).ok_or("placed")?.corners,
+        Corners::all(0.0),
+        "the footer has the card's bottom corners"
+    );
+    ui.click_on("card-expand")?;
+    ui.wait_for_idle()?;
+    let (page, footer) = (
+        engine.placement(0).ok_or("full screen")?.frame,
+        ui.rect_of("card-screen-footer")?,
+    );
+    assert_eq!((footer.origin.y, footer.max().y), (page.max().y, 600.0));
+    assert_eq!(
+        built.get(),
+        2,
+        "built for the card and the full-screen copy"
+    );
+    Ok(())
+}
+
+#[test]
+fn full_screen_covers_the_window_but_what_it_leaves_in_reach() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let engine = FakeEngine::new();
+    let (composed, sidebar) = (signal(0), signal(0));
+    let dock = signal(Rect::ZERO);
+    let composer_focused = signal(false);
+    let sidebar_focused = signal(false);
+    let mut ui = stage(&engine, move || {
+        MotionScale::None.provide();
+        view! {
+            <div size_full relative>
+                <div absolute left=0.0 top=0.0 w=200.0 h_full test_id="sidebar" focusable on_focus={move |_| sidebar_focused.set(true)}
+                     on_click={move |_| sidebar.update(|count| *count += 1)}/>
+                <div absolute left=200.0 top=20.0 w=600.0>
+                    <web_card page={pricing()} name="pricing.html" w=480.0 test_id="card"
+                              bottom_dock=dock/>
+                </div>
+                <div absolute left=200.0 bottom=0.0 w=600.0 h=100.0 test_id="composer" track_bounds=dock focusable on_focus={move |_| composer_focused.set(true)} on_blur={move |_| composer_focused.set(false)}
+                     on_click={move |_| composed.update(|count| *count += 1)}/>
+            </div>
+        }
+    })?;
+    ui.click_on("card-expand")?;
+    ui.wait_for_idle()?;
+    assert_eq!(
+        ui.rect_of("card-screen")?,
+        Rect::new(0.0, 0.0, 800.0, 600.0)
+    );
+    let above_the_composer = Rect::new(0.0, 0.0, 800.0, 500.0);
+    assert_eq!(
+        ui.rect_of("card-screen-container")?,
+        above_the_composer,
+        "over the sidebar too"
+    );
+    let page = engine.placement(0).ok_or("full screen")?.frame;
+    assert_eq!(
+        (page.origin.x, page.max().x, page.max().y),
+        (0.0, 800.0, 500.0),
+        "the page fills full screen and no more"
+    );
+    for _ in 0..8 {
+        assert!(ui.press("tab"));
+        if composer_focused.get() {
+            break;
+        }
+    }
+    assert!(composer_focused.get());
+    assert!(ui.press("shift-tab"));
+    assert!(!composer_focused.get());
+    assert!(ui.press("tab"));
+    assert!(composer_focused.get());
+    assert!(!sidebar_focused.get());
+    ui.click_at(100.0, 550.0);
+    ui.click_on("composer")?;
+    ui.wait_for_idle()?;
+    assert_eq!(
+        (composed.get(), sidebar.get()),
+        (1, 0),
+        "only the composer is in reach"
+    );
+    assert!(ui.bounds_of("card-screen").is_some(), "still full screen");
+    Ok(())
+}
+
+#[test]
 fn a_tooltip_beside_a_page_opens_clear_of_it() -> TestResult {
     let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
@@ -467,12 +625,16 @@ fn a_touch_card_asks_for_a_tap() -> TestResult {
     Ok(())
 }
 
+fn host(engine: &FakeEngine) -> TestUiBuilder {
+    component_test().size(800.0, 600.0).setup(engine.install())
+}
+
 fn pricing() -> WebPage {
     web_page(WebContent::html(PRICING_HTML))
 }
 
 fn card(engine: &FakeEngine) -> Result<(TestUi, FocusHandle), TestError> {
-    let (mut ui, focus) = component_test().size(800.0, 600.0).setup(engine.install()).build_with(|| {
+    let (mut ui, focus) = host(engine).build_with(|| {
         let focus = focus_handle();
         let view = view! {
             <div size_full flex col items_start>
@@ -487,10 +649,7 @@ fn card(engine: &FakeEngine) -> Result<(TestUi, FocusHandle), TestError> {
 }
 
 fn stage<T: View>(engine: &FakeEngine, root: impl FnOnce() -> T) -> Result<TestUi, TestError> {
-    let mut ui = component_test()
-        .size(800.0, 600.0)
-        .setup(engine.install())
-        .build(root);
+    let mut ui = host(engine).build(root);
     ui.wait_for_idle()?;
     Ok(ui)
 }

@@ -20,7 +20,7 @@ pub(crate) fn web_thread() -> impl View {
             {asked("Draft a pricing page with three plans and a monthly / yearly switch.")}
             {said("Here is a first pass. Click the page to try the switch; click outside it to come back to the thread.")}
             <web_card page=pricing name="pricing.html" icon=IconName::FileText tag="v3" test_id="pricing"
-                 action={view! {
+                 action={move || view! {
                      <icon_button icon=IconName::MessageCircle label="Send a note to the page".to_owned()
                           test_id="pricing-note"
                           on_click={move || pricing.post_message("Rouge says hello over the bridge.")}/>
