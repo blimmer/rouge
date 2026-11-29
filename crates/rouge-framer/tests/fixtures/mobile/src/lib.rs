@@ -1,4 +1,5 @@
 use rouge::prelude::*;
+use rouge::webview::{WebContent, web_page, web_view};
 use rouge::widgets::{field, sheet};
 
 pub fn app() -> App {
@@ -9,6 +10,15 @@ fn form() -> impl View {
     let (name, notes) = (signal(String::new()), signal(String::new()));
     let (saved, details) = (signal(String::new()), signal(false));
     let rows = signal((1..=40).collect::<Vec<u32>>());
+    let bridge = signal("Waiting for web page".to_owned());
+    let page = web_page(WebContent::html(
+        "<title>Mobile smoke</title><p>Embedded page</p><script>parent.postMessage('connected', '*')</script>",
+    ));
+    page.on_message(move |message: String| {
+        if message == "connected" {
+            bridge.set("Web page connected".to_owned());
+        }
+    });
     let email = InputHints {
         content: ContentType::Email,
         enter: EnterKey::Next,
@@ -22,6 +32,8 @@ fn form() -> impl View {
         .gap(16.0)
         .p(16.0)
         .child(text("Rouge Mobile Smoke").text_size(24.0))
+        .child(text(bridge))
+        .child(web_view(page).h(48.0).w_full())
         .child(field(
             "Email".into(),
             text_input(name)

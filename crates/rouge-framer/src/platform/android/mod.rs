@@ -308,10 +308,6 @@ impl Platform for Android {
                 include_str!("RougeActivity.java").replace("@@ID@@", &config.id),
             ),
             (
-                "android/src/main/java/rouge/webview/WebPage.java".to_owned(),
-                include_str!("WebPage.java").to_owned(),
-            ),
-            (
                 "android/proguard-rules.pro".to_owned(),
                 include_str!("proguard-rules.pro").replace("@@ID@@", &config.id),
             ),

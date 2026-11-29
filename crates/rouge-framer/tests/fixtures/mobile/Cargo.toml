@@ -8,6 +8,6 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-rouge = { path = "../../../../rouge" }
+rouge = { path = "../../../../rouge", features = ["webview"] }
 
 [lints]
