@@ -112,6 +112,7 @@ struct PaintCx<'a> {
     pieces: &'a mut Pieces,
     text_system: &'a mut TextSystem,
     layer_paints: u64,
+    elements_painted: u64,
     focused: Option<ElementId>,
     palette: Palette,
     fallback: Palette,
@@ -193,6 +194,7 @@ impl Tree {
                 pieces: &mut self.pieces,
                 text_system,
                 layer_paints: 0,
+                elements_painted: 0,
                 focused,
                 palette,
                 fallback: palette,
@@ -204,6 +206,7 @@ impl Tree {
                 &mut self.layers,
             );
             self.stats.layer_paints += cx.layer_paints;
+            self.stats.elements_painted += cx.elements_painted;
             self.stats.paints += 1;
         }
         dirty != Dirty::None
@@ -379,6 +382,7 @@ fn paint_element(
     backing: bool,
     cx: &mut PaintCx<'_>,
 ) {
+    cx.elements_painted += 1;
     let element = &elements[id];
     let style = element.effective_style();
     let radii = if backing {

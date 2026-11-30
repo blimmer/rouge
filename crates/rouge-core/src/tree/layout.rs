@@ -63,6 +63,7 @@ struct LayoutTree<'a> {
     elements: &'a mut SlotMap<ElementId, Element>,
     layouts: &'a mut SecondaryMap<ElementId, LayoutNode>,
     text_system: &'a mut TextSystem,
+    computations: u64,
 }
 
 #[inline]
@@ -91,8 +92,10 @@ impl Tree {
             elements: &mut self.elements,
             layouts: &mut self.layouts,
             text_system: &mut *text_system,
+            computations: 0,
         };
         compute_root_layout(&mut tree, root, available);
+        self.stats.layout_computations += tree.computations;
         let mut cx = LayoutCx {
             text_system,
             moved: Vec::new(),
@@ -128,6 +131,7 @@ impl Tree {
         mut space: Space,
         cx: &mut LayoutCx<'_>,
     ) -> bool {
+        self.stats.bounds_visited += 1;
         let node = &self.layouts[id];
         let style = &node.style;
         let out_of_flow = style.position.is_out_of_flow() && style.display != Display::None;
@@ -279,6 +283,7 @@ impl LayoutTree<'_> {
             return compute_hidden_layout(self, id);
         }
         compute_cached_layout(self, id, inputs, |tree, id, inputs| {
+            tree.computations += 1;
             let display = tree.node(id).style.display;
             let parent = tree.child_count(id) > 0;
             let mut output = match (display, parent) {

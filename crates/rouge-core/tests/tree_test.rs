@@ -26,6 +26,61 @@ fn elements_get_layers_only_when_they_use_compositor_features() {
 }
 
 #[test]
+fn relayouts_count_the_nodes_they_compute_and_the_bounds_they_visit() {
+    let _rt = Runtime::new().enter();
+    let width = signal(10.0);
+    let mut ui = TestUi::new(move || {
+        div()
+            .size_full()
+            .flex()
+            .child(div().w(width).h(10.0))
+            .child(div().size(10.0))
+            .child(div().size(10.0))
+    });
+    let before = ui.stats();
+
+    width.set(20.0);
+    ui.update();
+
+    let work = ui.stats() - before;
+    assert_eq!(work.layouts, 1);
+    assert!(work.layout_computations > 0, "{work:?}");
+    assert_eq!(
+        work.bounds_visited,
+        ui.stats().elements as u64,
+        "every element's bounds are resolved again"
+    );
+}
+
+#[test]
+fn repaints_count_only_the_elements_of_the_dirty_layer() {
+    let _rt = Runtime::new().enter();
+    let color = signal(Color::RED);
+    let mut ui = TestUi::new(move || {
+        div().size_full().child(div().size(10.0)).child(
+            div()
+                .size(40.0)
+                .layer()
+                .child(div().size(10.0).bg(color))
+                .child(div().size(10.0)),
+        )
+    });
+    let before = ui.stats();
+
+    color.set(Color::BLUE);
+    ui.update();
+
+    let work = ui.stats() - before;
+    assert_eq!(work.layout_computations, 0);
+    assert_eq!(work.bounds_visited, 0);
+    assert_eq!(work.layer_paints, 1);
+    assert_eq!(
+        work.elements_painted, 3,
+        "the layer's backing and its two children"
+    );
+}
+
+#[test]
 fn adjacent_row_layers_share_device_pixel_edges() -> TestResult {
     let _rt = Runtime::new().enter();
     for (scale, top, start, end, rasterized) in [
