@@ -13,6 +13,7 @@ use crate::presentation::{InputKind, Presentation, Presented, WidthClass};
 use crate::style::Dirty;
 use crate::text::TextSystem;
 use crate::theme::Theme;
+use crate::timing::{FrameObservers, FrameTiming};
 use crate::tree::edit::EditOp;
 use crate::tree::{
     ActionHandler, EditTransaction, Editor, ElementId, Event, FrameStats, Listeners, On,
@@ -22,6 +23,7 @@ use crate::view::{BuildCx, Patch, Queue, View};
 use crate::window::{Appearance, EditAction, Menu, MenuItem, Sent, WindowCommand, WindowHandle};
 use rouge_reactive::{
     ReadSignal, Scope, Signal, batch, expect_context, poll_tasks, provide_context, signal, stats,
+    untrack,
 };
 use rouge_render::{Color, Edges, Point, Rect, Size};
 use rouge_theme::UiPalette;
@@ -30,7 +32,9 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::iter::empty;
+use std::mem::take;
 use std::path::PathBuf;
+use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 use tracing::trace_span;
@@ -177,6 +181,10 @@ pub struct Ui {
     committed_clear: Option<Color>,
     committed_scale: Option<f32>,
     shortcuts: Vec<(Chord, MenuItem)>,
+    measuring: FrameTiming,
+    committed_timing: FrameTiming,
+    frame_timing: FrameTiming,
+    frame_observers: FrameObservers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -217,6 +225,7 @@ impl Ui {
         let scope = Scope::root();
         let viewport = size;
         let device_scale = scope.run(|| signal(1.0));
+        let frame_observers = scope.run(FrameObservers::new);
         let (size, safe_area, keyboard_inset, presentation, zoom, modifiers, window_handle) = scope
             .run(|| {
                 let window_handle = WindowHandle {
@@ -246,6 +255,7 @@ impl Ui {
                 let modifiers = signal(Modifiers::NONE);
                 provide_context(HeldModifiers(modifiers.read_only()));
                 provide_context(UiContext::new(queue.clone()));
+                provide_context(frame_observers);
                 let keymap = Keymap(signal(Vec::new()));
                 provide_context(keymap);
                 tree.observe_keymap(keymap);
@@ -300,6 +310,10 @@ impl Ui {
             committed_clear: None,
             committed_scale: None,
             shortcuts: Vec::new(),
+            measuring: FrameTiming::default(),
+            committed_timing: FrameTiming::default(),
+            frame_timing: FrameTiming::default(),
+            frame_observers,
         }
     }
 
@@ -329,6 +343,23 @@ impl Ui {
     fn step(&mut self, now: f64) -> bool {
         let _update = trace_span!("update").entered();
         let animating = self.tree.layers.is_animating();
+        self.timed(|t| &mut t.advance, |ui| ui.advance(now));
+        self.timed(|t| &mut t.flush, Ui::flush);
+        self.timed(|t| &mut t.publish, Ui::publish);
+        self.timed(|t| &mut t.flush, Ui::flush);
+        self.settle_layout();
+        let changed = self.timed(|t| &mut t.paint, Ui::paint);
+        self.timed(
+            |t| &mut t.surfaces,
+            |ui| {
+                ui.tree.place_surfaces(ui.cache.scale);
+            },
+        );
+        self.following = self.tree.following();
+        animating || changed
+    }
+
+    fn advance(&mut self, now: f64) {
         self.tree.layers.advance(now);
         self.tree.tick_caret(now);
         self.tree.tick_selection(now, &mut self.text_system);
@@ -338,25 +369,28 @@ impl Ui {
         if let Some(drag) = &mut self.drag {
             drag.ticked = now;
         }
-        self.flush();
-        self.publish();
-        self.flush();
-        self.settle_layout();
-        let changed = self.paint();
-        self.tree.place_surfaces(self.cache.scale);
-        self.following = self.tree.following();
-        animating || changed
+    }
+
+    fn timed<T>(
+        &mut self,
+        phase: fn(&mut FrameTiming) -> &mut Duration,
+        run: impl FnOnce(&mut Ui) -> T,
+    ) -> T {
+        let started = Instant::now();
+        let value = run(self);
+        *phase(&mut self.measuring) += started.elapsed();
+        value
     }
 
     fn settle_layout(&mut self) {
-        self.layout();
-        self.publish();
-        self.flush();
-        if self.layout() {
+        self.timed(|t| &mut t.layout, Ui::layout);
+        self.timed(|t| &mut t.publish, Ui::publish);
+        self.timed(|t| &mut t.flush, Ui::flush);
+        if self.timed(|t| &mut t.layout, Ui::layout) {
             self.tree.stats.relayouts += 1;
         }
-        self.publish();
-        self.flush();
+        self.timed(|t| &mut t.publish, Ui::publish);
+        self.timed(|t| &mut t.flush, Ui::flush);
     }
 
     pub fn flush(&mut self) {
@@ -581,21 +615,40 @@ impl Ui {
 
     pub fn commit(&mut self) -> Commit {
         let _commit = trace_span!("commit").entered();
+        let started = Instant::now();
         let clear = self.clear_color();
         let scale = self.cache.scale;
-        Commit {
+        let commit = Commit {
             scale: (self.committed_scale.replace(scale) != Some(scale)).then_some(scale),
             clear: (self.committed_clear.replace(clear) != Some(clear)).then_some(clear),
             atlas: self.cache.atlas.take_uploads(),
             surfaces: self.tree.take_surface_ops(),
             ..self.tree.layers.commit()
-        }
+        };
+        self.measuring.commit += started.elapsed();
+        self.committed_timing.absorb(take(&mut self.measuring));
+        commit
     }
 
     pub fn handle(&mut self, event: CompositorEvent) {
-        if let CompositorEvent::Surface(id, status) = event {
-            self.tree.surface_status(id, status);
+        match event {
+            CompositorEvent::Surface(id, status) => self.tree.surface_status(id, status),
+            CompositorEvent::Presented(composited) => {
+                let ui = take(&mut self.committed_timing);
+                let Some(composite) = composited else {
+                    return;
+                };
+                self.frame_timing = FrameTiming { composite, ..ui };
+                let (observers, timing) = (self.frame_observers, self.frame_timing);
+                self.scope
+                    .run(|| batch(|| untrack(|| observers.notify(timing))));
+            }
+            CompositorEvent::Closed => {}
         }
+    }
+
+    pub fn frame_timing(&self) -> FrameTiming {
+        self.frame_timing
     }
 
     pub fn stats(&self) -> FrameStats {

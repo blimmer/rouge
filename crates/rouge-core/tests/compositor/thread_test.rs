@@ -33,9 +33,11 @@ fn commits_cross_to_the_compositor_thread_and_are_acknowledged() -> Result<(), B
     messages.send(commit).map_err(|_| "the thread is gone")?;
 
     wakes.recv_timeout(WAIT)?;
-    assert_eq!(
-        events.recv_timeout(WAIT)?,
-        (WINDOW, CompositorEvent::Presented)
+    let (window, event) = events.recv_timeout(WAIT)?;
+    assert_eq!(window, WINDOW);
+    assert!(
+        matches!(event, CompositorEvent::Presented(Some(_))),
+        "{event:?}"
     );
     (messages.send(Message::Shutdown)).map_err(|_| "the thread is gone")?;
     let targets = thread.join().map_err(|_| "the compositor panicked")?;

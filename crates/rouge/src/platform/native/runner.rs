@@ -212,7 +212,7 @@ impl Runner {
             && let Some(left) = deadline.checked_duration_since(Instant::now())
             && let Ok(event) = compositor.events.recv_timeout(left)
         {
-            let presented = event == (window, CompositorEvent::Presented);
+            let presented = matches!(event, (id, CompositorEvent::Presented(_)) if id == window);
             deliver(&mut self.windows, &mut self.closing, event);
             if presented {
                 break;

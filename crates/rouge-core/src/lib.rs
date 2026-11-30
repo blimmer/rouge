@@ -23,6 +23,7 @@ mod surface;
 pub mod testing;
 pub mod text;
 mod theme;
+mod timing;
 mod tree;
 mod ui;
 mod view;
@@ -68,6 +69,7 @@ pub use style::{
 };
 pub use surface::{Surface, surface};
 pub use theme::{Fill, Palette, Theme};
+pub use timing::{CompositeTiming, FrameTiming, on_frame_timing};
 pub use tree::{
     ContentType, EditTransaction, Editor, EditorId, EnterKey, FrameStats, InputHints, Interaction,
     PaintRegion,

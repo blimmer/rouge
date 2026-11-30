@@ -1,4 +1,5 @@
 use super::{Commit, Compositor, CompositorEvent, SurfaceOp};
+use crate::timing::CompositeTiming;
 #[cfg(not(target_arch = "wasm32"))]
 use rouge_render::GpuError;
 #[cfg(not(target_arch = "wasm32"))]
@@ -81,8 +82,11 @@ impl Window {
         })
     }
 
-    fn acknowledge(&mut self) -> Option<(WindowId, CompositorEvent)> {
-        take(&mut self.owed).then_some((self.id, CompositorEvent::Presented))
+    fn acknowledge(
+        &mut self,
+        composited: Option<CompositeTiming>,
+    ) -> Option<(WindowId, CompositorEvent)> {
+        take(&mut self.owed).then_some((self.id, CompositorEvent::Presented(composited)))
     }
 }
 
@@ -184,7 +188,7 @@ impl CompositorActor {
                 let hidden = window.config.visible && !config.visible;
                 window.config = config;
                 if hidden {
-                    self.events.extend(window.acknowledge());
+                    self.events.extend(window.acknowledge(None));
                 }
             }
             Message::Commit(id, commit) => self.commit(id, commit),
@@ -197,7 +201,7 @@ impl CompositorActor {
                     return;
                 };
                 drop(window.target.take());
-                self.events.extend(window.acknowledge());
+                self.events.extend(window.acknowledge(None));
                 let _ = reply.send(());
             }
             Message::Attach(id, target) => {
@@ -237,7 +241,7 @@ impl CompositorActor {
         window.owed = true;
         window.follow();
         if !window.shown() && !held {
-            self.events.extend(window.acknowledge());
+            self.events.extend(window.acknowledge(None));
         }
     }
 
@@ -297,13 +301,14 @@ impl CompositorActor {
             return;
         };
         window.presented = Some(now);
+        let started = Instant::now();
         let model = window.compositor.model();
         window.change = model.next_change(now);
         let (width, height) = target.size();
         let viewport = Viewport::new(width, height, window.scale);
         let scene = window.compositor.scene(window.scale, &self.surfaces, now);
         let (gpu, unshown) = (&self.gpu, &mut window.unshown);
-        let (mut frame, mut retry) = (None, false);
+        let (mut frame, mut retry, mut acquiring) = (None, false, Duration::ZERO);
         {
             let _encode = trace_span!("encode").entered();
             let acquire = |changed: bool| {
@@ -312,20 +317,27 @@ impl CompositorActor {
                     return None;
                 }
                 let _acquire = trace_span!("acquire").entered();
-                match target.acquire(gpu) {
+                let began = Instant::now();
+                let acquired = match target.acquire(gpu) {
                     Acquire::Frame(acquired) => Some(frame.insert(acquired).view.clone()),
                     Acquire::Retry => {
                         retry = true;
                         None
                     }
                     Acquire::Skip => None,
-                }
+                };
+                acquiring += began.elapsed();
+                acquired
             };
             (window.renderer).draw(viewport, window.clear, scene, &self.surfaces, acquire);
         }
+        let encode = started.elapsed().saturating_sub(acquiring);
+        let mut present = Duration::ZERO;
         if let Some(frame) = frame {
             let _present = trace_span!("present").entered();
+            let began = Instant::now();
             target.present(&self.gpu, frame);
+            present = began.elapsed();
             window.unshown = false;
         }
         window.surfaced = false;
@@ -335,7 +347,12 @@ impl CompositorActor {
             return;
         }
         (self.surfaces).presented(Instant::now(), window.config.interval);
-        self.events.extend(window.acknowledge());
+        let composited = CompositeTiming {
+            encode,
+            acquire: acquiring,
+            present,
+        };
+        self.events.extend(window.acknowledge(Some(composited)));
     }
 
     pub fn events(&mut self) -> impl Iterator<Item = (WindowId, CompositorEvent)> + '_ {

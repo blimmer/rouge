@@ -1,4 +1,5 @@
 use super::model::{LayerDelta, LayerId};
+use crate::timing::CompositeTiming;
 use rouge_render::{
     AtlasUploads, Color, DrawList, SurfaceConfig, SurfaceId, SurfaceSource, SurfaceStatus,
 };
@@ -32,7 +33,7 @@ impl Commit {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompositorEvent {
-    Presented,
+    Presented(Option<CompositeTiming>),
     Surface(SurfaceId, SurfaceStatus),
     Closed,
 }

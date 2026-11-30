@@ -262,8 +262,10 @@ impl Driver {
     }
 
     pub(crate) fn handle(&mut self, event: CompositorEvent) {
-        if event != CompositorEvent::Presented {
-            return self.ui.handle(event);
+        let presented = matches!(event, CompositorEvent::Presented(_));
+        self.ui.handle(event);
+        if !presented {
+            return;
         }
         self.token = true;
         if let Some(profile) = &mut self.profile {

@@ -280,7 +280,7 @@ impl Stage {
     fn collect(&mut self) {
         for (_, event) in self.actor.events() {
             match event {
-                CompositorEvent::Presented => self.presented += 1,
+                CompositorEvent::Presented(_) => self.presented += 1,
                 CompositorEvent::Surface(_, status) => self.status = status,
                 CompositorEvent::Closed => {}
             }

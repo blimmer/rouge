@@ -35,6 +35,7 @@ mod surface_test;
 mod testing_test;
 mod text_test;
 mod theme_test;
+mod timing_test;
 #[path = "tree/fragment_test.rs"]
 mod tree_fragment_test;
 #[path = "tree/paint_test.rs"]
