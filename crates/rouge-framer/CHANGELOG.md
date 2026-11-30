@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2](https://github.com/jcarver989/rouge/compare/rouge-framer-v0.8.1...rouge-framer-v0.8.2) - 2026-11-30
+
+### Fixed
+
+- *(rouge-framer)* Do not put rouge in the release name of a downstream appd
+
 ## [0.8.1](https://github.com/jcarver989/rouge/compare/rouge-framer-v0.8.0...rouge-framer-v0.8.1) - 2026-11-30
 
 ### Added
