@@ -1,7 +1,7 @@
 use rouge_syntax::{
     DocumentHighlights, HighlightLine, SyntaxError, SyntaxStream, SyntaxStreamUpdate, analyze,
 };
-use std::{error::Error, sync::Arc};
+use std::{error::Error, ops::Range, sync::Arc};
 
 pub(crate) type TestResult = Result<(), Box<dyn Error>>;
 
@@ -43,6 +43,13 @@ impl SyntaxFixture {
 
     pub(crate) fn append(&mut self, source: &str) -> Result<SyntaxStreamUpdate, SyntaxError> {
         self.stream.append(source)
+    }
+
+    pub(crate) fn edit<T: AsRef<str>>(
+        &mut self,
+        edits: impl IntoIterator<Item = (Range<usize>, T)>,
+    ) -> Result<SyntaxStreamUpdate, SyntaxError> {
+        self.stream.edit(edits)
     }
 
     pub(crate) fn assert_equivalent(&self) {

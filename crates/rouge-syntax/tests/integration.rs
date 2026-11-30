@@ -3,6 +3,6 @@ mod support;
 
 mod features_test;
 mod highlight_test;
-mod incremental;
+mod incremental_test;
 mod language_test;
 mod symbols_test;

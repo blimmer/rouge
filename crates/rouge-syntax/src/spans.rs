@@ -101,7 +101,7 @@ impl Flattener {
             {
                 continue;
             }
-            let Some(highlight) = span.highlight else {
+            let Some(highlight) = span.highlight.filter(|_| span.start < span.end) else {
                 continue;
             };
             let range = span.start as usize..span.end as usize;

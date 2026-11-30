@@ -14,7 +14,14 @@ cfg_select! {
         use std::sync::Arc as SharedGrammar;
     }
 }
-use std::{borrow::Cow, collections::HashSet, fmt, ops::Add, sync::OnceLock};
+use std::{
+    borrow::Cow,
+    collections::HashSet,
+    convert::Infallible,
+    fmt, mem,
+    ops::{Add, Range},
+    sync::OnceLock,
+};
 use tree_sitter::{
     InputEdit, Language as TreeLanguage, Node, Parser, Point, Query, QueryCursor,
     StreamingIterator, Tree,
@@ -114,24 +121,61 @@ fn compile(&Language { name, spec, .. }: &Language) -> Option<SharedGrammar<Gram
         .iter()
         .map(|name| CaptureRole::of(name))
         .collect();
-    let error_prefix = !non_local && !query_words.contains("ERROR") && !query_words.contains("_");
+    let error_window = !non_local && !query_words.contains("ERROR") && !query_words.contains("_");
     Some(SharedGrammar::new(Grammar {
         language,
         highlights,
         captures,
         injections,
         non_local,
-        error_prefix,
+        error_window,
         query_words,
         queried_kinds,
         tags,
     }))
 }
 
-/// Shared state for one append across a document and its injections.
-pub(crate) struct AppendContext<'a> {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TextEdit {
+    pub start: usize,
+    pub old_len: usize,
+    pub new_len: usize,
+    pub removed: Point,
+}
+
+impl TextEdit {
+    pub(crate) fn new(start: usize, removed: &str, new_len: usize) -> Self {
+        let rows = removed.bytes().filter(|&byte| byte == b'\n').count();
+        let column = removed
+            .rfind('\n')
+            .map_or(removed.len(), |last| removed.len() - last - 1);
+        Self {
+            start,
+            old_len: removed.len(),
+            new_len,
+            removed: Point::new(rows, column),
+        }
+    }
+
+    pub(crate) const fn old_end(&self) -> usize {
+        self.start + self.old_len
+    }
+
+    pub(crate) const fn new_end(&self) -> usize {
+        self.start + self.new_len
+    }
+
+    const fn old_range(&self, new: &Range<usize>) -> Range<usize> {
+        new.start..new.end + self.old_len - self.new_len
+    }
+
+    const fn new_range(&self, old: &Range<usize>) -> Range<usize> {
+        old.start..old.end + self.new_len - self.old_len
+    }
+}
+
+pub(crate) struct EditContext<'a> {
     pub stats: &'a mut SyntaxWorkStats,
-    /// Line starts of the root stream, for Tree-sitter edit positions.
     pub line_starts: &'a [usize],
 }
 
@@ -140,9 +184,15 @@ pub(crate) struct IncrementalDocument {
     tree: Option<Tree>,
     grammar: SharedGrammar<Grammar>,
     length: usize,
-    spans: Vec<Span>,
-    injections: Vec<InjectedDocument>,
-    boundaries: Vec<(u32, u32)>,
+    captures: Located<Span>,
+    injections: Located<InjectedDocument>,
+}
+
+struct Region {
+    old: Range<usize>,
+    new: Range<usize>,
+    captures: Vec<Span>,
+    injections: Vec<Injection>,
 }
 
 impl IncrementalDocument {
@@ -153,9 +203,8 @@ impl IncrementalDocument {
             tree: None,
             grammar,
             length: 0,
-            spans: Vec::new(),
-            injections: Vec::new(),
-            boundaries: Vec::new(),
+            captures: Located::default(),
+            injections: Located::default(),
         })
     }
 
@@ -167,124 +216,242 @@ impl IncrementalDocument {
         &self.grammar
     }
 
-    /// Appends the bytes of `source` beyond the previous length. `base` is the
-    /// document's offset within the root stream.
-    pub(crate) fn append(
+    pub(crate) fn edit(
         &mut self,
         source: &str,
+        edit: Option<&TextEdit>,
         base: usize,
         depth: usize,
-        cx: &mut AppendContext<'_>,
-    ) -> Result<usize, SyntaxError> {
-        if source.len() == self.length && self.tree.is_some() {
-            return Ok(source.len());
+        cx: &mut EditContext<'_>,
+    ) -> Result<Range<usize>, SyntaxError> {
+        if self.tree.is_some() && edit.is_none_or(|edit| edit.old_len + edit.new_len == 0) {
+            return Ok(0..0);
         }
-        let tree = self.parse_tree(source, base, cx)?;
-        let mut start = if self.tree.is_none() || self.grammar.non_local {
-            0
-        } else {
-            self.length
-        };
-        if let Some(previous) = &self.tree {
-            for change in previous.changed_ranges(&tree) {
-                let refined = if change.start_byte == 0 {
-                    self.grammar
-                        .error_prefix(previous.root_node(), tree.root_node(), cx.stats)
-                } else {
-                    None
-                };
-                start = start.min(refined.unwrap_or(change.start_byte));
-            }
-        }
-        // A capture ending exactly at the edit point may be an unterminated
-        // token that the appended text extends, so widen to it as well.
-        loop {
-            let first = self
-                .boundaries
-                .partition_point(|&(end, _)| (end as usize) < start);
-            let earlier = self.boundaries[first..]
-                .iter()
-                .map(|&(_, begin)| begin as usize)
-                .min()
-                .unwrap_or(start);
-            if earlier >= start {
-                break;
-            }
-            start = earlier;
-        }
-        let (mut spans, mut injections) = loop {
-            let result = query(&self.grammar, &tree, source, start, cx.stats);
-            let capture_start = result
-                .0
-                .iter()
-                .map(|span| span.start as usize)
-                .chain(result.1.iter().map(|injection| injection.start as usize))
-                .min()
-                .unwrap_or(start);
-            if capture_start < start {
-                start = capture_start;
-            } else {
-                break result;
-            }
-        };
-        self.update_boundaries(start, &spans, &injections);
-        spans.retain(|span| span.highlight.is_some());
-        spans.sort_by_key(|span| span.start);
-        injections.sort_by_key(|injection| injection.start);
-        let kept = self
-            .spans
-            .partition_point(|span| (span.start as usize) < start);
-        self.spans.truncate(kept);
-        self.spans.extend(spans);
-        self.update_injections(source, base, start, injections, depth, cx)?;
+        let edit = edit.filter(|_| self.tree.is_some());
+        let tree = self.parse_tree(source, edit, base, cx)?;
+        let mut region = self.region(&tree, source, edit, cx.stats);
+        self.replace_captures(&mut region);
+        self.replace_injections(source, edit, &mut region, base, depth, cx)?;
         self.tree = Some(tree);
         self.length = source.len();
-        Ok(start)
+        Ok(region.new)
     }
 
-    fn update_boundaries(&mut self, start: usize, spans: &[Span], injections: &[Injection]) {
-        let kept = self
-            .boundaries
-            .partition_point(|&(end, _)| end as usize <= start);
-        self.boundaries.truncate(kept);
-        let mut added: Vec<(u32, u32)> = spans
-            .iter()
-            .map(|span| (span.end, span.start))
-            .chain(
-                injections
-                    .iter()
-                    .map(|injection| (injection.end, injection.start)),
-            )
-            .collect();
-        added.sort_unstable();
-        for (end, begin) in added {
-            match self.boundaries.last_mut() {
-                Some(last) if last.0 == end => last.1 = last.1.min(begin),
-                _ => self.boundaries.push((end, begin)),
+    fn region(
+        &self,
+        tree: &Tree,
+        source: &str,
+        edit: Option<&TextEdit>,
+        stats: &mut SyntaxWorkStats,
+    ) -> Region {
+        let (Some(previous), Some(edit), false) = (&self.tree, edit, self.grammar.non_local) else {
+            let new = 0..source.len();
+            let (captures, injections) = query(&self.grammar, tree, source, new.clone(), stats);
+            return Region {
+                old: 0..self.length,
+                new,
+                captures,
+                injections,
+            };
+        };
+        let mut new = self.changed_range(previous, tree, source.len(), edit, stats);
+        loop {
+            new = self.widen(new, edit);
+            let (captures, injections) = query(&self.grammar, tree, source, new.clone(), stats);
+            let covered = captures.iter().fold(new.clone(), |range, span| {
+                cover(range, span.start as usize..span.end as usize)
+            });
+            if covered == new {
+                return Region {
+                    old: edit.old_range(&new),
+                    new,
+                    captures,
+                    injections,
+                };
+            }
+            new = covered;
+        }
+    }
+
+    fn changed_range(
+        &self,
+        previous: &Tree,
+        tree: &Tree,
+        length: usize,
+        edit: &TextEdit,
+        stats: &mut SyntaxWorkStats,
+    ) -> Range<usize> {
+        let mut changed = [previous, tree]
+            .into_iter()
+            .flat_map(|tree| {
+                let root = tree.root_node();
+                [edit.start, edit.new_end()]
+                    .into_iter()
+                    .flat_map(|at| [at.saturating_sub(1)..at, at..at + 1])
+                    .filter_map(move |bytes| {
+                        root.descendant_for_byte_range(bytes.start, bytes.end)
+                            .filter(|node| node.child_count() == 0)
+                    })
+            })
+            .fold(edit.start..edit.new_end(), |range, leaf| {
+                cover(range, leaf.byte_range())
+            });
+        let mut unchanged = None;
+        for change in previous.changed_ranges(tree) {
+            let mut range = change.start_byte..change.end_byte;
+            if range.start == 0 || range.end == length {
+                let window = unchanged.get_or_insert_with(|| {
+                    self.grammar
+                        .error_window(previous.root_node(), tree.root_node(), stats)
+                });
+                if let Some(window) = window {
+                    if range.start == 0 {
+                        range.start = window.start;
+                    }
+                    if range.end == length {
+                        range.end = window.end;
+                    }
+                }
+            }
+            if range.start <= range.end {
+                changed = cover(changed, range);
             }
         }
+        changed
+    }
+
+    fn widen(&self, new: Range<usize>, edit: &TextEdit) -> Range<usize> {
+        let mut old = edit.old_range(&new);
+        loop {
+            let touched = self.captures.touching(&old);
+            let widened = touched.iter().fold(old.clone(), |range, capture| {
+                cover(range, capture.start()..capture.end())
+            });
+            if widened == old {
+                return edit.new_range(&old);
+            }
+            old = widened;
+        }
+    }
+
+    fn replace_captures(&mut self, region: &mut Region) {
+        let Region {
+            old, new, captures, ..
+        } = region;
+        captures.sort_by_key(|capture| capture.start);
+        let Ok(()) = self
+            .captures
+            .splice(old, new, |_| Ok::<_, Infallible>(mem::take(captures)));
+    }
+
+    fn replace_injections(
+        &mut self,
+        source: &str,
+        edit: Option<&TextEdit>,
+        region: &mut Region,
+        base: usize,
+        depth: usize,
+        cx: &mut EditContext<'_>,
+    ) -> Result<(), SyntaxError> {
+        let Region {
+            old,
+            new,
+            injections,
+            ..
+        } = region;
+        self.injections.splice(old, new, |replaced| {
+            let mut added = Vec::new();
+            let mut candidates: Vec<_> = replaced.into_iter().map(Some).collect();
+            let mapped = |entry: &InjectedDocument| match edit {
+                Some(edit) if edit.start < entry.offset => {
+                    (entry.offset + edit.new_len).saturating_sub(edit.old_len)
+                }
+                _ => entry.offset,
+            };
+            let mut cursor = 0;
+            injections.sort_by_key(|injection| injection.start);
+            for injection in injections.drain(..).filter(|_| depth > 0) {
+                let from = injection.start as usize;
+                let to = injection.end as usize;
+                let Some(text) = source.get(from..to).filter(|text| !text.is_empty()) else {
+                    continue;
+                };
+                let Some(language) = injection.language.or_else(|| shebang_id(text)) else {
+                    continue;
+                };
+                let precedes = |slot: &Option<InjectedDocument>,
+                                order: fn(&usize, &usize) -> bool| {
+                    slot.as_ref()
+                        .is_none_or(|entry| order(&mapped(entry), &from))
+                };
+                while candidates
+                    .get(cursor)
+                    .is_some_and(|slot| precedes(slot, usize::lt))
+                {
+                    cursor += 1;
+                }
+                let reused = candidates[cursor..]
+                    .iter_mut()
+                    .take_while(|slot| precedes(slot, usize::eq))
+                    .find_map(|slot| {
+                        let entry = slot.as_ref().filter(|entry| entry.language == language)?;
+                        let old = entry.offset..entry.offset + entry.document.length;
+                        let relative = relative_edit(edit?, &old, &(from..to), source)?;
+                        Some((slot.take()?, Some(relative)))
+                    });
+                let (mut entry, relative) = match reused {
+                    Some(reused) => reused,
+                    None => match Self::new(language) {
+                        Some(document) => (
+                            InjectedDocument {
+                                offset: from,
+                                language,
+                                document,
+                            },
+                            None,
+                        ),
+                        None => continue,
+                    },
+                };
+                entry
+                    .document
+                    .edit(text, relative.as_ref(), base + from, depth - 1, cx)?;
+                entry.offset = from;
+                added.push(entry);
+            }
+            Ok(added)
+        })
     }
 
     fn parse_tree(
         &mut self,
         source: &str,
+        edit: Option<&TextEdit>,
         base: usize,
-        cx: &mut AppendContext<'_>,
+        cx: &mut EditContext<'_>,
     ) -> Result<Tree, SyntaxError> {
         if self.parser.is_none() {
             let mut parser = Parser::new();
             parser.set_language(&self.grammar.language)?;
             self.parser = Some(parser);
         }
-        if let Some(tree) = &mut self.tree {
-            let old_end = end_point(cx.line_starts, base, self.length);
+        if let (Some(tree), Some(edit)) = (&mut self.tree, edit) {
+            let start_position = point(cx.line_starts, base, edit.start);
+            let old_end_position = if edit.removed.row == 0 {
+                Point::new(
+                    start_position.row,
+                    start_position.column + edit.removed.column,
+                )
+            } else {
+                Point::new(start_position.row + edit.removed.row, edit.removed.column)
+            };
             tree.edit(&InputEdit {
-                start_byte: self.length,
-                old_end_byte: self.length,
-                new_end_byte: source.len(),
-                start_position: old_end,
-                old_end_position: old_end,
-                new_end_position: end_point(cx.line_starts, base, source.len()),
+                start_byte: edit.start,
+                old_end_byte: edit.old_end(),
+                new_end_byte: edit.new_end(),
+                start_position,
+                old_end_position,
+                new_end_position: point(cx.line_starts, base, edit.new_end()),
             });
             cx.stats.incremental_parses += 1;
         } else {
@@ -308,71 +475,24 @@ impl IncrementalDocument {
             .ok_or(SyntaxError::NoTree)
     }
 
-    fn update_injections(
-        &mut self,
-        source: &str,
-        base: usize,
-        start: usize,
-        injections: Vec<Injection>,
-        depth: usize,
-        cx: &mut AppendContext<'_>,
-    ) -> Result<(), SyntaxError> {
-        let kept = self
-            .injections
-            .partition_point(|entry| entry.offset < start);
-        let mut previous = self.injections.split_off(kept);
-        if depth > 0 {
-            for injection in injections {
-                let from = injection.start as usize;
-                let to = injection.end as usize;
-                let Some(text) = source.get(from..to).filter(|text| !text.is_empty()) else {
-                    continue;
-                };
-                let Some(language) = injection.language.or_else(|| shebang_id(text)) else {
-                    continue;
-                };
-                let reused = previous
-                    .iter()
-                    .position(|entry| {
-                        entry.offset == from
-                            && entry.language == language
-                            && text.len() >= entry.document.length
-                    })
-                    .map(|index| previous.swap_remove(index));
-                let mut entry = match reused {
-                    Some(entry) => entry,
-                    None => match Self::new(language) {
-                        Some(document) => InjectedDocument {
-                            offset: from,
-                            language,
-                            document,
-                        },
-                        None => continue,
-                    },
-                };
-                entry.document.append(text, base + from, depth - 1, cx)?;
-                self.injections.push(entry);
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn spans_from(&self, start: usize, output: &mut Vec<Span>) {
-        let first = self
-            .spans
-            .partition_point(|span| (span.start as usize) < start);
-        output.extend_from_slice(&self.spans[first..]);
-        let first = self
-            .injections
-            .partition_point(|entry| entry.offset < start);
-        for injection in &self.injections[first..] {
-            let offset = u32::try_from(injection.offset).expect("source limit fits u32");
-            let from = output.len();
-            injection.document.spans_from(0, output);
-            for span in &mut output[from..] {
-                span.start += offset;
-                span.end += offset;
-            }
+    pub(crate) fn spans_in(&self, range: Range<usize>, offset: usize, output: &mut Vec<Span>) {
+        let shift = byte(offset);
+        output.extend(
+            self.captures
+                .overlapping(range.clone())
+                .filter(|capture| capture.highlight.is_some())
+                .map(|capture| Span {
+                    start: capture.start + shift,
+                    end: capture.end + shift,
+                    ..*capture
+                }),
+        );
+        for entry in self.injections.overlapping(range.clone()) {
+            entry.document.spans_in(
+                range.start.saturating_sub(entry.offset)..range.end - entry.offset,
+                offset + entry.offset,
+                output,
+            );
         }
     }
 }
@@ -384,9 +504,8 @@ impl Clone for IncrementalDocument {
             tree: self.tree.clone(),
             grammar: SharedGrammar::clone(&self.grammar),
             length: self.length,
-            spans: self.spans.clone(),
+            captures: self.captures.clone(),
             injections: self.injections.clone(),
-            boundaries: self.boundaries.clone(),
         }
     }
 }
@@ -404,6 +523,126 @@ struct InjectedDocument {
     offset: usize,
     language: LanguageId,
     document: IncrementalDocument,
+}
+
+trait Spanned {
+    fn start(&self) -> usize;
+    fn end(&self) -> usize;
+    fn shift(&mut self, old_end: usize, new_end: usize);
+}
+
+impl Spanned for Span {
+    fn start(&self) -> usize {
+        self.start as usize
+    }
+
+    fn end(&self) -> usize {
+        self.end as usize
+    }
+
+    fn shift(&mut self, old_end: usize, new_end: usize) {
+        self.start = byte(self.start() + new_end - old_end);
+        self.end = byte(self.end() + new_end - old_end);
+    }
+}
+
+impl Spanned for InjectedDocument {
+    fn start(&self) -> usize {
+        self.offset
+    }
+
+    fn end(&self) -> usize {
+        self.offset + self.document.length
+    }
+
+    fn shift(&mut self, old_end: usize, new_end: usize) {
+        self.offset = self.offset + new_end - old_end;
+    }
+}
+
+#[derive(Clone)]
+struct Located<T> {
+    items: Vec<T>,
+    reach: Vec<u32>,
+}
+
+impl<T> Default for Located<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            reach: Vec::new(),
+        }
+    }
+}
+
+impl<T: Spanned> Located<T> {
+    fn touching(&self, range: &Range<usize>) -> &[T] {
+        let first = self
+            .reach
+            .partition_point(|&reach| (reach as usize) < range.start);
+        let last = self.items.partition_point(|item| item.start() <= range.end);
+        self.items.get(first..last).unwrap_or_default()
+    }
+
+    fn overlapping(&self, range: Range<usize>) -> impl Iterator<Item = &T> {
+        let first = self
+            .reach
+            .partition_point(|&reach| reach as usize <= range.start);
+        self.items[first..]
+            .iter()
+            .take_while(move |item| item.start() < range.end)
+            .filter(move |item| item.end() > range.start)
+    }
+
+    fn splice<E>(
+        &mut self,
+        old: &Range<usize>,
+        new: &Range<usize>,
+        replace: impl FnOnce(Vec<T>) -> Result<Vec<T>, E>,
+    ) -> Result<(), E> {
+        let split = self.items.partition_point(|item| item.start() < old.start);
+        let resume = self.items.partition_point(|item| item.start() <= old.end);
+        let after = self.items.split_off(resume);
+        let removed = self.items.split_off(split);
+        self.reach.truncate(split);
+        self.items.extend(replace(removed)?);
+        self.items.extend(after.into_iter().map(|mut item| {
+            item.shift(old.end, new.end);
+            item
+        }));
+        let mut reach = self.reach.last().copied().unwrap_or(0);
+        for item in &self.items[split..] {
+            reach = reach.max(byte(item.end()));
+            self.reach.push(reach);
+        }
+        Ok(())
+    }
+}
+
+fn cover(range: Range<usize>, other: Range<usize>) -> Range<usize> {
+    range.start.min(other.start)..range.end.max(other.end)
+}
+
+fn relative_edit(
+    edit: &TextEdit,
+    old: &Range<usize>,
+    new: &Range<usize>,
+    source: &str,
+) -> Option<TextEdit> {
+    let within = edit.start >= old.start && edit.old_end() <= old.end && edit.new_end() <= new.end;
+    if within && old.len() + edit.new_len == new.len() + edit.old_len {
+        let start = edit.start - old.start;
+        return Some(TextEdit { start, ..*edit });
+    }
+    let before = edit.start < old.start && edit.old_end() <= old.start;
+    if !before && edit.start < old.end {
+        return None;
+    }
+    if new.len() >= old.len() {
+        return Some(TextEdit::new(old.len(), "", new.len() - old.len()));
+    }
+    let cut = source.get(new.end..new.end + old.len() - new.len())?;
+    Some(TextEdit::new(new.len(), cut, 0))
 }
 
 #[derive(Clone, Copy)]
@@ -428,7 +667,7 @@ pub(crate) struct Grammar {
     captures: Box<[CaptureRole]>,
     injections: Query,
     non_local: bool,
-    error_prefix: bool,
+    error_window: bool,
     query_words: HashSet<Box<str>>,
     queried_kinds: Box<[OnceLock<bool>]>,
     tags: Option<TagsGrammar>,
@@ -439,27 +678,42 @@ impl Grammar {
         self.tags.as_ref()
     }
 
-    fn error_prefix(
+    fn error_window(
         &self,
         before: Node<'_>,
         after: Node<'_>,
         stats: &mut SyntaxWorkStats,
-    ) -> Option<usize> {
-        if !self.error_prefix {
+    ) -> Option<Range<usize>> {
+        if !self.error_window {
             return None;
         }
         let before = self.error_root(before)?;
         let after = self.error_root(after)?;
-        let mut end = before.start_byte().min(after.start_byte());
+        let mut start = before.start_byte().min(after.start_byte());
+        let mut prefix = 0u32;
         let mut left = before.walk();
         let mut right = after.walk();
         for (before, after) in before.children(&mut left).zip(after.children(&mut right)) {
             if !same_subtree(before, after, stats) {
                 break;
             }
-            end = before.end_byte().min(after.end_byte());
+            start = before.end_byte().min(after.end_byte());
+            prefix += 1;
         }
-        Some(end)
+        let mut end = before.end_byte().max(after.end_byte());
+        let (left, right) = (before.child_count(), after.child_count());
+        for offset in 1..=left.min(right) - prefix {
+            let (Some(before), Some(after)) =
+                (before.child(left - offset), after.child(right - offset))
+            else {
+                break;
+            };
+            if !same_subtree(before, after, stats) {
+                break;
+            }
+            end = before.start_byte().max(after.start_byte());
+        }
+        Some(start..end.max(start))
     }
 
     fn error_root<'a>(&self, node: Node<'a>) -> Option<Node<'a>> {
@@ -506,9 +760,7 @@ fn same_subtree(before: Node<'_>, after: Node<'_>, stats: &mut SyntaxWorkStats) 
         })
 }
 
-/// Row and column of byte `len` within a document that starts at `base` in
-/// the root stream whose line starts are `line_starts`.
-fn end_point(line_starts: &[usize], base: usize, len: usize) -> Point {
+fn point(line_starts: &[usize], base: usize, len: usize) -> Point {
     let first = line_starts.partition_point(|&start| start <= base);
     let last = line_starts.partition_point(|&start| start <= base + len);
     let column = line_starts[first..last]
@@ -517,34 +769,41 @@ fn end_point(line_starts: &[usize], base: usize, len: usize) -> Point {
     Point::new(last - first, column)
 }
 
+fn byte(offset: usize) -> u32 {
+    u32::try_from(offset).expect("source limit fits u32")
+}
+
 fn query(
     grammar: &Grammar,
     tree: &Tree,
     source: &str,
-    start: usize,
+    range: Range<usize>,
     stats: &mut SyntaxWorkStats,
 ) -> (Vec<Span>, Vec<Injection>) {
-    let mut cursor = QueryCursor::new();
-    cursor.set_byte_range(start..source.len());
-    stats.queried_bytes += source.len() - start;
-    let mut matches = cursor.matches(&grammar.highlights, tree.root_node(), source.as_bytes());
     let mut spans = Vec::new();
+    let mut injections = Vec::new();
+    if range.end == 0 {
+        return (spans, injections);
+    }
+    let mut cursor = QueryCursor::new();
+    cursor.set_byte_range(range.clone());
+    stats.queried_bytes += range.len();
+    let mut matches = cursor.matches(&grammar.highlights, tree.root_node(), source.as_bytes());
     while let Some(found) = matches.next() {
         for capture in found.captures() {
             let CaptureRole::Highlight(highlight) = grammar.captures[capture.index as usize] else {
                 continue;
             };
             spans.push(Span {
-                start: u32::try_from(capture.node.start_byte()).expect("source limit fits u32"),
-                end: u32::try_from(capture.node.end_byte()).expect("source limit fits u32"),
+                start: byte(capture.node.start_byte()),
+                end: byte(capture.node.end_byte()),
                 highlight,
                 pattern_index: u32::try_from(found.pattern_index).expect("query pattern fits u32"),
             });
         }
     }
-    stats.queried_bytes += source.len() - start;
+    stats.queried_bytes += range.len();
     let mut matches = cursor.matches(&grammar.injections, tree.root_node(), source.as_bytes());
-    let mut injections = Vec::new();
     while let Some(found) = matches.next() {
         let mut content = None;
         let mut language = None;
@@ -563,9 +822,17 @@ fn query(
             }
         }
         if let (Some(node), Some(language)) = (content, language) {
+            let start = byte(node.start_byte());
+            let end = byte(node.end_byte());
+            spans.push(Span {
+                start,
+                end,
+                highlight: None,
+                pattern_index: u32::try_from(found.pattern_index).expect("query pattern fits u32"),
+            });
             injections.push(Injection {
-                start: u32::try_from(node.start_byte()).expect("source limit fits u32"),
-                end: u32::try_from(node.end_byte()).expect("source limit fits u32"),
+                start,
+                end,
                 language: resolve_hint(language),
             });
         }

@@ -11,7 +11,7 @@ use rouge_syntax::{
     SyntaxTheme, SyntaxWorkStats, analyze,
 };
 use rouge_theme::Rgba;
-use std::{assert_matches, fmt::Write, num::NonZeroU16, ops::Range, ptr};
+use std::{assert_matches, fmt::Write, num::NonZeroU16, ops::Range, ptr, sync::Arc};
 
 #[test]
 fn shares_upstream_runtime_with_ast_grep() -> TestResult {
@@ -178,6 +178,69 @@ fn input_limits_reject_oversized_sources() -> TestResult {
     let rejected = analyze("rust", &"x".repeat(MAX_SOURCE_BYTES + 1));
     assert_eq!(rejected.work_stats(), SyntaxWorkStats::default());
     assert_eq!(rejected.highlights.line_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn invalid_edits_are_rejected_before_any_change() -> TestResult {
+    let mut fixture = SyntaxBuilder::default().build();
+    let accepted = fixture.append("let café = 1;\nlet b = 2;\n")?;
+    let work = fixture.stream.work_stats();
+    for batch in [
+        vec![(0..40, "x")],
+        vec![(Range { start: 5, end: 3 }, "x")],
+        vec![(8..9, "x")],
+        vec![(2..6, "x"), (5..9, "y")],
+        vec![(10..12, "x"), (0..2, "y")],
+        vec![(0..1, "x"), (40..40, "y")],
+    ] {
+        let rejected = batch.last().ok_or("empty batch")?.0.clone();
+        assert_matches!(
+            fixture.edit(batch),
+            Err(SyntaxError::InvalidEdit { range, length: 26 }) if range == rejected
+        );
+        assert_eq!(fixture.stream.source(), "let café = 1;\nlet b = 2;\n");
+        assert_eq!(fixture.stream.revision(), accepted.revision);
+        assert!(Arc::ptr_eq(
+            fixture.stream.highlights(),
+            &accepted.highlights
+        ));
+        assert_eq!(fixture.stream.work_stats(), work);
+    }
+    Ok(())
+}
+
+#[test]
+fn edit_input_limits_count_removed_bytes() -> TestResult {
+    let mut fixture = SyntaxBuilder::default().build();
+    let accepted = fixture.append("let café=1;")?;
+    let work = fixture.stream.work_stats();
+    assert_matches!(
+        fixture.edit([(0..4, "x".repeat(MAX_SOURCE_BYTES).as_str())]),
+        Err(SyntaxError::InputLimit { limit: MAX_SOURCE_BYTES, attempted }) if attempted == MAX_SOURCE_BYTES + 8
+    );
+    assert_eq!(fixture.stream.source(), "let café=1;");
+    assert_eq!(fixture.stream.revision(), accepted.revision);
+    assert_eq!(fixture.stream.work_stats(), work);
+    Ok(())
+}
+
+#[test]
+fn empty_and_no_op_batches_do_no_work() -> TestResult {
+    let mut fixture = SyntaxBuilder::default().build();
+    let accepted = fixture.append("let café = 1;\n")?;
+    let work = fixture.stream.work_stats();
+    for batch in [
+        vec![],
+        vec![(3..3, "")],
+        vec![(0..3, "let"), (4..9, "café")],
+    ] {
+        let update = fixture.edit(batch)?;
+        assert_eq!(update.base_revision, update.revision);
+        assert_eq!(update.changed_lines, 1..1);
+        assert!(Arc::ptr_eq(&update.highlights, &accepted.highlights));
+        assert_eq!(fixture.stream.work_stats(), work);
+    }
     Ok(())
 }
 
