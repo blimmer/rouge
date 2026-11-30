@@ -3,6 +3,7 @@ name = "rouge-framer"
 description = "Framer preset for packaging and publishing Rouge apps"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -25,5 +26,5 @@ xshell = "0.2"
 workspace = true
 
 [[test]]
-name = "pages_test"
-path = "tests/platform/web/pages_test.rs"
+name = "integration"
+path = "tests/integration.rs"

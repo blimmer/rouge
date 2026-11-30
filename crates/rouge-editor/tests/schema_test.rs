@@ -1,7 +1,5 @@
-mod support;
-
+use crate::support::{Kinds, TestResult};
 use rouge_editor::{Allowed, AtomSpec, KindSpec, MarkSpec, Schema, SchemaError, TextModel};
-use support::{Kinds, TestResult};
 
 #[test]
 fn registered_kinds_marks_and_atoms_resolve_by_name_and_identity() -> TestResult {

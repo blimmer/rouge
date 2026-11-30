@@ -4,6 +4,7 @@
 #[path = "../examples/shared/gallery/mod.rs"]
 mod gallery;
 
+use crate::shared::camera;
 use rouge::core::Rect;
 use rouge::core::access::{Action, Role};
 use rouge::core::testing::TestResult;

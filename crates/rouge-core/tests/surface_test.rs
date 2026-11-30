@@ -1,6 +1,4 @@
-mod common;
-
-use common::{Stage, StageBuilder};
+use crate::common::{Stage, StageBuilder};
 use rouge_core::testing::{
     BLUE, GREEN, LINEAR, RED, TestResult, TestUi, TestUiBuilder, WHITE, assert_near,
 };

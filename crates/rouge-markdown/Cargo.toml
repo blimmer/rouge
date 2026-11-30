@@ -3,6 +3,7 @@ name = "rouge-markdown"
 description = "Renderer-neutral Markdown documents, append streams and syntax-highlighted code blocks for Rouge"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -23,3 +24,7 @@ pulldown-cmark = "0.13.0"
 rouge-syntax = { workspace = true, default-features = false }
 serde = { workspace = true, features = ["rc"] }
 unicase = "2.10.0"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

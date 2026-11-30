@@ -1,6 +1,4 @@
-mod common;
-
-use common::{
+use crate::common::{
     BLUE, CLEAR, Canvas, RED, WHITE, backdrop, full, quads, render_layers, render_layers_on,
     split_scene,
 };

@@ -1,7 +1,6 @@
 #![cfg(feature = "all-languages")]
 
-mod support;
-
+use crate::support::{SyntaxBuilder, TestResult, line};
 use ast_grep_core::{
     AstGrep, Language, Pattern, PatternError,
     matcher::PatternBuilder,
@@ -13,7 +12,6 @@ use rouge_syntax::{
 };
 use rouge_theme::Rgba;
 use std::{assert_matches, fmt::Write, num::NonZeroU16, ops::Range, ptr};
-use support::{SyntaxBuilder, TestResult, line};
 
 #[test]
 fn shares_upstream_runtime_with_ast_grep() -> TestResult {

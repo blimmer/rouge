@@ -1,7 +1,5 @@
-mod support;
-
+use crate::support::{Cluster, Kinds, Scene, TestResult};
 use rouge_editor::{Attrs, EditError, Mark, MarkId, Node};
-use support::{Cluster, Kinds, Scene, TestResult};
 
 #[test]
 fn inclusive_marks_grow_at_their_end_and_exclusive_marks_do_not() -> TestResult {

@@ -1,6 +1,4 @@
-mod common;
-
-use common::{builder, handheld_test, viewport};
+use crate::common::{builder, handheld_test, viewport};
 use rouge_core::access;
 use rouge_core::testing::{TestResult, counter};
 use rouge_core::view;

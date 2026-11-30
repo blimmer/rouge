@@ -1,8 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-mod common;
-
-use common::TestResult;
+use crate::common::TestResult;
 use rouge_bench::bench::play;
 use rouge_bench::scenarios::Case;
 

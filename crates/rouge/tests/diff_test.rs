@@ -1,12 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-#[path = "../examples/shared/diff/mod.rs"]
-mod diff;
-#[allow(dead_code)]
-#[path = "../examples/shared/palette.rs"]
-mod palette;
-
-use diff::{Patch, SAMPLE, Tone, diff_view};
+use crate::shared::diff::{Patch, SAMPLE, Tone, diff_view};
 use rouge::core::MemoryClipboard;
 use rouge::core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge::prelude::*;

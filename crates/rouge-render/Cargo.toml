@@ -3,6 +3,7 @@ name = "rouge-render"
 description = "wgpu renderer, effects and shared GPU surfaces for Rouge"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -36,5 +37,5 @@ objc2-metal = { version = "0.3.2", default-features = false, features = ["std", 
 workspace = true
 
 [[test]]
-name = "interop_io_surface_test"
-path = "tests/interop/io_surface_test.rs"
+name = "integration"
+path = "tests/integration.rs"

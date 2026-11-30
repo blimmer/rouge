@@ -1,10 +1,8 @@
-mod support;
-
+use crate::support::{Cluster, Kinds, Scene, TestResult};
 use rouge_editor::{
     Bias, BlockChange, BlockId, Edit, EditError, Filter, HistoryMode, Mark, Origin, Selection,
     SelectionRange, Transaction,
 };
-use support::{Cluster, Kinds, Scene, TestResult};
 
 #[test]
 fn merged_typing_undoes_as_one_group_until_the_group_is_sealed() -> TestResult {

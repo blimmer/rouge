@@ -1,6 +1,4 @@
-mod common;
-
-use common::{RED, WHITE, backdrop, full, over, quads, render_layers, split_scene};
+use crate::common::{RED, WHITE, backdrop, full, over, quads, render_layers, split_scene};
 use rouge_render::headless::assert_near;
 use rouge_render::{Color, Corners, EffectDraw, Glass, GpuError, LayerDraw, Point, Quad, Rect};
 

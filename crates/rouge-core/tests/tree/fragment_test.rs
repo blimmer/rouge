@@ -1,6 +1,4 @@
-mod common;
-
-use common::{Random, edit};
+use crate::tree_common::{Random, edit};
 use rouge_core::Wake;
 use rouge_core::testing::{LINEAR, RED, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{

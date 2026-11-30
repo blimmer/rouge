@@ -3,6 +3,7 @@ name = "rouge-bench"
 description = "Headless benchmark scenarios for Rouge"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -25,3 +26,7 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

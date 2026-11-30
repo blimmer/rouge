@@ -1,10 +1,8 @@
 #![cfg(feature = "all-languages")]
 
-mod support;
-
+use crate::support::{SyntaxBuilder, TestResult, line};
 use rouge_syntax::{MAX_SOURCE_BYTES, SyntaxError, analyze};
 use std::{assert_matches, fmt::Write, str, sync::Arc};
-use support::{SyntaxBuilder, TestResult, line};
 
 #[test]
 fn growing_code_and_plain_text_have_linear_work() -> TestResult {

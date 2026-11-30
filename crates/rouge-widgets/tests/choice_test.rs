@@ -1,6 +1,4 @@
-mod common;
-
-use common::builder;
+use crate::common::builder;
 use rouge_core::access::{Action, Role, Toggled};
 use rouge_core::testing::{TestResult, assert_near};
 use rouge_core::view;

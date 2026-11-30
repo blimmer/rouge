@@ -1,10 +1,8 @@
-mod support;
-
+use crate::support::{Cluster, Kinds, Rng, Scene, TestResult, describe};
 use rouge_editor::{
     Attrs, Bias, BlockId, Document, Editor, Mark, OpId, Place, ReplicaId, SyncBatch, Update,
     Version,
 };
-use support::{Cluster, Kinds, Rng, Scene, TestResult, describe};
 
 #[test]
 fn concurrent_edits_converge_under_any_delivery_order_and_duplicates() -> TestResult {

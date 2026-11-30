@@ -1,6 +1,4 @@
-mod common;
-
-use common::builder;
+use crate::common::builder;
 use rouge_core::testing::{TestResult, counter};
 use rouge_core::{
     Point, PointerButton, Rect, ResizeEdge, Styled, WindowCommand, div, window_handle,

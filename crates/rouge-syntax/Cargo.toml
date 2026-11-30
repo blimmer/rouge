@@ -3,6 +3,7 @@ name = "rouge-syntax"
 description = "Tree-sitter syntax highlighting, symbol tags and syntax themes for Rouge"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -151,3 +152,7 @@ cc = "1.4.5"
 
 [dev-dependencies]
 ast-grep-core = "0.51.0"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

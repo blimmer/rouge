@@ -1,13 +1,16 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-#[allow(dead_code)]
-#[path = "../examples/shared/mod.rs"]
-mod shared;
 #[path = "../examples/shared/todo/mod.rs"]
 mod todo;
 #[path = "../examples/shared/web_thread_view.rs"]
 mod web_thread_view;
 
+use crate::shared::counter_view::counter;
+use crate::shared::diff::{Patch, SAMPLE, diff_view};
+use crate::shared::effects_view::effects_demo;
+use crate::shared::glass_view::glass;
+use crate::shared::motion_view::motion_demo;
+use crate::shared::settings_view::settings;
 use rouge::core::WindowCommand;
 use rouge::core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge::persist::MemoryStorage;
@@ -16,12 +19,6 @@ use rouge::webview::testing::FakeEngine;
 use rouge::webview::{PageCommand, WebViewEvent, provide_web_engine};
 use rouge::widgets::bundled_fonts;
 use rouge::widgets::tokens::MotionScale;
-use shared::counter_view::counter;
-use shared::diff::{Patch, SAMPLE, diff_view};
-use shared::effects_view::effects_demo;
-use shared::glass_view::glass;
-use shared::motion_view::motion_demo;
-use shared::settings_view::settings;
 use std::error::Error;
 use std::rc::Rc;
 use web_thread_view::web_thread;

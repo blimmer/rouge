@@ -1,6 +1,4 @@
-mod common;
-
-use common::handheld_test;
+use crate::common::handheld_test;
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{Edges, Point, Styled, div};

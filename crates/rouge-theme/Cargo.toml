@@ -3,6 +3,7 @@ name = "rouge-theme"
 description = "Renderer-neutral colors, UI and Markdown palettes, and semantic control states for Rouge"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -18,3 +19,7 @@ serde.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

@@ -1,0 +1,57 @@
+mod common;
+
+mod action_bar_test;
+mod alert_test;
+mod avatar_test;
+mod badge_test;
+#[cfg(feature = "webview")]
+mod board_test;
+mod breadcrumb_test;
+mod chip_test;
+mod choice_test;
+mod code_input_test;
+mod components_test;
+mod data_table_test;
+mod date_picker_test;
+mod effects_test;
+mod fab_test;
+mod field_test;
+mod grid_test;
+mod icon_test;
+mod inline_edit_test;
+mod input_test;
+mod interface_size_test;
+mod keyboard_bar_test;
+mod list_group_test;
+#[path = "macros/component_test.rs"]
+mod macros_component_test;
+mod markdown_test;
+mod material_test;
+mod menu_bar_test;
+mod menu_test;
+mod nav_bar_test;
+mod nav_stack_test;
+mod number_field_test;
+mod pager_test;
+mod picker_test;
+mod popover_test;
+mod progress_test;
+mod resizable_panel_test;
+mod roving_test;
+mod scroll_view_test;
+mod search_field_test;
+mod sheet_test;
+mod skeleton_test;
+mod slider_test;
+mod sortable_test;
+mod style_test;
+mod tabs_test;
+mod tag_input_test;
+mod toast_test;
+mod tokens_test;
+mod transcript_test;
+mod tree_test;
+#[cfg(feature = "webview")]
+mod web_card_test;
+mod wheel_test;
+mod window_chrome_test;

@@ -1,9 +1,7 @@
-mod support;
-
+use crate::support::{Kinds, Scene, TestResult};
 use rouge_editor::{
     Attrs, Bias, Document, EditError, Mark, Message, PeerPresence, ReplicaId, Selection, Session,
 };
-use support::{Kinds, Scene, TestResult};
 
 #[test]
 fn local_edits_reach_a_peer_once_and_are_never_echoed_back() -> TestResult {

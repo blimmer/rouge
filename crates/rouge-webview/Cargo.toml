@@ -3,6 +3,7 @@ name = "rouge-webview"
 description = "System web views placed by Rouge layout: WKWebView, WebKitGTK, Android WebView and iframes"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -64,12 +65,8 @@ web-sys = { version = "0.3", features = [
 workspace = true
 
 [[test]]
-name = "view_test"
-path = "tests/view_test.rs"
-
-[[test]]
-name = "engine_test"
-path = "tests/engine_test.rs"
+name = "integration"
+path = "tests/integration.rs"
 
 [[test]]
 name = "platform_apple_test"

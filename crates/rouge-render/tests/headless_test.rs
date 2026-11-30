@@ -1,6 +1,4 @@
-mod common;
-
-use common::{CLEAR, Canvas, RED, TestResult, quads};
+use crate::common::{CLEAR, Canvas, RED, TestResult, quads};
 use image::load_from_memory;
 use rouge_render::headless::assert_near;
 use rouge_render::{Color, LayerDraw, Quad, Rect};

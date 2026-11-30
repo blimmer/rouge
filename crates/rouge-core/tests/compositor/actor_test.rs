@@ -1,7 +1,4 @@
-#[path = "../common/mod.rs"]
-mod common;
-
-use common::{Stage, StageBuilder, WINDOW, square};
+use crate::common::{Stage, StageBuilder, WINDOW, square};
 use rouge_core::testing::{LINEAR, TestResult};
 use rouge_core::{CompositorEvent, Keyframes, LayerProp, Message, MotionId};
 use rouge_render::headless::assert_near;

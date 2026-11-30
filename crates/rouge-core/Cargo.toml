@@ -3,6 +3,7 @@ name = "rouge-core"
 description = "Element tree, styles, layout, text, views and the layer compositor for Rouge"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -41,33 +42,5 @@ wgpu.workspace = true
 workspace = true
 
 [[test]]
-name = "compositor_actor_test"
-path = "tests/compositor/actor_test.rs"
-
-[[test]]
-name = "compositor_thread_test"
-path = "tests/compositor/thread_test.rs"
-
-[[test]]
-name = "compositor_layers_test"
-path = "tests/compositor/layers_test.rs"
-
-[[test]]
-name = "tree_edit_test"
-path = "tests/tree/edit_test.rs"
-
-[[test]]
-name = "tree_fragment_test"
-path = "tests/tree/fragment_test.rs"
-
-[[test]]
-name = "macros_component_test"
-path = "tests/macros/component_test.rs"
-
-[[test]]
-name = "macros_view_test"
-path = "tests/macros/view_test.rs"
-
-[[test]]
-name = "tree_paint_test"
-path = "tests/tree/paint_test.rs"
+name = "integration"
+path = "tests/integration.rs"

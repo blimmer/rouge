@@ -3,6 +3,7 @@ name = "rouge-editor"
 description = "Headless multiplayer SumTree CRDT documents, schemas, transactions, selections, ranged data, display maps and history for Rouge"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -19,3 +20,7 @@ serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

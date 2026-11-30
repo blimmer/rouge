@@ -1,7 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-mod common;
-use common::TestResult;
+use crate::common::TestResult;
 use rouge::core::testing::{TestUi, TestUiBuilder};
 use rouge::prelude::*;
 use rouge::widgets::bundled_fonts;

@@ -1,6 +1,4 @@
-mod common;
-
-use common::{Random, edit};
+use crate::tree_common::{Random, edit};
 use rouge_core::testing::{RED, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{Color, Palette, Role, StyleDelta, Styled, Theme, div, each, scroll, text};
 use rouge_reactive::{ReadSignal, Runtime, Signal, signal};

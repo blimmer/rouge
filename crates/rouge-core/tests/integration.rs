@@ -1,0 +1,46 @@
+mod common;
+#[path = "tree/common/mod.rs"]
+mod tree_common;
+
+mod access_test;
+mod animation_test;
+mod canvas_test;
+mod clipboard_test;
+#[path = "compositor/actor_test.rs"]
+mod compositor_actor_test;
+#[path = "compositor/layers_test.rs"]
+mod compositor_layers_test;
+mod compositor_test;
+#[path = "compositor/thread_test.rs"]
+mod compositor_thread_test;
+mod control_test;
+mod design_test;
+mod editable_test;
+mod event_test;
+mod focus_test;
+mod image_test;
+mod keymap_test;
+mod length_test;
+#[path = "macros/component_test.rs"]
+mod macros_component_test;
+#[path = "macros/view_test.rs"]
+mod macros_view_test;
+mod motion_test;
+mod path_test;
+mod prop_test;
+mod scroll_test;
+mod selection_test;
+mod style_test;
+mod surface_test;
+mod testing_test;
+mod text_test;
+mod theme_test;
+#[path = "tree/fragment_test.rs"]
+mod tree_fragment_test;
+#[path = "tree/paint_test.rs"]
+mod tree_paint_test;
+mod tree_test;
+mod ui_test;
+mod view_test;
+mod window_test;
+mod zz_repro_test;

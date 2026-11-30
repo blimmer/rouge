@@ -1,6 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
-mod common;
-use common::TestResult;
+
+use crate::common::TestResult;
 use serde_json::{Value, json, to_vec};
 use std::fs::write;
 use std::process::Command;

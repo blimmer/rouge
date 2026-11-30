@@ -1,6 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "../camera.rs"]
-mod camera;
 mod controls;
 mod data;
 mod foundations;
@@ -12,6 +9,8 @@ mod stage;
 mod streaming;
 mod touch;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::camera;
 use rouge::core::{
     AnyView, Appearance, Div, Rgba, Role, Styled, Theme, UiPalette, View, appearance, component,
     div, presentation, scroll, text, view,

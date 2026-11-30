@@ -3,6 +3,7 @@ name = "rouge-reactive"
 description = "Fine-grained signals, memos, effects and scopes for Rouge"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -34,3 +35,7 @@ web-time.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 rouge-reactive = { path = ".", features = ["tokio-rt"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

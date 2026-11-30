@@ -1,6 +1,4 @@
-mod common;
-
-use common::{builder, line_widths};
+use crate::common::{builder, line_widths};
 use rouge_core::Role;
 use rouge_core::testing::{TestResult, assert_near};
 use rouge_core::{Color, Rect, Styled, UiPalette, div};

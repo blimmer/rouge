@@ -1,6 +1,4 @@
-mod common;
-
-use common::builder;
+use crate::common::builder;
 use rouge_core::access::{Action, Role};
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;

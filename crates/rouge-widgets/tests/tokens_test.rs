@@ -1,6 +1,4 @@
-mod common;
-
-use common::builder;
+use crate::common::builder;
 use rouge_core::testing::{RED, TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{Color, InputKind, LayoutTransition, Styled, View, div};

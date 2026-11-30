@@ -1,6 +1,4 @@
-mod common;
-
-use common::handheld_test;
+use crate::common::handheld_test;
 use rouge_core::testing::{TestError, TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{Point, ScrollState, Scrollable, Styled, div, scroll};

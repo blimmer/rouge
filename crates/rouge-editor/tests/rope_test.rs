@@ -1,9 +1,7 @@
-mod support;
-
+use crate::support::{Rng, TestResult};
 use rouge_editor::{Bias, EditError, Point, Rope, Utf16Point};
 use std::iter::once;
 use std::ops::Range;
-use support::{Rng, TestResult};
 
 #[test]
 fn rope_handles_crlf_chunk_boundaries_and_nested_slices() -> TestResult {

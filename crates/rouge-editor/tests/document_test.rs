@@ -1,9 +1,7 @@
-mod support;
-
+use crate::support::{Kinds, Scene, TestResult, outline};
 use rouge_editor::{
     Atom, Attrs, BlockId, Document, EditError, Mark, Node, Point, ReplicaId, Utf16Point,
 };
-use support::{Kinds, Scene, TestResult, outline};
 
 #[test]
 fn blocks_are_the_lines_of_one_text_with_kinds_attrs_and_depth() -> TestResult {

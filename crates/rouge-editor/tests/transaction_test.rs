@@ -1,10 +1,8 @@
-mod support;
-
+use crate::support::{Kinds, Scene, TestResult};
 use rouge_editor::{
     Atom, Attrs, BlockId, Document, EditError, HistoryMode, Node, Place, Point, Selection,
     Utf16Point,
 };
-use support::{Kinds, Scene, TestResult};
 
 #[test]
 fn replacements_accept_offsets_points_and_utf16_points() -> TestResult {

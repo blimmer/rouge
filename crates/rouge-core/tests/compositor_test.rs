@@ -1,6 +1,4 @@
-mod common;
-
-use common::{Stage, StageBuilder, background, quads, settled, square};
+use crate::common::{Stage, StageBuilder, background, quads, settled, square};
 use rouge_core::Corners;
 use rouge_core::testing::{BLUE, LINEAR, RED, TestResult, WHITE, assert_near};
 use rouge_core::{

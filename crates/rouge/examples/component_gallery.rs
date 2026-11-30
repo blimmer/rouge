@@ -1,3 +1,6 @@
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "shared/camera.rs"]
+mod camera;
 #[path = "shared/gallery/mod.rs"]
 mod gallery;
 

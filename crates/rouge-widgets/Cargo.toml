@@ -3,6 +3,7 @@ name = "rouge-widgets"
 description = "Rouge's component set: bundled fonts, rem-based tokens, typography, icons and widgets"
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -37,15 +38,5 @@ zeno.workspace = true
 workspace = true
 
 [[test]]
-name = "macros_component_test"
-path = "tests/macros/component_test.rs"
-
-[[test]]
-name = "web_card_test"
-path = "tests/web_card_test.rs"
-required-features = ["webview"]
-
-[[test]]
-name = "board_test"
-path = "tests/board_test.rs"
-required-features = ["webview"]
+name = "integration"
+path = "tests/integration.rs"

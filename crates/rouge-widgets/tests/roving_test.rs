@@ -1,6 +1,4 @@
-mod common;
-
-use common::builder;
+use crate::common::builder;
 use rouge_core::{Styled, div};
 use rouge_reactive::Runtime;
 use rouge_widgets::RovingFocus;

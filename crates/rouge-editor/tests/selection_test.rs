@@ -1,7 +1,5 @@
-mod support;
-
+use crate::support::{Scene, TestResult};
 use rouge_editor::{EditError, Selection, SelectionGoal, SelectionRange};
-use support::{Scene, TestResult};
 
 #[test]
 fn overlapping_ranges_merge_and_keep_the_primary_direction_and_goal() -> TestResult {

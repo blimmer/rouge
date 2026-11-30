@@ -1,6 +1,4 @@
-mod common;
-
-use common::{builder, handheld_test, line_widths};
+use crate::common::{builder, handheld_test, line_widths};
 use rouge_core::testing::{BLACK, GREEN, RED, TestError, TestResult, TestUi, WHITE};
 use rouge_core::{Color, Palette, Point, PointerButton, Styled, UiPalette, div};
 use rouge_reactive::{Runtime, signal};

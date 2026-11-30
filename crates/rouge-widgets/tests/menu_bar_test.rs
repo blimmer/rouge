@@ -1,6 +1,4 @@
-mod common;
-
-use common::builder;
+use crate::common::builder;
 use rouge_core::testing::TestResult;
 use rouge_core::{Menu, MenuItem, Point, Styled, WindowCommand, div, editable, focus_handle};
 use rouge_reactive::{Runtime, signal};

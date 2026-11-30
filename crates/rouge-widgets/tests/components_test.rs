@@ -1,6 +1,4 @@
-mod common;
-
-use common::handheld_test;
+use crate::common::handheld_test;
 use rouge_core::access::{Action, Role, Toggled};
 use rouge_core::testing::{TestError, TestResult, TestUi, assert_near, counter};
 use rouge_core::{

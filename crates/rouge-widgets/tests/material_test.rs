@@ -1,6 +1,4 @@
-mod common;
-
-use common::builder;
+use crate::common::builder;
 use rouge_core::testing::{TestError, TestResult};
 use rouge_core::view;
 use rouge_core::{Color, Styled, div};
