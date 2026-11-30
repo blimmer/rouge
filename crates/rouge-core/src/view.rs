@@ -19,6 +19,7 @@ use crate::tree::{
     ElementId, ElementSpec, Event, FocusSpec, Interaction, Kind, Node, On, STATES, Tree, Trigger,
 };
 use crate::window::Sent;
+use rouge_editor::BlockId;
 use rouge_macros::component;
 use rouge_reactive::{ReadSignal, Scope, Signal, effect, provide_context, run_in, use_context};
 use rouge_render::{BlendMode, EffectInstance, ImageData, Mask, Point, Rect, Size};
@@ -51,6 +52,7 @@ pub(crate) enum Op {
     LayoutTransition(LayoutTransition),
     Access(AccessOp),
     TestId(String),
+    Rebind(BlockId),
 }
 
 impl Op {
@@ -72,6 +74,7 @@ impl Op {
             Op::LayoutTransition(transition) => tree.set_layout_transition(id, transition),
             Op::Access(op) => tree.set_access(id, op),
             Op::TestId(name) => tree.set_test_id(id, name),
+            Op::Rebind(block) => tree.rebind_leaf(id, block),
         }
     }
 }

@@ -190,6 +190,34 @@ fn an_empty_preedit_outside_a_composition_leaves_the_selected_text_alone() {
     }
 }
 
+#[test]
+fn page_keys_move_a_multiline_field_by_its_visible_rows() {
+    let _rt = Runtime::new().enter();
+    let lines: Vec<String> = (0..12).map(|line| format!("{line:02}")).collect();
+    let value = signal(lines.join("\n"));
+    let selection = signal(0..0);
+    let mut ui = TestUiBuilder::default().build(move || {
+        let field = editable(value).multiline().max_rows(4).selection(selection);
+        div().size_full().child(field.w_full().autofocus())
+    });
+    ui.press("cmd-up");
+    ui.press("pagedown");
+    assert_eq!(selection.get(), 12..12, "four rows down");
+    ui.press("pagedown");
+    assert_eq!(selection.get(), 24..24);
+    ui.press("shift-pageup");
+    assert_eq!(selection.get(), 12..24);
+    ui.press("pageup");
+    ui.press("pageup");
+    assert_eq!(selection.get(), 0..0);
+    ui.press("pagedown");
+    ui.press("pagedown");
+    ui.press("pagedown");
+    assert_eq!(selection.get(), 33..33, "the last line at the goal column");
+    ui.press("pagedown");
+    assert_eq!(selection.get(), 35..35, "then the end");
+}
+
 fn field(value: Signal<String>) -> TestUi {
     TestUiBuilder::default()
         .build(move || div().size_full().p(10.0).child(editable(value).w_full()))

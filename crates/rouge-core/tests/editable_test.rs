@@ -12,8 +12,9 @@ use rouge_core::testing::{
     BLUE, RED, TestResult, TestUi, TestUiBuilder, WHITE, assert_near, counter,
 };
 use rouge_core::{
-    ClipboardMedia, Color, EditAction, ImeEvent, Key, MemoryClipboard, Modifiers, Point,
-    PointerButton, SpanStyle, Styled, div, editable, editable_document, scroll,
+    Apply, ClipboardMedia, Color, EditAction, Editable, ImeEvent, Key, MemoryClipboard, Modifiers,
+    Point, PointerButton, SpanStyle, Styled, div, editable, editable_document, scroll,
+    virtual_list,
 };
 use rouge_reactive::{Runtime, Signal, signal};
 use rouge_render::headless::Image;
@@ -932,11 +933,128 @@ fn dragging_past_a_scrolled_document_autoscrolls_and_extends_the_selection() -> 
     Ok(())
 }
 
+#[test]
+fn a_no_wrap_document_line_reveals_its_caret_by_scrolling_the_container() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let long = "word ".repeat(80);
+    let doc = BlockDoc::new(&["short", long.trim_end()])?
+        .size(240.0, 100.0)
+        .no_wrap();
+    let mut ui = doc.build();
+    let line = ui.rect_of("block-1")?;
+    assert!(
+        line.size.width > 1000.0,
+        "the line keeps its own width: {line:?}"
+    );
+    ui.click(Point::new(line.origin.x + 4.0, line.center().y));
+    ui.press("end");
+    let caret = ui.text_cursor_area().ok_or("caret")?;
+    assert!((200.0..240.0).contains(&caret.origin.x), "{caret:?}");
+    let scrolled = ui.rect_of("block-1")?;
+    assert!(scrolled.origin.x < line.origin.x - 800.0, "{scrolled:?}");
+    assert_eq!(ui.rect_of("block-0")?.origin.x, scrolled.origin.x);
+    ui.press("home");
+    let home = ui.text_cursor_area().ok_or("caret")?;
+    assert!((0.0..20.0).contains(&home.origin.x), "{home:?}");
+    Ok(())
+}
+
+#[test]
+fn a_leaf_bound_to_a_block_signal_rebinds_in_place_when_it_changes() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let doc = BlockDoc::new(&["alpha", "beta"])?;
+    let ids = doc.editor.with_untracked(|model| {
+        let blocks = model.document().blocks();
+        blocks.map(|block| block.id()).collect::<Vec<_>>()
+    });
+    let which = signal(ids[0]);
+    let mut ui = TestUiBuilder::default().build(move || {
+        let leaf = editable(which).w_full().test_id("leaf");
+        editable_document((doc.editor, doc.view))
+            .size_full()
+            .child(leaf)
+    });
+    assert_eq!(ui.text_of("leaf").as_deref(), Some("alpha"));
+    let before = ui.stats();
+    which.set(ids[1]);
+    ui.advance(0.0);
+    assert_eq!(ui.text_of("leaf").as_deref(), Some("beta"));
+    assert_eq!((ui.stats() - before).elements_created, 0);
+    ui.click_on("leaf")?;
+    ui.press("end");
+    ui.type_text("!");
+    assert_eq!(source(doc.editor), "alpha\nbeta!");
+    Ok(())
+}
+
+#[test]
+fn page_keys_move_a_document_caret_a_viewport_at_a_time_onto_unmounted_lines() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let lines: Vec<String> = (0..200).map(|line| format!("line {line:03}")).collect();
+    let mut model = Editor::new(Document::source(ReplicaId::new(1), &lines.join("\n")));
+    let view = model.attach(Selection::caret(0))?;
+    let editor = signal(model);
+    let mut ui = TestUiBuilder::default().size(240.0, 100.0).build(move || {
+        let caret = move || {
+            editor.with(|model| {
+                let head = model.selection(view).ok()?.primary().head;
+                Some(model.document().text().to_point(head).ok()?.line)
+            })
+        };
+        let row = move |index: usize| {
+            let block = editor
+                .with_untracked(|model| model.document().block_at(index).map(|block| block.id()));
+            let leaf = block.map(|block| {
+                editable(block)
+                    .no_wrap()
+                    .text_size(16.0)
+                    .test_id(format!("line-{index}"))
+            });
+            div().h(40.0).child(leaf)
+        };
+        let list = virtual_list(|| 200, 40.0, row)
+            .overscan(1)
+            .pinned(move || caret().into_iter().collect())
+            .size_full();
+        editable_document((editor, view)).size_full().child(list)
+    });
+    let primary = move || editor.with_untracked(|model| model.selection(view).map(|s| s.primary()));
+    let stride = "line 000\n".len();
+    ui.click_on("line-0")?;
+    ui.press("end");
+    assert!(ui.rect_of("line-4").is_err(), "beyond the mounted rows");
+    ui.press("pagedown");
+    ui.advance(0.0);
+    let head = primary()?.head;
+    let line = head / stride;
+    assert!(line >= 4, "{line}");
+    assert_eq!(head % stride, "line 000".len(), "keeps the goal column");
+    let caret = ui.text_cursor_area().ok_or("caret")?;
+    let row = ui.rect_of(&format!("line-{line}"))?;
+    assert!(row.contains(caret.center()), "{row:?} {caret:?}");
+    assert!(caret.origin.y >= 0.0 && caret.max().y <= 100.0, "{caret:?}");
+    assert!(ui.rect_of("line-0").is_err(), "the scroller moved on");
+    ui.press("shift-pagedown");
+    ui.advance(0.0);
+    let range = primary()?;
+    assert!(range.anchor == head && range.head > head, "{range:?}");
+    for _ in 0..3 {
+        ui.press("pageup");
+        ui.advance(0.0);
+    }
+    let range = primary()?;
+    assert_eq!(range.anchor, range.head);
+    assert!(range.head < stride, "back on the first line");
+    assert_eq!(ui.rect_of("line-0")?.origin.y, 0.0, "back at the start");
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 struct BlockDoc {
     editor: Signal<Editor>,
     view: ViewId,
     size: (f32, f32),
+    no_wrap: bool,
 }
 
 impl BlockDoc {
@@ -951,7 +1069,13 @@ impl BlockDoc {
             editor: signal(model),
             view,
             size: (320.0, 200.0),
+            no_wrap: false,
         })
+    }
+
+    fn no_wrap(mut self) -> Self {
+        self.no_wrap = true;
+        self
     }
 
     fn size(mut self, width: f32, height: f32) -> Self {
@@ -960,13 +1084,19 @@ impl BlockDoc {
     }
 
     fn build(self) -> TestUi {
-        let BlockDoc { editor, view, size } = self;
+        let BlockDoc {
+            editor,
+            view,
+            size,
+            no_wrap,
+        } = self;
         let ui = TestUiBuilder::default().size(size.0, size.1);
         ui.clear(Color::WHITE).build(move || {
             let document = editable_document((editor, view))
                 .w_full()
                 .flex()
                 .col()
+                .when(no_wrap, Styled::items_start)
                 .gap(10.0)
                 .p(10.0)
                 .selection_color(Color::RED.with_alpha(0.35))
@@ -975,7 +1105,9 @@ impl BlockDoc {
                         let block = model.document().block(id);
                         block.map_or(0, |block| block.index())
                     });
-                    let field = editable(id).w_full().text_size(16.0);
+                    let field = editable(id).text_size(16.0);
+                    let field = field.when(no_wrap, Editable::no_wrap);
+                    let field = field.when(!no_wrap, Styled::w_full);
                     field.color(Color::BLACK).test_id(format!("block-{index}"))
                 });
             scroll().size_full().child(document)

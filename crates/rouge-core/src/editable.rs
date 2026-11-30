@@ -9,12 +9,12 @@ use crate::text::{Movement, SpanStyle, TextWrap};
 use crate::tree::InputHints as Hints;
 use crate::tree::edit::{Bound, EditOp, EditScope, Leaf, Link, Store, TextHandler, block_text};
 use crate::tree::{ElementId, Kind};
-use crate::view::{BuildCx, Div, Patch, Text, TextOp, View, div};
+use crate::view::{BuildCx, Div, Op, Patch, Text, TextOp, View, div};
 use crate::window::EditAction;
 use crate::{DelegateStyle, Styled};
 use rouge_editor::{Attrs, BlockId, Document, Editor, MarkSpec, ReplicaId, Selection, ViewId};
 use rouge_macros::component;
-use rouge_reactive::{Scope, Signal, effect, memo, on_cleanup, run_in, use_context};
+use rouge_reactive::{ReadSignal, Scope, Signal, effect, memo, on_cleanup, run_in, use_context};
 use rouge_render::Color;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -35,13 +35,31 @@ pub enum EditBinding {
         block: BlockId,
         view: Option<ViewId>,
     },
-    Block(BlockId),
+    Block {
+        block: BlockId,
+        live: Option<ReadSignal<BlockId>>,
+    },
     Text(Signal<String>),
 }
 
 impl From<BlockId> for EditBinding {
     fn from(block: BlockId) -> Self {
-        Self::Block(block)
+        Self::Block { block, live: None }
+    }
+}
+
+impl From<ReadSignal<BlockId>> for EditBinding {
+    fn from(live: ReadSignal<BlockId>) -> Self {
+        Self::Block {
+            block: live.get_untracked(),
+            live: Some(live),
+        }
+    }
+}
+
+impl From<Signal<BlockId>> for EditBinding {
+    fn from(block: Signal<BlockId>) -> Self {
+        block.read_only().into()
     }
 }
 
@@ -121,6 +139,7 @@ pub struct Editable {
     binding: EditBinding,
     scope: EditScope,
     rows: (usize, usize),
+    wrap: Option<TextWrap>,
     on_submit: Option<TextHandler>,
     submit_on_enter: bool,
     select_all_on_focus: bool,
@@ -133,6 +152,7 @@ pub fn editable(value: impl Into<EditBinding>) -> Editable {
         binding: value.into(),
         scope: EditScope::default(),
         rows: (1, usize::MAX),
+        wrap: None,
         on_submit: None,
         submit_on_enter: false,
         select_all_on_focus: false,
@@ -318,6 +338,16 @@ impl Editable {
         self
     }
 
+    pub fn no_wrap(mut self) -> Self {
+        self.wrap = Some(TextWrap::NoWrap);
+        self
+    }
+
+    pub fn tab_size(mut self, columns: u8) -> Self {
+        self.text = self.text.tab_size(columns);
+        self
+    }
+
     #[track_caller]
     pub fn on_submit(mut self, f: impl Fn(&str) + 'static) -> Self {
         let owner = Scope::current();
@@ -401,6 +431,8 @@ fn key_op(event: &KeyEvent, multiline: bool) -> Option<EditOp> {
         Key::ArrowDown if line => EditOp::Move(Movement::End, extend),
         Key::ArrowUp if multiline => EditOp::Move(Movement::Up, extend),
         Key::ArrowDown if multiline => EditOp::Move(Movement::Down, extend),
+        Key::PageUp if multiline => EditOp::Move(Movement::PageUp, extend),
+        Key::PageDown if multiline => EditOp::Move(Movement::PageDown, extend),
         Key::Home if modifiers.ctrl => EditOp::Move(Movement::Start, extend),
         Key::End if modifiers.ctrl => EditOp::Move(Movement::End, extend),
         Key::Home => EditOp::Move(Movement::LineStart, extend),
@@ -445,6 +477,33 @@ fn leaf(div: &mut Div, mut leaf: Leaf, wrap: TextWrap, doc: &Document) {
         data.style.wrap = wrap;
         data.content = block_text(doc, leaf.block);
         data.edit = Some(Box::new(leaf));
+    }
+}
+
+fn mount_leaf(
+    mut div: Div,
+    block: BlockId,
+    live: Option<ReadSignal<BlockId>>,
+    wrap: TextWrap,
+    cx: &mut BuildCx<'_>,
+) {
+    let context = use_context::<DocumentContext>();
+    let context = context.filter(|context| context.editor.is_alive());
+    if let Some(context) = context {
+        let leaf = Leaf::new(Some(context.scope), Some(block), None);
+        context.editor.with_untracked(|model| {
+            self::leaf(&mut div, leaf, wrap, model.document());
+        });
+        cx.queue.push(Patch::Edit(context.scope, EditOp::Sync));
+    }
+    let id = div.cursor(Cursor::Text).mount(cx);
+    if let (Some(live), Some(_)) = (live, context) {
+        let queue = cx.queue.clone();
+        effect(move || {
+            if let Some(block) = live.try_get() {
+                queue.push(Patch::Element(id, Op::Rebind(block)));
+            }
+        });
     }
 }
 
@@ -575,17 +634,9 @@ impl View for Editable {
             link,
         };
         let bound = match self.binding {
-            EditBinding::Block(block) => {
-                let context = use_context::<DocumentContext>();
-                if let Some(context) = context.filter(|context| context.editor.is_alive()) {
-                    let leaf = Leaf::new(Some(context.scope), Some(block), None);
-                    context.editor.with_untracked(|model| {
-                        self::leaf(&mut div, leaf, TextWrap::Wrap, model.document());
-                    });
-                    cx.queue.push(Patch::Edit(context.scope, EditOp::Sync));
-                }
-                div.cursor(Cursor::Text).mount(cx);
-                return;
+            EditBinding::Block { block, live } => {
+                let wrap = self.wrap.unwrap_or(TextWrap::Wrap);
+                return mount_leaf(div, block, live, wrap, cx);
             }
             EditBinding::Editor(editor) => attach(editor, None),
             EditBinding::EditorBlock {
@@ -619,11 +670,11 @@ impl View for Editable {
             scope.multiline,
             Leaf::new(None, bound.link.block, Some(self.rows)),
         );
-        let wrap = if multiline {
+        let wrap = self.wrap.unwrap_or(if multiline {
             TextWrap::Wrap
         } else {
             TextWrap::NoWrap
-        };
+        });
         bound.read(|model, _| self::leaf(&mut div, leaf, wrap, model.document()));
         let submit = (self.on_submit, self.submit_on_enter || !multiline);
         mount_scope(div, scope, bound, self.select_all_on_focus, submit, cx);

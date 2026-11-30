@@ -194,8 +194,16 @@ pub enum Movement {
     LineEnd,
     Up,
     Down,
+    PageUp,
+    PageDown,
     Start,
     End,
+}
+
+impl Movement {
+    pub(crate) const fn is_vertical(self) -> bool {
+        matches!(self, Self::Up | Self::Down | Self::PageUp | Self::PageDown)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -501,8 +509,8 @@ impl TextLayout {
             Movement::LineEnd => from.line_end(layout, extend),
             Movement::Up => from.previous_line(layout, extend),
             Movement::Down => from.next_line(layout, extend),
-            Movement::Start => to(0),
-            Movement::End => to(self.shaped.len),
+            Movement::Start | Movement::PageUp => to(0),
+            Movement::End | Movement::PageDown => to(self.shaped.len),
         })
     }
 

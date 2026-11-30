@@ -483,7 +483,8 @@ impl Tree {
                 node.set_placeholder(text.placeholder.as_str());
             }
         }
-        if let Some(bound) = element.edit_scope().and_then(|scope| scope.bound.as_ref())
+        let scope = element.edit_scope().filter(|scope| !scope.blocks);
+        if let Some(bound) = scope.and_then(|scope| scope.bound.as_ref())
             && node.value().is_none()
             && let Some(value) = bound.read(|model, link| block_text(model.document(), link.block))
         {

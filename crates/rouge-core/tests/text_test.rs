@@ -145,6 +145,16 @@ fn selection_moves_by_character_word_and_document() {
 }
 
 #[test]
+fn a_layout_without_a_viewport_pages_to_its_ends() {
+    let layout = shaped("one two three", None);
+    let middle = layout.select(4, 4);
+    let down = layout.move_selection(middle, Movement::PageDown, false);
+    assert_eq!(down.range(), 13..13);
+    let up = layout.move_selection(middle, Movement::PageUp, true);
+    assert_eq!((up.anchor(), up.focus()), (4, 0));
+}
+
+#[test]
 fn selection_moves_between_wrapped_lines() {
     let single = shaped("one two three four five six", None);
     let layout = shaped("one two three four five six", Some(single.size().0 / 3.0));

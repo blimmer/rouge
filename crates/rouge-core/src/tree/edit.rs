@@ -1,16 +1,20 @@
 use super::editor::{EditTransaction, InputHints};
 use super::events::On;
+use super::layers::Slot;
 use super::selection::{Origin, SelectionDrag, Unit, drag_range};
 use super::{ElementId, TextData, Tree};
 use crate::clipboard::{Clipboard, ClipboardMedia, ClipboardTarget, PasteRequest, Pasted};
+use crate::compositor::ScrollState;
 use crate::style::Dirty;
 use crate::text::{
-    Granularity, Movement, SpanStyle, TextLayout, TextSelection, TextSystem, TextWrap, boundary,
+    Granularity, Movement, SpanStyle, TextLayout, TextRect, TextSelection, TextSystem, TextWrap,
+    boundary,
 };
 use crate::ui::Wake;
+use crate::view::Patch;
 use rouge_editor::{
     AttrValue, Attrs, Bias, BlockId, Document, EditError, Editor as Model, HistoryMode, MarkSpec,
-    ReplicaId, Selection, Transaction, ViewId,
+    Point as TextPoint, ReplicaId, Selection, Transaction, ViewId,
 };
 use rouge_reactive::{Signal, batch};
 use rouge_render::{Color, Point, Rect};
@@ -102,18 +106,19 @@ impl Bound {
         }
     }
 
-    fn publish(&self, content: &str) {
+    fn publish(&self, doc: &Document) {
         if let Store::Owned(_, value) = &self.store
             && value.is_alive()
         {
-            batch(|| value.set_if_changed(content.to_owned()));
+            let content = block_text(doc, self.link.block);
+            batch(|| value.set_if_changed(content));
         }
     }
 }
 
 pub(crate) fn block_text(doc: &Document, block: Option<BlockId>) -> String {
-    let text = span_of(doc, block).and_then(|span| doc.text().slice(span).ok());
-    text.map_or_else(String::new, |text| text.to_string())
+    let span = span_of(doc, block);
+    span.map_or_else(String::new, |span| doc.text().chunks_in(span).collect())
 }
 
 fn primary(model: &Model, view: ViewId) -> Option<(usize, usize)> {
@@ -382,9 +387,8 @@ impl TextData {
         let mut pulled = Pulled::Same;
         let behind = |synced: &Document| !synced.same_snapshot(doc);
         if leaf.synced.as_ref().is_none_or(behind) {
-            let text = doc.text().slice(span.clone()).ok();
-            if !text.as_ref().is_some_and(|text| text.eq_str(&self.content)) {
-                self.content = text.map_or_else(String::new, |text| text.to_string());
+            if !doc.text().eq_str_in(span.clone(), &self.content) {
+                self.content = doc.text().chunks_in(span.clone()).collect();
                 pulled = Pulled::Content;
             }
             let marks = mark_spans(doc, &span, style);
@@ -412,6 +416,9 @@ impl TextData {
     }
 
     pub(super) fn scroll_to_caret(&mut self) -> bool {
+        if self.edit.as_ref().is_none_or(|leaf| leaf.scope.is_some()) {
+            return false;
+        }
         let Some(layout) = &self.layout else {
             return false;
         };
@@ -459,6 +466,7 @@ pub(crate) struct EditScope {
     held: (usize, usize),
     upstream: Option<usize>,
     typing: bool,
+    revealing: bool,
     goal_x: Option<f32>,
 }
 
@@ -673,6 +681,10 @@ impl Tree {
         let up = match movement {
             Movement::Start => return Some((limit.start, false)),
             Movement::End => return Some((limit.end, false)),
+            Movement::PageUp | Movement::PageDown => {
+                let up = movement == Movement::PageUp;
+                return self.page(scope, doc, limit, head, up, system);
+            }
             movement => movement == Movement::Up,
         };
         let (leaf, span) = self.leaf_at(scope, doc, head)?;
@@ -697,9 +709,7 @@ impl Tree {
             Movement::Up | Movement::Down => {}
             _ => return Some(landed),
         }
-        let text = self.elements[leaf].kind.text()?;
-        let x = self.text_rect(leaf, text, before).origin.x;
-        let x = *self.scope_mut(scope)?.goal_x.get_or_insert(x);
+        let x = self.goal_x(scope, leaf, before)?;
         if (after.y - before.y).abs() > 0.5 {
             let line = self.hit_line((leaf, &span), x, |_| after.y + 1.0, system);
             return line.or(Some(landed));
@@ -723,6 +733,102 @@ impl Tree {
         };
         let line = self.hit_line((leaf, &span), x, y, system);
         line.or(Some((next, false)))
+    }
+
+    fn page(
+        &mut self,
+        scope: ElementId,
+        doc: &Document,
+        limit: &Range<usize>,
+        head: usize,
+        up: bool,
+        system: &mut TextSystem,
+    ) -> Option<(usize, bool)> {
+        let (leaf, span) = self.leaf_at(scope, doc, head)?;
+        let upstream = self.scope(scope)?.upstream == Some(head);
+        let caret = self.leaf_caret(leaf, &span, head, upstream, system)?;
+        let x = self.goal_x(scope, leaf, caret)?;
+        let text = self.laid_out(leaf, system)?;
+        let (height, fallback) = (text.layout.as_ref()?.size().1, text.content_size.height);
+        let scroller = self.scroller(leaf);
+        let viewport = scroller.map_or(fallback, |(_, state)| state.viewport.height);
+        let pitch = caret.height.max(1.0);
+        let rows = ((viewport / pitch).floor() as usize).max(1);
+        let travel = rows as f32 * pitch * if up { -1.0 } else { 1.0 };
+        if let Some((scroller, state)) = scroller {
+            let target = state.clamp(state.offset + Point::new(0.0, travel));
+            self.scroll_to(scroller, target, false);
+        }
+        let within = caret.y + travel;
+        if (0.0..height).contains(&within) {
+            let hit = self.hit_line((leaf, &span), x, |_| within + 1.0, system);
+            return hit.or(Some((head, upstream)));
+        }
+        let rope = doc.text();
+        let at = rope.to_point(head).ok()?;
+        let (first, last) = (
+            rope.to_point(limit.start).ok()?,
+            rope.to_point(limit.end).ok()?,
+        );
+        let line = if up {
+            at.line.saturating_sub(rows).max(first.line)
+        } else {
+            at.line.saturating_add(rows).min(last.line)
+        };
+        let edge = if up { limit.start } else { limit.end };
+        if line == at.line {
+            return Some((edge, false));
+        }
+        let start = rope.to_offset(TextPoint::new(line, 0)).ok()?;
+        if let Some((leaf, span)) = self.leaf_at(scope, doc, start) {
+            let y = self.leaf_caret(leaf, &span, start, false, system)?.y + 1.0;
+            if let Some(hit) = self.hit_line((leaf, &span), x, |_| y, system) {
+                return Some(hit);
+            }
+        }
+        let column = rope.clip_offset(TextPoint::new(line, at.column), Bias::Left);
+        Some((column.clamp(limit.start, limit.end), false))
+    }
+
+    fn leaf_caret(
+        &mut self,
+        leaf: ElementId,
+        span: &Range<usize>,
+        at: usize,
+        upstream: bool,
+        system: &mut TextSystem,
+    ) -> Option<TextRect> {
+        let text = self.laid_out(leaf, system)?;
+        let layout = text.layout.as_ref()?;
+        let caret = layout.caret_at(boundary(&text.content, at - span.start), upstream);
+        Some(layout.caret(caret, CARET_WIDTH))
+    }
+
+    fn goal_x(&mut self, scope: ElementId, leaf: ElementId, caret: TextRect) -> Option<f32> {
+        let text = self.elements[leaf].kind.text()?;
+        let x = self.text_rect(leaf, text, caret).origin.x;
+        Some(*self.scope_mut(scope)?.goal_x.get_or_insert(x))
+    }
+
+    fn scroller(&self, leaf: ElementId) -> Option<(ElementId, ScrollState)> {
+        self.chain(leaf).into_iter().rev().skip(1).find_map(|id| {
+            let layer = self.layer_id(id, Slot::Content)?;
+            Some((id, self.layers.scroll(layer)?))
+        })
+    }
+
+    pub(crate) fn rebind_leaf(&mut self, id: ElementId, block: BlockId) {
+        let text = self.elements.get_mut(id).and_then(|e| e.kind.text_mut());
+        let Some(leaf) = text.and_then(|text| text.edit.as_deref_mut()) else {
+            return;
+        };
+        if leaf.block == Some(block) {
+            return;
+        }
+        (leaf.block, leaf.synced) = (Some(block), None);
+        if let Some(scope) = leaf.scope {
+            self.queue.push(Patch::Edit(scope, EditOp::Sync));
+        }
     }
 
     fn sync_edit(&mut self, id: ElementId, bound: &Bound, local: bool) -> Option<Synced> {
@@ -767,7 +873,7 @@ impl Tree {
         }
         let range = scope.selection_range();
         if changed {
-            bound.publish(&block_text(&synced.0, bound.link.block));
+            bound.publish(&synced.0);
             self.mark_access(id);
             if self.focused == Some(id) {
                 Rc::make_mut(&mut self.clipboard_target);
@@ -780,7 +886,13 @@ impl Tree {
     }
 
     fn settle(&mut self, id: ElementId, reveal: bool, system: &mut TextSystem) {
-        let Some(leaf) = self.head_leaf(id) else {
+        let head = self.head_leaf(id);
+        let Some(scope) = self.scope_mut(id) else {
+            return;
+        };
+        let reveal = reveal || take(&mut scope.revealing);
+        let Some(leaf) = head else {
+            scope.revealing = reveal;
             return;
         };
         let Some(text) = self.elements[leaf].kind.text_mut() else {
@@ -855,7 +967,7 @@ impl Tree {
         if time - scope.activity > 1.0 {
             scope.typing = false;
         }
-        (scope.activity, scope.caret_hidden) = (time, false);
+        (scope.activity, scope.caret_hidden, scope.revealing) = (time, false, false);
         let (multiline, blocks) = (scope.multiline, scope.blocks);
         let (composing, composed) = (scope.composition.is_some(), scope.compose.is_some());
         let was_typing = scope.typing;
@@ -897,7 +1009,7 @@ impl Tree {
                 next = Some((range.end, range.end));
             }
             EditOp::Move(movement, extend) => {
-                vertical = matches!(movement, Movement::Up | Movement::Down);
+                vertical = movement.is_vertical();
                 let stepped = self.step(id, &doc, &limit, head, movement, system);
                 let to;
                 (to, upstream) = stepped.unwrap_or((head, false));
@@ -1028,7 +1140,7 @@ impl Tree {
             let block = bound.link.block;
             bound.write(|model, link| {
                 let wanted = primary(model, link.view);
-                if block_text(model.document(), block) == block_text(before, block)
+                if same_text(model.document(), before, block)
                     && model.rollback(link.view).is_some()
                     && let Some(wanted) = wanted
                 {
@@ -1153,6 +1265,14 @@ impl Tree {
     pub(crate) fn caret_area(&self) -> Option<Rect> {
         self.caret_rect(self.focused?)
     }
+}
+
+fn same_text(doc: &Document, other: &Document, block: Option<BlockId>) -> bool {
+    let text = |doc: &Document| {
+        let span = span_of(doc, block)?;
+        doc.text().slice(span).ok()
+    };
+    text(doc) == text(other)
 }
 
 fn peer_carets(model: &Model, span: &Range<usize>) -> Vec<(Shown, Color)> {
