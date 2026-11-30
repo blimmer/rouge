@@ -1,0 +1,549 @@
+use crate::EditError;
+use crate::attrs::{AttrValue, Attrs};
+use crate::id::{AtomId, BlockId, ByteId, OpId, ReplicaId, Version};
+use crate::marks::{ATOM_CHAR, Atom, Mark, MarkOp, Ranged, project};
+use crate::node::{Fragment, Node};
+use crate::position::{Anchor, Bias, Edit, Patch};
+use crate::rope::{Rope, ToOffset};
+use crate::schema::{KindId, MarkId, Schema, TextModel};
+use crate::sync::{Change, Op, Span, SyncBatch};
+use crate::text_crdt::TextCrdt;
+use crate::transaction::Transaction;
+use crate::tree_map::TreeMap;
+use std::ops::Range;
+use std::sync::{Arc, LazyLock, OnceLock};
+
+pub(crate) static KIND: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from("$kind"));
+pub(crate) static DEPTH: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from("$depth"));
+static FIRST_NAME: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(""));
+
+#[derive(Clone, Debug)]
+struct Lww {
+    id: OpId,
+    value: Option<AttrValue>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Readiness {
+    Ready,
+    Seen,
+    Waiting,
+}
+
+#[derive(Clone, Debug)]
+pub struct Document {
+    schema: Arc<Schema>,
+    replica: ReplicaId,
+    lamport: u64,
+    version: Version,
+    token: Arc<()>,
+    text: TextCrdt,
+    attrs: TreeMap<(ByteId, Arc<str>), Lww>,
+    marks: Arc<Vec<(OpId, MarkOp)>>,
+    ranges: OnceLock<Arc<Vec<Option<Range<usize>>>>>,
+    log: TreeMap<(ReplicaId, u64), Op>,
+}
+
+impl Document {
+    pub fn new(
+        replica: ReplicaId,
+        schema: Arc<Schema>,
+        nodes: impl IntoIterator<Item = Node>,
+    ) -> Result<Self, EditError> {
+        let mut transaction = Transaction::new(Self::empty(replica, schema));
+        transaction.fill(Fragment::from_nodes(nodes))?;
+        Ok(transaction.into_document())
+    }
+
+    pub fn source(replica: ReplicaId, text: &str) -> Self {
+        let mut doc = Self::empty(replica, Schema::source());
+        if !text.is_empty() {
+            let op = doc.stamp(Change::Insert {
+                origin: None,
+                text: text.into(),
+            });
+            doc.apply(op);
+        }
+        doc
+    }
+
+    fn empty(replica: ReplicaId, schema: Arc<Schema>) -> Self {
+        Self {
+            schema,
+            replica,
+            lamport: 0,
+            version: Version::new(),
+            token: Arc::new(()),
+            text: TextCrdt::default(),
+            attrs: TreeMap::default(),
+            marks: Arc::default(),
+            ranges: OnceLock::new(),
+            log: TreeMap::default(),
+        }
+    }
+
+    pub fn fork(&self, replica: ReplicaId) -> Self {
+        Self {
+            replica,
+            token: Arc::new(()),
+            ..self.clone()
+        }
+    }
+
+    pub fn replica(&self) -> ReplicaId {
+        self.replica
+    }
+
+    pub fn schema(&self) -> &Arc<Schema> {
+        &self.schema
+    }
+
+    pub fn version(&self) -> &Version {
+        &self.version
+    }
+
+    pub fn same_snapshot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.token, &other.token)
+    }
+
+    pub fn text(&self) -> &Rope {
+        self.text.rope()
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.text().line_count()
+    }
+
+    pub fn blocks(&self) -> impl DoubleEndedIterator<Item = BlockRef<'_>> {
+        (0..self.block_count()).filter_map(|index| self.block_at(index))
+    }
+
+    pub fn block_at(&self, index: usize) -> Option<BlockRef<'_>> {
+        let range = self.text().line_range(index).ok()?;
+        let id = match range.start.checked_sub(1) {
+            Some(before) => BlockId(self.text.byte_at(before)?),
+            None => BlockId::FIRST,
+        };
+        Some(BlockRef {
+            doc: self,
+            id,
+            index,
+            start: range.start,
+            end: range.end,
+        })
+    }
+
+    pub fn block(&self, id: BlockId) -> Result<BlockRef<'_>, EditError> {
+        let start = if id == BlockId::FIRST {
+            Some(0)
+        } else {
+            self.text
+                .offset_of(id.0)
+                .and_then(|(offset, visible)| visible.then_some(offset + 1))
+        };
+        start
+            .and_then(|start| self.text().to_point(start).ok())
+            .filter(|point| point.column == 0)
+            .and_then(|point| self.block_at(point.line))
+            .ok_or(EditError::UnknownBlock(id))
+    }
+
+    pub fn block_containing(&self, offset: usize) -> Result<BlockRef<'_>, EditError> {
+        self.block_at(self.line_of(offset))
+            .ok_or(EditError::InvalidRange)
+    }
+
+    pub fn anchor_at(&self, at: impl ToOffset, bias: Bias) -> Result<Anchor, EditError> {
+        Ok(self.text.anchor_at(self.text().to_offset(at)?, bias))
+    }
+
+    pub fn resolve(&self, anchor: Anchor) -> usize {
+        self.text.resolve(anchor).unwrap_or(match anchor.bias {
+            Bias::Left => 0,
+            Bias::Right => self.text().len_bytes(),
+        })
+    }
+
+    pub fn marks(&self, range: Range<usize>) -> Vec<Ranged<Mark>> {
+        let mut out: Vec<Ranged<Mark>> = Vec::new();
+        for span in self.project(&range) {
+            let clip = span.range.start.max(range.start)..span.range.end.min(range.end);
+            if clip.is_empty() {
+                continue;
+            }
+            let first = out.len();
+            let lines = self.line_of(clip.start)..=self.line_of(clip.end - 1);
+            for block in lines.filter_map(|index| self.block_at(index)) {
+                if !self.schema.allows_mark(block.kind(), span.value.kind) {
+                    continue;
+                }
+                let next = self.block_at(block.index + 1);
+                let stop = clip.end.min(next.map_or(clip.end, |next| next.start));
+                let piece = clip.start.max(block.start) - range.start..stop - range.start;
+                match out[first..].last_mut() {
+                    Some(last) if last.range.end == piece.start => last.range.end = piece.end,
+                    _ => out.push(Ranged::new(piece, span.value.clone())),
+                }
+            }
+        }
+        out
+    }
+
+    pub fn atoms(&self, range: Range<usize>) -> Vec<(usize, Atom)> {
+        let mut out = Vec::new();
+        let mut at = range.start;
+        for chunk in self.text().chunks_in(range.clone()) {
+            for (index, _) in chunk.match_indices(ATOM_CHAR) {
+                let atom = self.text.byte_at(at + index).and_then(|byte| {
+                    let kind = self.schema.atom_id(self.raw(byte, &KIND)?.as_text()?)?;
+                    Some(Atom {
+                        id: AtomId(byte),
+                        kind,
+                        attrs: self.attrs_of(byte),
+                    })
+                });
+                out.extend(atom.map(|atom| (at + index - range.start, atom)));
+            }
+            at += chunk.len();
+        }
+        out
+    }
+
+    pub fn slice(&self, range: Range<usize>) -> Result<Fragment, EditError> {
+        let (start, end) = (
+            self.text().to_offset(range.start)?,
+            self.text().to_offset(range.end)?,
+        );
+        if start > end {
+            return Err(EditError::InvalidRange);
+        }
+        let mut nodes = Vec::new();
+        for block in (self.line_of(start)..=self.line_of(end)).filter_map(|i| self.block_at(i)) {
+            let part = block.start.max(start)..block.end.min(end);
+            nodes.push(Node {
+                kind: block.kind(),
+                attrs: block.attrs(),
+                text: self.text().slice(part.clone())?.to_string(),
+                marks: self.marks(part.clone()),
+                atoms: self.atoms(part),
+                depth: block.depth(),
+                children: Vec::new(),
+            });
+        }
+        let base = nodes.iter().map(|node| node.depth).min().unwrap_or(0);
+        for node in &mut nodes {
+            node.depth -= base;
+        }
+        Ok(Fragment { nodes })
+    }
+
+    pub fn edits_since(&self, since: &Version) -> Patch {
+        Patch::new(self.text.edits_since(since))
+    }
+
+    pub fn ops_since(&self, since: &Version) -> SyncBatch {
+        let mut ops: Vec<Op> = Vec::new();
+        for (replica, latest) in self.version.entries() {
+            let seen = since.get(replica);
+            if seen < latest {
+                let newer = self.log.iter_from(&(replica, seen + 1));
+                ops.extend(
+                    newer
+                        .take_while(|(key, _)| key.0 == replica)
+                        .map(|(_, op)| op.clone()),
+                );
+            }
+        }
+        ops.sort_by_key(|op| op.id);
+        SyncBatch { ops }
+    }
+
+    pub(crate) fn crdt(&self) -> &TextCrdt {
+        &self.text
+    }
+
+    pub(crate) fn line_of(&self, offset: usize) -> usize {
+        self.text().clip_point(offset, Bias::Left).line
+    }
+
+    pub(crate) fn raw(&self, target: ByteId, name: &Arc<str>) -> Option<&AttrValue> {
+        self.attrs.get(&(target, name.clone()))?.value.as_ref()
+    }
+
+    pub(crate) fn attrs_of(&self, target: ByteId) -> Attrs {
+        let entries = self
+            .attrs
+            .iter_from(&(target, FIRST_NAME.clone()))
+            .take_while(|(key, _)| key.0 == target)
+            .filter(|(key, _)| !key.1.starts_with('$'))
+            .filter_map(|(key, lww)| Some((key.1.clone(), lww.value.clone()?)))
+            .collect();
+        Attrs::from_sorted(entries)
+    }
+
+    fn kind_of(&self, target: ByteId) -> KindId {
+        self.raw(target, &KIND)
+            .and_then(AttrValue::as_text)
+            .and_then(|name| self.schema.kind_id(name))
+            .unwrap_or(self.schema.default_kind())
+    }
+
+    fn raw_depth(&self, index: usize) -> usize {
+        self.block_at(index)
+            .and_then(|block| self.raw(block.id.0, &DEPTH)?.as_int())
+            .map_or(0, |depth| usize::try_from(depth).unwrap_or(0))
+    }
+
+    fn depth_at(&self, index: usize) -> usize {
+        let mut depth = self.raw_depth(index).min(index);
+        let mut back = 0;
+        while back < depth {
+            back += 1;
+            depth = depth.min(self.raw_depth(index - back) + back);
+        }
+        depth
+    }
+
+    pub(crate) fn subtree_end(&self, index: usize) -> usize {
+        let depth = self.depth_at(index);
+        let mut last = index;
+        while last + 1 < self.block_count() && self.depth_at(last + 1) > depth {
+            last += 1;
+        }
+        last
+    }
+
+    fn project(&self, range: &Range<usize>) -> Vec<Ranged<Mark>> {
+        let ranges = self.ranges.get_or_init(|| {
+            let resolved = self.marks.iter().map(|(_, op)| resolve(&self.text, op));
+            Arc::new(resolved.collect())
+        });
+        let ops = self.marks.iter().zip(ranges.iter());
+        let ops = ops.filter_map(|((_, op), resolved)| {
+            let resolved = resolved.clone()?;
+            let overlaps = resolved.start < range.end && resolved.end > range.start;
+            let kind = overlaps.then(|| self.schema.mark_id(&op.name)).flatten()?;
+            Some((resolved, kind, op.attrs.clone()))
+        });
+        project(ops, &self.schema)
+    }
+
+    fn shift(&mut self, edits: &[Edit]) {
+        let Some(ranges) = self.ranges.get_mut().filter(|_| !edits.is_empty()) else {
+            return;
+        };
+        for (index, slot) in Arc::make_mut(ranges).iter_mut().enumerate() {
+            let mut touched = slot.is_none();
+            for edit in edits {
+                for end in slot
+                    .iter_mut()
+                    .flat_map(|range| [&mut range.start, &mut range.end])
+                {
+                    if *end > edit.old.end {
+                        *end = *end - edit.old.len() + edit.new.len();
+                    } else if *end >= edit.old.start {
+                        touched = true;
+                    }
+                }
+            }
+            if touched {
+                *slot = resolve(&self.text, &self.marks[index].1);
+            }
+        }
+    }
+
+    pub(crate) fn forget_ranges(&mut self) {
+        self.ranges = OnceLock::new();
+    }
+
+    pub(crate) fn mark_change(
+        &self,
+        range: Range<usize>,
+        kind: MarkId,
+        attrs: Option<Attrs>,
+    ) -> Option<Change> {
+        let spec = self.schema.mark(kind)?;
+        let inclusive = attrs.is_some() && spec.is_inclusive();
+        Some(Change::Mark(MarkOp {
+            start: self.text.anchor_at(range.start, Bias::Right),
+            end: self
+                .text
+                .anchor_at(range.end, if inclusive { Bias::Right } else { Bias::Left }),
+            name: spec.name().into(),
+            attrs,
+        }))
+    }
+
+    pub(crate) fn stamp(&mut self, change: Change) -> Op {
+        self.lamport += 1;
+        Op {
+            id: OpId::new(self.replica, self.lamport),
+            prev: self.version.get(self.replica),
+            change,
+        }
+    }
+
+    pub(crate) fn readiness(&self, op: &Op) -> Readiness {
+        if self.version.observed(op.id) {
+            return Readiness::Seen;
+        }
+        let ready = self.version.get(op.id.replica) == op.prev
+            && match &op.change {
+                Change::Insert { origin, .. } => {
+                    origin.is_none_or(|origin| self.text.contains(origin))
+                }
+                Change::SetVisible { spans, .. } => spans.iter().all(|span| {
+                    let last = ByteId::new(span.start.op, span.start.offset + span.len - 1);
+                    span.len > 0 && self.text.contains(span.start) && self.text.contains(last)
+                }),
+                Change::SetAttr { .. } | Change::Mark(_) => true,
+            };
+        if ready {
+            Readiness::Ready
+        } else {
+            Readiness::Waiting
+        }
+    }
+
+    pub(crate) fn apply(&mut self, op: Op) {
+        self.lamport = self.lamport.max(op.id.lamport);
+        self.version.observe(op.id);
+        self.token = Arc::new(());
+        match &op.change {
+            Change::Insert { origin, text } => {
+                let edit = self.text.insert(op.id, *origin, text);
+                self.shift(edit.as_slice());
+            }
+            Change::SetVisible { spans, visible } => {
+                let edits = self.text.set_visible(op.id, spans, *visible);
+                self.shift(&edits);
+            }
+            Change::SetAttr {
+                target,
+                name,
+                value,
+            } => {
+                let key = (*target, name.clone());
+                if self.attrs.get(&key).is_none_or(|lww| lww.id < op.id) {
+                    let value = value.clone();
+                    self.attrs.insert(key, Lww { id: op.id, value });
+                }
+            }
+            Change::Mark(mark) => {
+                let index = self.marks.partition_point(|(id, _)| *id < op.id);
+                Arc::make_mut(&mut self.marks).insert(index, (op.id, mark.clone()));
+                if let Some(ranges) = self.ranges.get_mut() {
+                    Arc::make_mut(ranges).insert(index, resolve(&self.text, mark));
+                }
+            }
+        }
+        self.log.insert((op.id.replica, op.id.lamport), op);
+    }
+
+    pub(crate) fn invert(&self, op: &Op) -> Vec<Change> {
+        match &op.change {
+            Change::Insert { text, .. } => vec![Change::SetVisible {
+                spans: vec![Span {
+                    start: ByteId::new(op.id, 0),
+                    len: text.len() as u32,
+                }],
+                visible: false,
+            }],
+            Change::SetVisible { spans, visible } => {
+                let spans = self.text.spans_where(spans, !visible);
+                if spans.is_empty() {
+                    return Vec::new();
+                }
+                vec![Change::SetVisible {
+                    spans,
+                    visible: !visible,
+                }]
+            }
+            Change::SetAttr { target, name, .. } => vec![Change::SetAttr {
+                target: *target,
+                name: name.clone(),
+                value: self.raw(*target, name).cloned(),
+            }],
+            Change::Mark(mark) => self.invert_mark(mark).unwrap_or_default(),
+        }
+    }
+
+    fn invert_mark(&self, mark: &MarkOp) -> Option<Vec<Change>> {
+        let kind = self.schema.mark_id(&mark.name)?;
+        let range = self.text.resolve(mark.start)?..self.text.resolve(mark.end)?;
+        let mut out = Vec::new();
+        if mark.attrs.is_some() {
+            out.push(Change::Mark(MarkOp {
+                attrs: None,
+                ..mark.clone()
+            }));
+        }
+        for span in self.project(&range) {
+            let clip = span.range.start.max(range.start)..span.range.end.min(range.end);
+            let displaced = match mark.attrs {
+                Some(_) => self.schema.mark_excludes(kind, span.value.kind),
+                None => span.value.kind == kind,
+            };
+            if displaced && !clip.is_empty() {
+                let attrs = Some(span.value.attrs);
+                out.extend(self.mark_change(clip, span.value.kind, attrs));
+            }
+        }
+        Some(out)
+    }
+}
+
+fn resolve(text: &TextCrdt, mark: &MarkOp) -> Option<Range<usize>> {
+    Some(text.resolve(mark.start)?..text.resolve(mark.end)?)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BlockRef<'a> {
+    doc: &'a Document,
+    id: BlockId,
+    index: usize,
+    start: usize,
+    end: usize,
+}
+
+impl BlockRef<'_> {
+    pub fn id(&self) -> BlockId {
+        self.id
+    }
+
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    pub fn range(&self) -> Range<usize> {
+        self.start..self.end
+    }
+
+    pub fn kind(&self) -> KindId {
+        self.doc.kind_of(self.id.0)
+    }
+
+    pub fn depth(&self) -> usize {
+        self.doc.depth_at(self.index)
+    }
+
+    pub fn attrs(&self) -> Attrs {
+        self.doc.attrs_of(self.id.0)
+    }
+
+    pub fn text(&self) -> Rope {
+        let has_text = self.doc.schema.text_model(self.kind()) == Ok(TextModel::Text);
+        has_text
+            .then(|| self.doc.text().slice(self.range()).ok())
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub fn marks(&self) -> Vec<Ranged<Mark>> {
+        self.doc.marks(self.range())
+    }
+
+    pub fn atoms(&self) -> Vec<(usize, Atom)> {
+        self.doc.atoms(self.range())
+    }
+}
