@@ -22,6 +22,9 @@ use std::thread::sleep;
 use std::time::Duration;
 use thiserror::Error;
 
+mod room;
+
+pub use room::{Member, Room, RoomBuilder};
 pub use rouge_reactive::testing::{TestResult, counter, recorder};
 pub use rouge_render::headless::assert_near;
 

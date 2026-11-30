@@ -1,3 +1,6 @@
+#[path = "testing/room_test.rs"]
+mod room;
+
 use rouge_core::testing::{
     BLUE, LINEAR, RED, TestError, TestResult, TestUi, TestUiBuilder, WHITE, assert_near,
 };
