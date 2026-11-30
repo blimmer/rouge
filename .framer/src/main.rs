@@ -64,9 +64,9 @@ fn main() -> ExitCode {
     project.toml("mise.toml").set(
         "tasks.test-ci.run",
         Array::from_iter([
-            "cargo test --locked -p rouge-syntax --no-default-features --test features_test",
-            "cargo test --locked -p rouge-syntax --no-default-features --features lang-rust --test features_test",
-            "cargo test --locked -p rouge-syntax --no-default-features --features lang-sql --test features_test",
+            "cargo test --locked -p rouge-syntax --no-default-features --test integration features_test::",
+            "cargo test --locked -p rouge-syntax --no-default-features --features lang-rust --test integration features_test::",
+            "cargo test --locked -p rouge-syntax --no-default-features --features lang-sql --test integration features_test::",
         ]),
     );
     project.synth()

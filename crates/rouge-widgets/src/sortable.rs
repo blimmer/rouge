@@ -69,6 +69,7 @@ impl SortHandle {
         on_cleanup(move || self.input.call(SortInput::Unbind));
         focus_ring(
             grip.focusable()
+                .role(access::Role::ListItem)
                 .cursor(Cursor::Grab)
                 .drag_scroll_within(self.scroll_region)
                 .access_description("Alt and an arrow key moves this item")
@@ -272,7 +273,7 @@ impl<T: Clone + Eq + Hash + 'static> Group<T> {
         };
         let content = row(handle);
         view! {
-            <div track_bounds=bounds flex_none role=access::Role::ListItem>
+            <div track_bounds=bounds flex_none>
                 <div translate_y=shift transition=Pace::Layout layout_transition=Pace::Layout>
                     <div translate_y=offset>{content}</div>
                 </div>
