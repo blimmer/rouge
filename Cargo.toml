@@ -18,6 +18,7 @@ indexmap = "2"
 tracing = "0.1"
 rouge-render = { path = "crates/rouge-render", version = "0.7.0" }
 rouge-core = { path = "crates/rouge-core", version = "0.7.0" }
+rouge-editor = { path = "crates/rouge-editor", version = "0.7.0" }
 rouge-macros = { path = "crates/rouge-macros", version = "0.7.0" }
 wgpu = "30"
 winit = "0.30"
@@ -40,6 +41,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
+arrayvec = "0.7"
+smallvec = { version = "1", features = ["serde", "union", "const_generics"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
