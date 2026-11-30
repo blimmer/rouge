@@ -63,7 +63,10 @@ fn desktop_publishes_only_the_recorded_release() -> Result {
             sh.write_file(".rouge/out/linux/unrelated.txt", "not a release asset")?;
             release.run(Action::Publish, target)?;
             let uploaded = sh.read_file("upload")?;
-            assert!(uploaded.ends_with("--\napp-1.0.0-linux-x86_64.tar.gz\nSHA256SUMS\n"));
+            assert!(uploaded.starts_with("release\ncreate\napp-linux-v1.0.0\n"));
+            assert!(uploaded.ends_with(
+                "--\napp-1.0.0-linux-x86_64.tar.gz\napp-1.0.0-linux-x86_64.tar.gz.sha256\n"
+            ));
             sh.remove_path("upload")?;
             fs::OpenOptions::new()
                 .append(true)
@@ -171,6 +174,51 @@ touch "$8""#,
         }
         Ok(())
     })
+}
+
+#[test]
+fn desktop_releases_for_a_pushed_tag_join_that_tags_release() -> Result {
+    in_app(
+        "desktop_releases_for_a_pushed_tag_join_that_tags_release",
+        |sh| {
+            cmd!(sh, "git init --quiet").run()?;
+            commit(sh)?;
+            tool(
+                sh,
+                "gh",
+                r#"case "$1 $2" in
+'release view') [ "$3" = app-v1.0.0 ] && echo https://github.com/owner/app/releases/tag/app-v1.0.0 ;;
+'release upload') printf '%s\n' "$@" > "$ROUGE_TEST_APP/upload" ;;
+*) exit 1 ;;
+esac"#,
+            )?;
+
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            {
+                let release = |prefix: &str| {
+                    Packager::new(
+                        RougePublish::new(APP_ID)
+                            .linux(Linux::new(GitHubReleases).release_on_tag(prefix)),
+                        ".",
+                    )
+                    .channel(Channel::Production)
+                };
+                release("app-v").run(Action::Build, Target::Linux)?;
+                release("app-v").run(Action::Publish, Target::Linux)?;
+                assert_eq!(
+                    sh.read_file("upload")?,
+                    "release\nupload\napp-v1.0.0\n--clobber\n--\napp-1.0.0-linux-x86_64.tar.gz\napp-1.0.0-linux-x86_64.tar.gz.sha256\n"
+                );
+                sh.remove_path("upload")?;
+                assert!(matches!(
+                    release("app-").run(Action::Publish, Target::Linux),
+                    Err(PublishError::Invalid(message)) if message.contains("app-1.0.0")
+                ));
+            }
+            assert!(!sh.path_exists("upload"));
+            Ok(())
+        },
+    )
 }
 
 #[test]
@@ -547,6 +595,8 @@ fn in_app(test: &str, run: impl FnOnce(&Shell) -> Result) -> Result {
         .env("APPLE_CERTIFICATE_PASSWORD", "test")
         .env("ANDROID_UPLOAD_STORE_PASSWORD", "test")
         .env("GH_TOKEN", "test")
+        .env("GITHUB_REF_TYPE", "tag")
+        .env("GITHUB_REF_NAME", "app-v1.0.0")
         .read()?;
     println!("{output}");
     if output.contains("test result: ok. 1 passed") {

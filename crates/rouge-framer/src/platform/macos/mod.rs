@@ -122,7 +122,7 @@ impl Platform for Macos {
     }
 
     fn publish(&self, build: &Build) -> Result<()> {
-        desktop::publish(build, &package_name(build))
+        desktop::publish(build, &self.desktop, &package_name(build))
     }
 }
 

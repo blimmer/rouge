@@ -99,7 +99,11 @@ impl Platform for Linux {
     }
 
     fn publish(&self, build: &Build) -> Result<()> {
-        desktop::publish(build, &format!("{}.tar.gz", archive_stem(build)))
+        desktop::publish(
+            build,
+            &self.desktop,
+            &format!("{}.tar.gz", archive_stem(build)),
+        )
     }
 }
 
