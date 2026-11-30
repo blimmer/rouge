@@ -1,6 +1,7 @@
 use crate::platform::{log, warn};
-use rouge_core::{FrameStats, Ui};
+use rouge_core::{FrameStats, FrameTiming, Ui};
 use rouge_render::Point;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use tracing::level_filters::LevelFilter;
@@ -69,6 +70,7 @@ pub(crate) struct Profile {
     environment: String,
     bench: Option<Bench>,
     intervals: Vec<Duration>,
+    timings: Vec<FrameTiming>,
     last: Option<Instant>,
     counting: bool,
     previous: FrameStats,
@@ -92,6 +94,7 @@ impl Profile {
             environment: environment(),
             bench,
             intervals: Vec::new(),
+            timings: Vec::new(),
             last: None,
             counting: true,
             previous: stats,
@@ -130,34 +133,43 @@ impl Profile {
             && self.counting
         {
             self.intervals.push(now - last);
+            self.timings.push(ui.frame_timing());
         }
         let stats = ui.stats();
         let frame = stats - self.previous;
-        trace!(target: "rouge::frame", ?frame);
+        let timing = ui.frame_timing();
+        trace!(target: "rouge::frame", ?frame, ?timing);
         self.previous = stats;
     }
 
     fn summary(&self) -> String {
-        let mut intervals = self.intervals.clone();
-        intervals.sort();
-        let ms = |p: f64| {
-            let index = ((p * intervals.len() as f64) as usize).min(intervals.len().max(1) - 1);
-            intervals
-                .get(index)
-                .map_or(0.0, |interval| interval.as_secs_f64() * 1000.0)
-        };
-        let over = intervals
+        let intervals = Percentiles::new(self.intervals.iter().copied());
+        let over = self
+            .intervals
             .iter()
             .filter(|interval| **interval > BUDGET)
             .count();
+        let phase = |name: &str, duration: fn(&FrameTiming) -> Duration| {
+            let durations = Percentiles::new(self.timings.iter().map(duration));
+            format!("{name:<10} {durations}")
+        };
+        let phases = [
+            phase("advance", |t| t.advance),
+            phase("flush", |t| t.flush),
+            phase("publish", |t| t.publish),
+            phase("layout", |t| t.layout),
+            phase("paint", |t| t.paint),
+            phase("surfaces", |t| t.surfaces),
+            phase("commit", |t| t.commit),
+            phase("encode", |t| t.composite.encode),
+            phase("acquire", |t| t.composite.acquire),
+            phase("present", |t| t.composite.present),
+        ];
         format!(
-            "rouge profile: {} frames, interval ms p50 {:.2} p90 {:.2} p99 {:.2} max {:.2}, {over} over {:.1} ms\n{}\n{:#?}",
-            intervals.len(),
-            ms(0.5),
-            ms(0.9),
-            ms(0.99),
-            ms(1.0),
+            "rouge profile: {} frames, interval {intervals}, {over} over {:.1} ms\nphases:\n{}\n{}\n{:#?}",
+            self.intervals.len(),
             BUDGET.as_secs_f64() * 1000.0,
+            phases.join("\n"),
             self.environment,
             self.previous - self.first,
         )
@@ -167,6 +179,36 @@ impl Profile {
 impl Drop for Profile {
     fn drop(&mut self) {
         log(&self.summary());
+    }
+}
+
+struct Percentiles(Vec<Duration>);
+
+impl Percentiles {
+    fn new(durations: impl Iterator<Item = Duration>) -> Self {
+        let mut sorted: Vec<Duration> = durations.collect();
+        sorted.sort();
+        Percentiles(sorted)
+    }
+
+    fn ms(&self, p: f64) -> f64 {
+        let index = ((p * self.0.len() as f64) as usize).min(self.0.len().max(1) - 1);
+        self.0
+            .get(index)
+            .map_or(0.0, |duration| duration.as_secs_f64() * 1000.0)
+    }
+}
+
+impl Display for Percentiles {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        write!(
+            f,
+            "ms p50 {:.2} p90 {:.2} p99 {:.2} max {:.2}",
+            self.ms(0.5),
+            self.ms(0.9),
+            self.ms(0.99),
+            self.ms(1.0),
+        )
     }
 }
 
