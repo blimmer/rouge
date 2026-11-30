@@ -120,7 +120,7 @@ pub use search_field::{SearchField, search_field};
 pub use sheet::{Detent, Sheet, sheet};
 pub use skeleton::skeleton;
 pub use slider::{Slider, slider};
-pub use sortable::{Sortable, sortable};
+pub use sortable::{Reorder, SortHandle, Sortable, sortable, sortable_by};
 pub use style::UiStyle;
 #[cfg(feature = "syntax")]
 pub use syntax::{CODE_WRAP, syntax_spans};

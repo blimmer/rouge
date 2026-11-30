@@ -1,9 +1,9 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
-use rouge_core::{Point, PointerButton, Styled, div, text};
-use rouge_reactive::{KeyedList, Runtime, keyed_list};
-use rouge_widgets::sortable;
+use rouge_core::{Point, PointerButton, ScrollState, Scrollable, Styled, Wake, div, scroll, text};
+use rouge_reactive::{KeyedList, Runtime, Signal, keyed_list, signal};
 use rouge_widgets::testing::component_test;
+use rouge_widgets::{Reorder, sortable, sortable_by};
 
 #[test]
 fn dragging_a_row_past_its_neighbours_reorders_the_list_on_release() -> TestResult {
@@ -59,6 +59,156 @@ fn a_focused_row_moves_with_alt_and_the_arrow_keys() -> TestResult {
     ui.run(1.0);
     assert_eq!(ui.compositor_frames(1.0)?, 0);
     Ok(())
+}
+
+#[test]
+fn a_drop_uses_measured_siblings_and_only_emits_an_intent() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let (mut ui, model) = controlled();
+    let tall = ui.rect_of("grip-b")?;
+    ui.drag_on("grip-a", tall.origin + Point::new(8.0, 40.0))?;
+    assert!(
+        model.moves.get().is_empty(),
+        "still above the tall row's midpoint"
+    );
+    ui.drag_on("grip-a", tall.center() + Point::new(0.0, 1.0))?;
+    assert_eq!(
+        model.moves.get(),
+        [Reorder {
+            item: 'a',
+            before: Some('c')
+        }]
+    );
+    assert_eq!(model.keys.get(), ['a', 'b', 'c']);
+    model.keys.update(|keys| {
+        model.moves.get()[0].apply(keys);
+    });
+    ui.wait_for_idle()?;
+    assert!(ui.center_of("grip-a")?.y > ui.center_of("grip-b")?.y);
+    Ok(())
+}
+
+#[test]
+fn leaving_the_group_cancelling_or_losing_a_target_never_commits() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let (mut ui, model) = controlled();
+    let below = ui.rect_of("grip-c")?.max() + Point::new(-5.0, 10.0);
+    ui.drag_on("grip-a", below)?;
+    for removed in [None, Some('c'), Some('a')] {
+        model.keys.set(vec!['a', 'b', 'c']);
+        ui.wait_for_idle()?;
+        let to = ui.center_of("grip-b")? + Point::new(0.0, 5.0);
+        begin_drag(&mut ui, "grip-a", to)?;
+        if let Some(removed) = removed {
+            model.keys.update(|keys| keys.retain(|&k| k != removed));
+        } else {
+            ui.press("escape");
+        }
+        ui.advance(0.0);
+        ui.pointer_up(PointerButton::Primary);
+        assert!(model.moves.get().is_empty(), "removed: {removed:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn holding_at_a_viewport_edge_retargets_under_a_stationary_pointer() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let (mut ui, model) = controlled();
+    model.keys.set(('a'..='z').collect());
+    ui.wait_for_idle()?;
+    let edge = Point::new(
+        ui.center_of("grip-a")?.x,
+        model.scroll.get().viewport.height - 2.0,
+    );
+    begin_drag(&mut ui, "grip-a", edge)?;
+    ui.advance(0.0);
+    assert_ne!(ui.next_frame(), Wake::Idle);
+    ui.run(1.5);
+    let state = model.scroll.get();
+    assert!(state.offset.y > 0.0);
+    assert_eq!(state.offset, state.max_offset());
+    assert_eq!(
+        ui.next_frame(),
+        Wake::Idle,
+        "the scroller reached its limit"
+    );
+    assert_eq!(ui.center_of("grip-a")?.y, edge.y);
+    assert_eq!(model.moves.get(), []);
+    ui.pointer_up(PointerButton::Primary);
+    assert_eq!(
+        model.moves.get(),
+        [Reorder {
+            item: 'a',
+            before: None
+        }]
+    );
+    ui.wait_for_idle()?;
+    assert_eq!(ui.next_frame(), Wake::Idle);
+    Ok(())
+}
+
+#[test]
+fn reorder_validates_keys_before_mutating() {
+    for (item, before, expected) in [
+        (b'b', Some(b'b'), b"abc"),
+        (b'a', Some(b'b'), b"abc"),
+        (b'c', None, b"abc"),
+        (b'a', Some(b'd'), b"abc"),
+        (b'd', None, b"abc"),
+        (b'a', None, b"bca"),
+        (b'c', Some(b'a'), b"cab"),
+    ] {
+        let mut keys = *b"abc";
+        assert_eq!(
+            Reorder { item, before }.apply(&mut keys),
+            expected != b"abc"
+        );
+        assert_eq!(&keys, expected);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Model {
+    keys: Signal<Vec<char>>,
+    moves: Signal<Vec<Reorder<char>>>,
+    scroll: Signal<ScrollState>,
+}
+
+fn begin_drag(ui: &mut TestUi, grip: &str, to: Point) -> TestResult {
+    let from = ui.center_of(grip)?;
+    ui.pointer_moved(from);
+    ui.pointer_down(PointerButton::Primary);
+    ui.pointer_moved(to);
+    Ok(())
+}
+
+fn controlled() -> (TestUi, Model) {
+    component_test().size(240.0, 240.0).build_with(|| {
+        let model = Model {
+            keys: signal(vec!['a', 'b', 'c']),
+            moves: signal(Vec::new()),
+            scroll: signal(ScrollState::default()),
+        };
+        let rows = sortable_by(
+            model.keys,
+            Clone::clone,
+            move |change| model.moves.update(|moves| moves.push(change)),
+            |item, handle| {
+                let key = item.get_untracked();
+                handle.bind(div().test_id(format!("grip-{key}")).h(if key == 'b' {
+                    100.0
+                } else {
+                    20.0
+                }))
+            },
+        )
+        .gap(4.0);
+        (
+            scroll().size_full().scroll_state(model.scroll).child(rows),
+            model,
+        )
+    })
 }
 
 fn queue() -> (TestUi, KeyedList<&'static str, &'static str>) {
