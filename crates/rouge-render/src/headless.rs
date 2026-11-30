@@ -1,6 +1,7 @@
 use crate::gpu::create_texture;
 use crate::{
-    Atlas, Color, Gpu, GpuError, RenderMemory, RenderStats, Renderer, Scene, Surfaces, Viewport,
+    Atlas, Color, Gpu, GpuError, Rect, RenderMemory, RenderStats, Renderer, Scene, Surfaces,
+    Viewport,
 };
 use image::ExtendedColorType::Rgba8;
 use image::codecs::png::PngEncoder;
@@ -25,6 +26,13 @@ pub struct Image {
 }
 
 impl Image {
+    pub fn any(&self, area: Rect, test: impl Fn([u8; 4]) -> bool) -> bool {
+        let x = area.origin.x as u32..((area.origin.x + area.size.width) as u32).min(self.width);
+        let y = area.origin.y as u32..((area.origin.y + area.size.height) as u32).min(self.height);
+        y.flat_map(|y| x.clone().map(move |x| (x, y)))
+            .any(|(x, y)| test(self.pixel(x, y)))
+    }
+
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         assert!(x < self.width && y < self.height, "pixel out of bounds");
         let i = ((y * self.width + x) * 4) as usize;
