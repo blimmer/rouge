@@ -41,7 +41,7 @@ pub use compositor::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use compositor::{ThreadError, spawn};
 pub use control::{Each, IntoItems, Show, dynamic, each, overlay, show, switch};
-pub use editable::{Editable, editable};
+pub use editable::{EditBinding, Editable, EditableDocument, editable, editable_document};
 pub use event::{
     APPLE, Chord, ChordError, Cursor, DragAxis, DragEvent, DragPhase, FileDropEvent, FileDropPhase,
     FocusEvent, ImeEvent, IntoChord, Key, KeyEvent, Modifiers, PinchEvent, PointerButton,
@@ -56,6 +56,7 @@ pub use occlusion::{occlude, occlusions};
 pub use path::{Path, PathBuilder};
 pub use presentation::{COMPACT_WIDTH, InputKind, Presentation, WidthClass, presentation};
 pub use prop::{AnyEffect, IntoProp, Prop, PropFrom};
+pub use rouge_editor as editor;
 pub use rouge_theme::{Rgba, Role, UiPalette};
 pub use scroll::{
     Align, RowHeight, RowKey, Scrollable, VirtualList, VirtualListHandle, VirtualRows, scroll,

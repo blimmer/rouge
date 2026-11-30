@@ -175,7 +175,7 @@ fn text_inherits_parent_typography_and_local_color_wins() -> TestResult {
             .line_height(1.0)
             .child(text("MMMM"))
             .child(rich_text("MMMM", Vec::new()).color(Color::BLUE))
-            .child(editable(signal("MMMM".into())))
+            .child(editable(signal("MMMM".to_owned())))
     });
     let image = ui.render()?;
     for (y, color) in [(0, RED), (30, BLUE), (60, RED)] {

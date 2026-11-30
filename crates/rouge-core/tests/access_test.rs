@@ -341,7 +341,7 @@ fn the_consumer_reads_and_replaces_a_backward_unicode_selection() -> TestResult 
 #[test]
 fn moving_the_caret_only_publishes_the_editor_and_blink_publishes_nothing() -> TestResult {
     let _rt = Runtime::new().enter();
-    let mut ui = TestUi::new(|| editable(signal("one two".into())).w(200.).autofocus());
+    let mut ui = TestUi::new(|| editable(signal("one two".to_owned())).w(200.).autofocus());
     let old = editor(&mut ui)?.document_start().to_raw();
     let before = ui.stats();
     ui.press("shift-right");
@@ -415,7 +415,7 @@ fn invalid_or_retired_positions_cannot_change_a_live_editor() -> TestResult {
                 move || live.get(),
                 move || editable(value).autofocus(),
             ))
-            .child(editable(signal("other".into())))
+            .child(editable(signal("other".to_owned())))
     });
     let (id, start, end) = whole(&mut ui)?;
     let mut invalid = end;
