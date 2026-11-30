@@ -276,7 +276,7 @@ impl Editor {
         let (ops, inverse) = (take(&mut transaction.ops), take(&mut transaction.inverse));
         let next = transaction.into_document();
         let selection = selection
-            .map(|selection| selection.normalized(&next)?.to_anchors(&next))
+            .map(|selection| selection?.resolve(&next)?.to_anchors(&next))
             .transpose()?;
 
         let mut views = Vec::with_capacity(self.views.len());

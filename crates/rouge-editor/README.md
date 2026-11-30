@@ -51,7 +51,8 @@ The structure and the formats are part of the text. They are not in a different 
 | `Selection` | One or more ranges. The ends are byte offsets (`Selection<usize>`) or anchors (`Selection<Anchor>`). |
 | `Anchor` | A position that stays with a specified byte. It moves when the text moves. |
 | `Rope` | The text. It converts between byte offsets, line and column points, and UTF-16 points. |
-| `Session` | Records the operations that one replica sent. It makes a `Message` for each new local change. |
+| `Session` | Records the operations that one replica sent. It makes a `Message` for each new local change, and it answers other replicas that ask for operations. |
+| `Mirror` | Connects the document to a copy that knows only plain text, for example a file on disk. |
 
 ## How to edit a document
 
@@ -121,6 +122,29 @@ assert_eq!(kinds, [heading, paragraph, paragraph]);
 
 `Transaction` also has these functions: `join`, `insert_block`, `remove_block`, `move_block`, `retype`, `set_attr`, and `set_depth`.
 
+`tx.set_text(text)` compares the old lines with the new lines and changes only the lines that are different. Thus the blocks, the marks, the anchors, and the cursors on the other lines stay correct. If the text is the same, it makes no operations. If there are very many small differences, it replaces one range from the first difference to the last.
+
+```rust
+use rouge_editor::{Document, Editor, ReplicaId, Selection};
+let mut editor = Editor::new(Document::source(ReplicaId::new(1), "one\ntwo\nthree"));
+let view = editor.attach(Selection::caret(0))?;
+let last = editor.document().block_at(2).ok_or("no block")?.id();
+editor.edit(view, |tx| tx.set_text("one\n2\nthree"))?;
+assert_eq!(editor.document().block_at(2).ok_or("no block")?.id(), last);
+```
+
+### Filters
+
+A `Filter` can change or refuse each local transaction before the editor applies it. Add one with `Editor::with_filter`. It can read `tx.before()` and `tx.doc()`. A selection that `tx.select` sets moves with the edits that come after it in the same transaction, filter edits included. The editor does not use filters for undo, redo, or remote operations. `AutoIndent` is a filter for code. When a transaction inserts only `"\n"`, it copies the spaces and tabs from the start of the line up to the line break. A caret after the line break moves after them. It cannot know if the person typed or pasted the line break.
+
+```rust
+use rouge_editor::{AutoIndent, Document, Editor, ReplicaId, Selection};
+let mut editor = Editor::new(Document::source(ReplicaId::new(1), "  x")).with_filter(AutoIndent);
+let view = editor.attach(Selection::caret(3))?;
+editor.edit(view, |tx| tx.replace(3..3, "\n"))?;
+assert_eq!(editor.document().text().to_string(), "  x\n  ");
+```
+
 ### History
 
 By default, each call to `Editor::edit` is one undo step. You can change this in the transaction:
@@ -155,6 +179,22 @@ Each replica has its own `ReplicaId`. To make a new replica, call `fork` on the 
 
 A `Session` records the operations that the replica sent. `outgoing` gives only the new operations. `receive` applies the operations that arrive.
 
+A new replica starts with `Document::empty` and the same schema. The first `outgoing` of a new session gives a `Message::Sync` with the `Version` of the replica. A session that gets a `Sync` from a different replica replies with the operations that the other replica does not have, or with nothing if there are none. If the other replica has operations that this replica does not have, it also sends a `Sync`. Thus one `Sync` repairs the two directions. A fork has all the operations, so its `Sync` gets no reply.
+
+```rust
+use rouge_editor::{Document, Editor, ReplicaId, Schema, Session};
+let mut ada = Editor::new(Document::source(ReplicaId::new(1), "hello"));
+let mut grace = Editor::new(Document::empty(ReplicaId::new(2), Schema::source()));
+let (mut ada_session, mut grace_session) = (Session::new(&ada), Session::new(&grace));
+for message in grace_session.outgoing(&grace, None) {
+    ada_session.receive(&mut ada, message);
+}
+for message in ada_session.outgoing(&ada, None) {
+    grace_session.receive(&mut grace, message);
+}
+assert_eq!(grace.document().text().to_string(), "hello");
+```
+
 ```rust
 use rouge_editor::{Document, Editor, ReplicaId, Selection, Session};
 
@@ -184,11 +224,34 @@ assert_eq!(
 
 `Message::encode` converts a message to bytes. `Message::decode` converts bytes to a message. Use the transport that your host has.
 
-To show your cursor to other persons, give a `PeerPresence` to `outgoing`. The session sends it only when it changes.
+To show your cursor to other persons, give a `PeerPresence` to `outgoing`. The session sends it only when it changes, or after a `Sync` from a different replica.
 
 You can also synchronize without a session. `Document::ops_since(&version)` gives the operations, and `Editor::apply_remote(batch)` applies them.
 
 Messages can arrive in the wrong sequence, and a message can arrive more than one time. An operation waits until the operations that it depends on arrive. The document ignores an operation that it already has.
+
+If the transport can lose messages, call `Session::resync` when the connection starts again, when the transport reports a lost message, or when operations wait a long time for an earlier one. The next `outgoing` gives a new `Sync`.
+
+## Text from outside the editor
+
+A `Mirror` connects the document to a copy that knows only plain text, for example a file on disk. `Mirror::new(&doc, replica)` makes a mirror. It keeps a baseline, that is, the document as the external copy knows it, and it makes operations with its own `ReplicaId`. These are remote changes, so `undo` does not remove them.
+
+- `observe(&live, text)` compares the baseline with the external text, as `set_text` does, and gives a `SyncBatch`. Apply it with `Editor::apply_remote` and send it to the other replicas. If the text is the text that you wrote last, or the live text, the batch is empty.
+- `checkpoint(&written)` makes the snapshot that you wrote the new baseline. It ignores a snapshot that does not contain all the operations of the mirror, so apply each batch from `observe` before you take the snapshot that you write.
+- `is_dirty(&live)` tells if the live text is different from the baseline.
+- Only one mirror can make operations with a given `ReplicaId`. Use a new `ReplicaId` for each connection, and never use a `ReplicaId` for two document histories, for example when a server starts again and makes a new document from the file.
+
+```rust
+use rouge_editor::{Document, Editor, Mirror, ReplicaId, Selection};
+let mut editor = Editor::new(Document::source(ReplicaId::new(1), "one\ntwo"));
+let view = editor.attach(Selection::caret(0))?;
+let mut disk = Mirror::new(editor.document(), ReplicaId::new(100));
+editor.edit(view, |tx| tx.replace(0..3, "ONE"))?;
+editor.apply_remote(disk.observe(editor.document(), "one\nTWO")?);
+assert_eq!(editor.document().text().to_string(), "ONE\nTWO");
+disk.checkpoint(editor.document());
+assert!(!disk.is_dirty(editor.document()));
+```
 
 ## Internal design: the sum tree and the rope
 
@@ -301,6 +364,7 @@ The summary of a fragment also contains the newest version below the node. Thus 
 
 - Set the latency of each replica.
 - Disconnect a replica.
+- Lose the messages to and from a replica with `drop_in_flight`.
 - Move the time forward.
 
-Thus a test can make sure that the replicas get the same result with delays and with network partitions. The result of the test is the same each time.
+Thus a test can make sure that the replicas get the same result with delays and with network partitions. The result of the test is the same each time. `testing::Cluster` connects a `Peer` for each replica (an `Editor`, a view, and a `Session`) over a `LocalNetwork`. Its builder adds forks and empty replicas that join, and `settle` delivers messages until there are no more.

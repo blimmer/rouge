@@ -16,6 +16,7 @@ workspace = true
 
 [dependencies]
 arrayvec.workspace = true
+imara-diff.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 smallvec.workspace = true

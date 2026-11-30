@@ -1,7 +1,7 @@
-use crate::support::{Kinds, TestResult, block, outline, source};
+use crate::support::{Kinds, Rng, TestResult, block, outline, source};
 use rouge_editor::testing::Peer;
 use rouge_editor::{
-    Atom, Attrs, BlockId, Document, EditError, HistoryMode, Node, Place, Point, Selection,
+    Atom, Attrs, Bias, BlockId, Document, EditError, HistoryMode, Node, Place, Point, Selection,
     Utf16Point,
 };
 
@@ -246,6 +246,118 @@ fn replacing_across_a_textless_block_into_a_paragraph_reshapes_the_result() -> T
     Ok(())
 }
 
+#[test]
+fn setting_the_same_text_changes_nothing() -> TestResult {
+    let mut scene = Peer::builder(source("one\ntwo")).build()?;
+    let version = scene.editor.version().clone();
+
+    let update = scene.edit(|tx| {
+        tx.set_text("one\ntwo")?;
+        assert!(!tx.has_changes());
+        Ok(())
+    })?;
+
+    assert!(update.patch().is_empty());
+    assert_eq!(scene.editor.version(), &version);
+    assert!(scene.undo().is_none());
+    Ok(())
+}
+
+#[test]
+fn setting_text_keeps_blocks_anchors_and_the_selection_on_untouched_lines() -> TestResult {
+    let kinds = Kinds::new()?;
+    let heading = Node::new(kinds.heading).text("Title").attr("level", 2);
+    let doc = kinds.document([heading, kinds.paragraph("body"), kinds.item("last")])?;
+    let mut scene = Peer::builder(doc).caret(13).build()?;
+    let blocks = block_ids(scene.doc());
+    let anchor = scene.doc().anchor_at(2, Bias::Right)?;
+
+    scene.edit(|tx| tx.set_text("Title\nnew body\nx\nlast\nz"))?;
+    let added = block_ids(scene.doc());
+    assert_eq!([added[0], added[1], added[3]], blocks[..]);
+    assert_eq!(
+        outline(scene.doc()),
+        [
+            "heading:Title",
+            "paragraph:new body",
+            "paragraph:x",
+            "item:last",
+            "paragraph:z"
+        ]
+    );
+
+    scene.edit(|tx| tx.set_text("Title\nlast\nz"))?;
+
+    assert_eq!(block_ids(scene.doc()), [blocks[0], blocks[2], added[4]]);
+    let level = scene.doc().block_at(0).ok_or("heading")?.attrs();
+    assert_eq!(level.get("level"), Some(&2.into()));
+    let text = scene.text();
+    assert_eq!(&text[scene.doc().resolve(anchor)..], "tle\nlast\nz");
+    assert_eq!(&text[scene.caret()?..], "st\nz");
+    Ok(())
+}
+
+#[test]
+fn undo_of_set_text_restores_the_text_and_its_blocks() -> TestResult {
+    let mut scene = Peer::builder(source("keep\nold\nlines")).build()?;
+    let blocks = block_ids(scene.doc());
+
+    scene.edit(|tx| tx.set_text("keep\nnew\n\nmore lines"))?;
+    scene.undo();
+
+    assert_eq!(scene.text(), "keep\nold\nlines");
+    assert_eq!(block_ids(scene.doc()), blocks);
+    Ok(())
+}
+
+#[test]
+fn random_rewrites_always_give_exactly_the_new_text() -> TestResult {
+    let mut rng = Rng(0x5eed);
+    let mut scene = Peer::builder(source("")).build()?;
+    for _ in 0..300 {
+        let target = random_text(&mut rng, &scene.text());
+        scene.edit(|tx| tx.set_text(&target))?;
+        assert_eq!(scene.text(), target);
+    }
+    Ok(())
+}
+
 fn scene_end(doc: &Document) -> usize {
     doc.text().len_bytes()
+}
+
+fn block_ids(doc: &Document) -> Vec<BlockId> {
+    doc.blocks().map(|block| block.id()).collect()
+}
+
+fn random_text(rng: &mut Rng, current: &str) -> String {
+    const PIECES: [&str; 10] = ["a", "\n", "\n\n", "é", "è", "©", "🦀", "🦁", "  ", "line"];
+    let mut lines: Vec<String> = current.split('\n').map(str::to_owned).collect();
+    for _ in 0..=rng.below(3) {
+        let at = rng.below(lines.len() + 1);
+        let piece: String = (0..rng.below(4))
+            .map(|_| PIECES[rng.below(PIECES.len())])
+            .collect();
+        match rng.below(40) {
+            0 => lines.resize(lines.len().max(80), piece),
+            1 => {
+                let piece = piece.replace('\n', "");
+                lines
+                    .iter_mut()
+                    .step_by(2)
+                    .for_each(|line| line.push_str(&piece));
+            }
+            2..=14 => lines.insert(at, piece),
+            15..=27 if at < lines.len() => {
+                lines.remove(at);
+            }
+            _ => {
+                let line = at.min(lines.len().saturating_sub(1));
+                if let Some(line) = lines.get_mut(line) {
+                    line.insert_str(line.len() / 2 * usize::from(line.is_ascii()), &piece);
+                }
+            }
+        }
+    }
+    lines.join("\n")
 }

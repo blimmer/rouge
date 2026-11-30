@@ -1,8 +1,10 @@
 mod attrs;
+mod auto_indent;
 mod document;
 mod editor;
 mod id;
 mod marks;
+mod mirror;
 mod node;
 mod position;
 mod rope;
@@ -13,14 +15,17 @@ mod sum_tree;
 mod sync;
 pub mod testing;
 mod text_crdt;
+mod text_diff;
 mod transaction;
 mod tree_map;
 
 pub use attrs::{AttrKind, AttrSpec, AttrValue, Attrs};
+pub use auto_indent::AutoIndent;
 pub use document::{BlockRef, Document};
 pub use editor::{Editor, Filter, Origin, Update, ViewId};
 pub use id::{AtomId, BlockId, ByteId, OpId, ReplicaId, Version};
 pub use marks::{ATOM_CHAR, ATOM_STR, Atom, Mark, Ranged};
+pub use mirror::Mirror;
 pub use node::{Fragment, Node, Place};
 pub use position::{Anchor, Bias, BlockChange, Edit, Patch, Point, Utf16Point};
 pub use rope::{Chunks, Rope, ToOffset};

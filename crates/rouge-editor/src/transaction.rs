@@ -4,10 +4,12 @@ use crate::document::{DEPTH, Document, KIND};
 use crate::id::{AtomId, BlockId, ByteId, OpId};
 use crate::marks::{ATOM_STR, Atom, Mark};
 use crate::node::{Fragment, Node, Place};
+use crate::position::Anchor;
 use crate::rope::ToOffset;
 use crate::schema::{KindId, KindSpec, MarkId, TextModel};
 use crate::selection::Selection;
 use crate::sync::{Change, Op};
+use crate::text_diff::line_diff;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -25,7 +27,7 @@ pub struct Transaction {
     doc: Document,
     pub(crate) ops: Vec<Op>,
     pub(crate) inverse: Vec<Vec<Change>>,
-    pub(crate) selection: Option<Selection>,
+    pub(crate) selection: Option<Result<Selection<Anchor>, EditError>>,
     pub(crate) stored_marks: Option<Vec<Mark>>,
     pub(crate) history: HistoryMode,
     inserted: Vec<Range<usize>>,
@@ -76,7 +78,7 @@ impl Transaction {
     }
 
     pub fn select(&mut self, selection: Selection) {
-        self.selection = Some(selection);
+        self.selection = Some(selection.to_anchors(&self.doc));
     }
 
     pub fn set_stored_marks(&mut self, marks: Vec<Mark>) {
@@ -121,6 +123,15 @@ impl Transaction {
         if !text.is_empty() {
             self.insert(start, text);
             self.inserted.push(start..start + text.len());
+        }
+        Ok(())
+    }
+
+    pub fn set_text(&mut self, text: &str) -> Result<(), EditError> {
+        let old = self.doc.text().to_string();
+        for hunk in line_diff(&old, text) {
+            let start = hunk.new.start;
+            self.replace(start..start + hunk.old.len(), &text[hunk.new])?;
         }
         Ok(())
     }

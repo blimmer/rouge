@@ -43,6 +43,7 @@ tempfile = "3"
 arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
 arrayvec = "0.7"
 smallvec = { version = "1", features = ["serde", "union", "const_generics"] }
+imara-diff = { version = "0.2", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
