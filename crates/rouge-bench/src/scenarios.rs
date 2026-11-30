@@ -3,10 +3,11 @@ pub use rows::row_table;
 
 use crate::bench::{Bench, SIZE};
 use crate::error::BenchError;
+use rouge::core::editor::{Document, Editor, ReplicaId, Selection};
 use rouge::core::{KeyEvent, View};
 use rouge::markdown::{MarkdownDocument, MarkdownStream};
 use rouge::prelude::*;
-use rouge::widgets::{button, column, data_table, markdown, table_rows};
+use rouge::widgets::{button, code_editor, column, data_table, markdown, table_rows};
 use rows::Operation;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt::{Display, Formatter, Result as FmtResult, Write};
@@ -17,6 +18,7 @@ const GUTTER: f32 = 2.0;
 const DRAGS: u64 = 5;
 const TOGGLES: u64 = 6;
 const FLING_FRAMES: u64 = 1200;
+const CODE_TOP_ROW: usize = 400;
 
 type Outcome = Result<(), BenchError>;
 
@@ -71,6 +73,14 @@ const CASES: &[Case] = &[
     }),
     scene("editor_caret", 2000, |b| editor(b, Edit::Move, false)),
     scene("editor_caret_access", 2000, |b| editor(b, Edit::Move, true)),
+    Case {
+        minimum: CODE_TOP_ROW * 2,
+        ..scene("code_editor_typing", 1000, code_editor_typing)
+    },
+    Case {
+        minimum: CODE_TOP_ROW * 2,
+        ..scene("code_editor_typing", 100_000, code_editor_typing)
+    },
     scene("layers_animation", 1000, layers_animation),
     scene("glass_scroll", 0, |b| glass(b, 1)),
     scene("glass_panels", 0, |b| glass(b, 4)),
@@ -285,6 +295,34 @@ fn editor(bench: &mut Bench, edit: Edit, access: bool) -> Outcome {
                     "left"
                 });
             }
+        }
+    })
+}
+
+fn code_editor_typing(bench: &mut Bench) -> Outcome {
+    let lines = bench.size();
+    let mut source = String::new();
+    for line in 0..lines {
+        let _ = writeln!(source, "    let value_{line:06} = compute({line:06}) * 2;");
+    }
+    let handle = bench.mount(|| {
+        let mut model = Editor::new(Document::source(ReplicaId::new(1), &source));
+        let view = model.attach(Selection::caret(0));
+        let handle = virtual_list_handle();
+        let view = view.map(|view| {
+            code_editor((signal(model), view))
+                .handle(handle)
+                .size_full()
+        });
+        (div().size_full().children(view.ok()), handle)
+    })?;
+    bench.setup(|_| handle.scroll_to_row(CODE_TOP_ROW, Align::Top))?;
+    bench.setup(|ui| ui.click(CENTER))?;
+    bench.frames(200, |ui, frame| {
+        if frame.is_multiple_of(2) {
+            ui.key_down(KeyEvent::typed("x"));
+        } else {
+            ui.press("backspace");
         }
     })
 }

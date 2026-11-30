@@ -58,3 +58,30 @@ fn relayout_frames_report_their_layout_work_and_phase_timings() -> TestResult {
     assert!((0.0..=1.0).contains(&metrics["budget.missed"]));
     Ok(())
 }
+
+#[test]
+fn typing_into_a_code_editor_costs_the_same_at_any_file_size() -> TestResult {
+    let small = play(&Case::exact("code_editor_typing@1000")?)?;
+    let large = play(&Case::exact("code_editor_typing@100000")?)?;
+    for key in [
+        "frame.elements_created",
+        "frame.elements_removed",
+        "frame.layouts",
+        "frame.layer_paints",
+        "frame.patches",
+        "frame.text.shapes",
+        "frame.elements",
+    ] {
+        assert_eq!(small[key], large[key], "{key}");
+    }
+    for key in ["heap.allocations", "heap.bytes"] {
+        assert!(
+            large[key] <= small[key] * 1.25 + 64.0,
+            "{key}: {} at 1k lines, {} at 100k",
+            small[key],
+            large[key]
+        );
+    }
+    assert!(large["frame.elements"] < 1_000.0);
+    Ok(())
+}
