@@ -5,6 +5,7 @@ set -euo pipefail
 catalog() {
     cat <<'CATALOG'
 todomvc  todomvc            todomvc            todomvc            -
+collab   collab             -                  -                  -
 gallery  component_gallery  component_gallery  component_gallery  -
 counter  demo               -                  -                  -                counter
 glass    demo               -                  -                  -                glass

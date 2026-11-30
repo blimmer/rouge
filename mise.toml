@@ -11,6 +11,10 @@ arg "[platform]" default="desktop"
 raw = true
 run = 'scripts/run-example run "$usage_example" "$usage_platform"'
 
+[tasks.collab]
+description = "Open three editor panes, each a separate user on a simulated network"
+run = "scripts/run-example run collab desktop"
+
 [tasks.style-check]
 description = "Keep widget spacing on the 4px grid and radii on the token scale"
 run = "scripts/style-check"
