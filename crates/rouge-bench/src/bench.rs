@@ -1,13 +1,13 @@
 use crate::error::BenchError;
 use crate::heap::total;
 use crate::scenarios::Case;
-use rouge::core::Wake;
 use rouge::core::testing::{TestError, TestUi, TestUiBuilder};
+use rouge::core::{FrameTiming, Wake};
 use rouge::prelude::*;
 use rouge::render::RenderStats;
 use rouge::widgets::bundled_fonts;
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(crate) const SIZE: Size = Size::new(800.0, 600.0);
 pub type Metrics = BTreeMap<String, f64>;
@@ -21,6 +21,7 @@ pub(crate) struct Bench {
     work: BTreeMap<&'static str, u64>,
     cpu: Vec<f64>,
     wait: Vec<f64>,
+    timings: Vec<FrameTiming>,
     build_ms: f64,
 }
 
@@ -78,8 +79,12 @@ impl Bench {
         ui.wait()?;
         let wait = elapsed(submitted);
         let work = ui.stats() - stats;
+        let timing = ui.frame_timing();
         for (name, n) in [
             ("frame.layouts", work.layouts),
+            ("frame.layout_computations", work.layout_computations),
+            ("frame.bounds_visited", work.bounds_visited),
+            ("frame.elements_painted", work.elements_painted),
             ("frame.layer_paints", work.layer_paints),
             ("frame.patches", work.patches),
             ("frame.elements_created", work.elements_created),
@@ -98,6 +103,7 @@ impl Bench {
         }
         self.cpu.push(cpu);
         self.wait.push(wait);
+        self.timings.push(timing);
         Ok(value)
     }
 
@@ -143,13 +149,34 @@ pub fn play(case: &Case) -> Result<Metrics, BenchError> {
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v as f64 / frames as f64))
         .collect();
+    let budget = FRAME * 1000.0;
+    let missed = bench.cpu.iter().filter(|cpu| **cpu > budget).count();
     bench.cpu.sort_unstable_by(f64::total_cmp);
     bench.wait.sort_unstable_by(f64::total_cmp);
+    let timings = &bench.timings;
+    let phase = |name: &str, duration: fn(&FrameTiming) -> Duration| {
+        (
+            format!("ms.phase.{name}"),
+            median(timings.iter().map(duration)),
+        )
+    };
+    metrics.extend([
+        phase("advance", |t| t.advance),
+        phase("flush", |t| t.flush),
+        phase("publish", |t| t.publish),
+        phase("layout", |t| t.layout),
+        phase("paint", |t| t.paint),
+        phase("surfaces", |t| t.surfaces),
+        phase("commit", |t| t.commit),
+        phase("encode", |t| t.composite.encode),
+    ]);
     metrics.extend(
         [
             ("frames", frames as f64),
             ("ms.cpu", bench.cpu[frames / 2]),
+            ("ms.cpu.p90", bench.cpu[frames * 90 / 100]),
             ("ms.cpu.p99", bench.cpu[frames * 99 / 100]),
+            ("budget.missed", missed as f64 / frames as f64),
             ("ms.gpu_wait", bench.wait[frames / 2]),
             ("ms.build", bench.build_ms),
             ("frame.elements", elements as f64),
@@ -158,6 +185,12 @@ pub fn play(case: &Case) -> Result<Metrics, BenchError> {
         .map(|(k, v)| (k.to_owned(), v)),
     );
     Ok(metrics)
+}
+
+fn median(durations: impl Iterator<Item = Duration>) -> f64 {
+    let mut ms: Vec<f64> = durations.map(|d| d.as_secs_f64() * 1000.0).collect();
+    ms.sort_unstable_by(f64::total_cmp);
+    ms.get(ms.len() / 2).copied().unwrap_or_default()
 }
 
 fn elapsed(start: Instant) -> f64 {

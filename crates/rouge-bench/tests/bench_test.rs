@@ -38,3 +38,23 @@ fn partial_rows_and_odd_mount_sizes_keep_the_remaining_elements() -> TestResult 
     );
     Ok(())
 }
+
+#[test]
+fn layout_free_frames_compute_no_layout_and_visit_no_bounds() -> TestResult {
+    let metrics = play(&Case::exact("rows_select@100")?)?;
+    assert_eq!(metrics["frame.layout_computations"], 0.0);
+    assert_eq!(metrics["frame.bounds_visited"], 0.0);
+    assert!(metrics["frame.elements_painted"] > 0.0);
+    Ok(())
+}
+
+#[test]
+fn relayout_frames_report_their_layout_work_and_phase_timings() -> TestResult {
+    let metrics = play(&Case::exact("layout_nested@100")?)?;
+    assert!(metrics["frame.layout_computations"] > 0.0);
+    assert!(metrics["frame.bounds_visited"] >= metrics["frame.elements"]);
+    assert!(metrics["ms.phase.layout"] > 0.0);
+    assert!(metrics["ms.cpu.p90"] >= metrics["ms.cpu"]);
+    assert!((0.0..=1.0).contains(&metrics["budget.missed"]));
+    Ok(())
+}
