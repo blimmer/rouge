@@ -1376,6 +1376,79 @@ fn a_fling_keeps_a_virtual_list_mounting_rows_until_it_settles_without_more_inpu
     assert!(frames < 600, "and the UI went idle once it settled");
 }
 
+#[test]
+fn a_pinned_row_stays_mounted_in_place_while_the_list_scrolls_far_away() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let (mounts, mounted) = counter();
+    let pinned = signal(3_usize);
+    let handle = virtual_list_handle();
+    let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {
+        let row = move |index: usize| {
+            if index == 3 {
+                mounted();
+            }
+            div().test_id(format!("row-{index}")).h(20.0)
+        };
+        virtual_list(|| 10_000, 20.0, row)
+            .pinned(move || vec![pinned.get()])
+            .handle(handle)
+            .size_full()
+    });
+    assert_eq!(ui.rect_of("row-3")?.origin.y, 60.0);
+    handle.scroll_to_row(5_000, Align::Top);
+    ui.advance(0.0);
+    assert_eq!(handle.top_row().get(), 5_000);
+    assert_eq!(ui.rect_of("row-3")?.origin.y, 60.0 - 5_000.0 * 20.0);
+    assert_eq!(ui.rect_of("row-5000")?.origin.y, 0.0);
+    assert!(ui.rect_of("row-30").is_err(), "only the pinned row stays");
+    let (scroll_back, elements) = (Point::new(0.0, 0.0), ui.stats().elements);
+    handle.scroll_to(scroll_back);
+    ui.advance(0.0);
+    assert_eq!(ui.rect_of("row-3")?.origin.y, 60.0);
+    assert_eq!(mounts.get(), 1, "the pinned row never remounted");
+    assert!(ui.stats().elements <= elements);
+
+    pinned.set(9_000);
+    ui.advance(0.0);
+    assert_eq!(ui.rect_of("row-9000")?.origin.y, 9_000.0 * 20.0);
+    Ok(())
+}
+
+#[test]
+fn a_fixed_link_holds_a_child_still_on_x_while_its_scroller_pans() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let (clicks, clicked) = counter();
+    let state = signal(ScrollState::default());
+    let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {
+        let fixed = ScrollLinked::Fixed { x: true, y: false };
+        let gutter = div()
+            .test_id("gutter")
+            .absolute()
+            .left(0.0)
+            .top(20.0)
+            .w(20.0)
+            .h(20.0)
+            .scroll_linked(state, fixed)
+            .on_click(move |_| clicked());
+        let wide = div()
+            .test_id("wide")
+            .relative()
+            .w(400.0)
+            .h(400.0)
+            .child(gutter);
+        scroll().size_full().scroll_state(state).child(wide)
+    });
+    ui.pointer_moved(Point::new(50.0, 50.0));
+    ui.scroll(Point::new(-60.0, -30.0));
+    ui.advance(0.0);
+    assert_eq!(state.get().offset, Point::new(60.0, 30.0));
+    assert_eq!(ui.rect_of("wide")?.origin, Point::new(-60.0, -30.0));
+    assert_eq!(ui.rect_of("gutter")?.origin, Point::new(0.0, -10.0));
+    ui.click(Point::new(10.0, -5.0 + 10.0));
+    assert_eq!(clicks.get(), 1, "hits land where it is drawn");
+    Ok(())
+}
+
 fn flick(ui: &mut TestUi, speed: f32, over: f64) {
     ui.scroll_drag(Point::new(0.0, -10.0));
     ui.advance(over);

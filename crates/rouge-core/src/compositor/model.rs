@@ -103,6 +103,10 @@ pub enum ScrollLinked {
         max: f32,
         horizontal: bool,
     },
+    Fixed {
+        x: bool,
+        y: bool,
+    },
 }
 
 impl ScrollLinked {
@@ -121,6 +125,10 @@ impl ScrollLinked {
                     (0.0, along(scroll.y))
                 }
             }
+            ScrollLinked::Fixed { x, y } => (
+                if x { scroll.x } else { 0.0 },
+                if y { scroll.y } else { 0.0 },
+            ),
         }
     }
 }

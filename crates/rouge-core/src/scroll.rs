@@ -235,6 +235,7 @@ pub struct VirtualList<T, U = usize> {
     follow: Option<Signal<bool>>,
     row_text: Option<Rc<dyn Fn(usize) -> String>>,
     underlay: Option<AnyView>,
+    pinned: Option<Box<dyn Fn() -> Vec<usize>>>,
 }
 
 #[component]
@@ -258,6 +259,7 @@ pub fn virtual_list<T: View, U, V>(
         follow: None,
         row_text: None,
         underlay: None,
+        pinned: None,
     }
 }
 
@@ -286,6 +288,7 @@ impl<T, U> VirtualList<T, U> {
             follow: self.follow,
             row_text: self.row_text,
             underlay: self.underlay,
+            pinned: self.pinned,
         }
     }
 
@@ -321,6 +324,11 @@ impl<T, U> VirtualList<T, U> {
 
     pub fn underlay(mut self, underlay: impl View) -> Self {
         self.underlay = Some(underlay.into_any());
+        self
+    }
+
+    pub fn pinned(mut self, rows: impl Fn() -> Vec<usize> + 'static) -> Self {
+        self.pinned = Some(Box::new(rows));
         self
     }
 }
@@ -428,20 +436,43 @@ impl<T: View, U: Clone + Eq + Hash + 'static> View for VirtualList<T, U> {
             let rows = rows.clone();
             move || rows.with(|heights| heights.top(range.get().0))
         };
+        let pinned = self.pinned.map(|pinned| {
+            memo(move || {
+                let mut rows = pinned();
+                rows.sort_unstable();
+                rows.dedup();
+                rows
+            })
+        });
         let items = {
             let rows = rows.clone();
             memo(move || {
                 let (start, end) = range.get();
                 let keys = keys.map(|keys| keys.get());
+                let pins = pinned.map_or_default(|pinned| pinned.get());
                 rows.with(|heights| {
                     let mut items = Vec::new();
+                    let mut push = |index: usize| {
+                        let key = mount_key(keys.as_deref(), index)?;
+                        items.push((index, key));
+                        Some(())
+                    };
+                    let pinned = |index: &usize| {
+                        *index < heights.count() && heights.next_visible(*index) == *index
+                    };
+                    let mut pins = pins.into_iter().filter(pinned).peekable();
+                    while let Some(pin) = pins.next_if(|pin| *pin < start) {
+                        push(pin);
+                    }
                     let mut index = heights.next_visible(start);
                     while index < end {
-                        let Some(key) = mount_key(keys.as_deref(), index) else {
+                        if push(index).is_none() {
                             break;
-                        };
-                        items.push((index, key));
+                        }
                         index = heights.next_visible(index + 1);
+                    }
+                    for pin in pins.filter(|pin| *pin >= end) {
+                        push(pin);
                     }
                     items
                 })
@@ -463,6 +494,20 @@ impl<T: View, U: Clone + Eq + Hash + 'static> View for VirtualList<T, U> {
                     let index = item.select(|(index, _)| *index);
                     provide_context(RowIndex(index));
                     let mut container = div().flex_none().selection_row(index);
+                    if pinned.is_some() {
+                        let rows = row_heights.clone();
+                        let outside = memo(move || {
+                            let ((start, end), index) = (range.get(), index.get());
+                            index < start || index >= end
+                        });
+                        let top = move || {
+                            let (start, _) = range.get();
+                            rows.with(|heights| heights.top(index.get()) - heights.top(start))
+                        };
+                        container = container.when(outside, |style| {
+                            style.absolute().left(0.0).right(0.0).top(top)
+                        });
+                    }
                     if let Some(mounted) = mounted {
                         let size = signal(Size::ZERO);
                         let key = item.get_untracked().1;
