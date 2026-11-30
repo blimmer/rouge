@@ -66,7 +66,13 @@ impl Rope {
     }
 
     pub fn eq_str(&self, other: &str) -> bool {
-        self.len_bytes() == other.len() && chunks_eq(self.chunks(), once(other))
+        self.eq_str_in(0..self.len_bytes(), other)
+    }
+
+    pub fn eq_str_in(&self, range: Range<usize>, other: &str) -> bool {
+        range.end <= self.len_bytes()
+            && range.len() == other.len()
+            && chunks_eq(self.chunks_in(range), once(other))
     }
 
     pub fn push_str(&mut self, text: &str) {
