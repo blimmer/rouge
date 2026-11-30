@@ -13,7 +13,7 @@ use rouge_core::{
     StyleDelta, Styled, Theme, Tween, View, access, component, div, focus_handle, motion, overlay,
     safe_area, show, text, view,
 };
-use rouge_reactive::{Callback, Signal, memo, signal, spawn};
+use rouge_reactive::{Callback, Signal, effect, memo, signal, spawn, untrack};
 use rouge_webview::{WebPage, web_view};
 use std::f32::consts::PI;
 use std::rc::Rc;
@@ -24,7 +24,7 @@ pub struct WebCard {
     page: WebPage,
     name: String,
     icon: IconName,
-    tag: Option<String>,
+    tag: Option<Rc<Prop<String>>>,
     page_size: Size,
     fill: bool,
     focus: Option<FocusHandle>,
@@ -65,8 +65,8 @@ impl WebCard {
         self
     }
 
-    pub fn tag(mut self, tag: impl Into<String>) -> Self {
-        self.tag = Some(tag.into());
+    pub fn tag<T>(mut self, tag: impl IntoProp<String, T>) -> Self {
+        self.tag = Some(Rc::new(tag.into_prop()));
         self
     }
 
@@ -114,6 +114,49 @@ impl WebCard {
         self.on_expand = Some(on_expand.into());
         self
     }
+
+    pub fn present_full_screen<T>(
+        self,
+        open: impl IntoProp<bool, T>,
+        source: Signal<PaintRegion>,
+        on_close: impl Into<Callback>,
+    ) -> impl View {
+        let morph = Morph::new(self.bottom_dock);
+        let open = open.into_prop();
+        let close = on_close.into();
+        let hint = by_touch("Tap", "Click");
+        let page = self.page;
+        effect(move || {
+            let open = open.get();
+            untrack(|| {
+                if open {
+                    morph.expand();
+                } else {
+                    morph.collapse();
+                }
+            });
+        });
+        full_screen(
+            self.header(),
+            source,
+            move || page_status(page, || format!("{hint} to interact")),
+            morph,
+            move || close.call(),
+            self.test_id,
+        )
+    }
+
+    fn header(&self) -> Header {
+        Header {
+            page: self.page,
+            name: self.name.clone(),
+            icon: self.icon,
+            tag: self.tag.clone(),
+            open: self.on_open,
+            actions: self.actions.clone().into(),
+            footer: self.footer.clone(),
+        }
+    }
 }
 
 chrome!(WebCard);
@@ -121,6 +164,7 @@ chrome!(WebCard);
 impl View for WebCard {
     fn build(self, cx: &mut BuildCx<'_>) {
         let page = self.page;
+        let header = self.header();
         let on_expand = self.on_expand;
         let focus = on_expand
             .is_none()
@@ -131,15 +175,15 @@ impl View for WebCard {
         let awake = move || focused() || held.get();
         let unavailable = page.error().is_some();
         let hint = by_touch("Tap", "Click");
-        let state = page.state();
         let status = move || {
-            state.with(|state| match &state.failure {
-                _ if unavailable => "Unavailable here".to_owned(),
-                Some(reason) => format!("Couldn't load: {reason}"),
-                None if state.loading => "Loading".to_owned(),
-                None if on_expand.is_some() => format!("{hint} to open"),
-                None if focused() => format!("{hint} outside to return"),
-                None => format!("{hint} to interact"),
+            page_status(page, || {
+                if on_expand.is_some() {
+                    format!("{hint} to open")
+                } else if focused() {
+                    format!("{hint} outside to return")
+                } else {
+                    format!("{hint} to interact")
+                }
             })
         };
         let (page_size, fill) = (self.page_size, self.fill);
@@ -151,15 +195,6 @@ impl View for WebCard {
         };
         let inner = UiStyle::current().radii.px(Radius::Floating) - HAIRLINE;
         let preview_label = format!("{} preview", self.name);
-        let header = Header {
-            page,
-            name: self.name,
-            icon: self.icon,
-            tag: self.tag,
-            open: self.on_open,
-            actions: self.actions.into(),
-            footer: self.footer,
-        };
         let dock = self.bottom_dock;
         let morph = on_expand.is_none().then(|| Morph::new(dock));
         let (expand, expand_label) = match (on_expand, morph) {
@@ -173,8 +208,16 @@ impl View for WebCard {
                 "Full screen",
             ),
         };
-        let screen = morph
-            .map(|morph| full_screen(header.clone(), card, status, morph, self.test_id.clone()));
+        let screen = morph.map(|morph| {
+            full_screen(
+                header.clone(),
+                card,
+                status,
+                morph,
+                move || morph.collapse(),
+                self.test_id.clone(),
+            )
+        });
         let status = view! { <text small muted truncate test_id?=self.test_id.part("status")>{status}</text> };
         let expand = view! {
             <icon_button icon=IconName::Maximize label=expand_label on_click=expand disabled=unavailable
@@ -246,12 +289,21 @@ impl View for WebCard {
     }
 }
 
+fn page_status(page: WebPage, hint: impl FnOnce() -> String) -> String {
+    page.state().with(|state| match &state.failure {
+        _ if page.error().is_some() => "Unavailable here".to_owned(),
+        Some(reason) => format!("Couldn't load: {reason}"),
+        None if state.loading => "Loading".to_owned(),
+        None => hint(),
+    })
+}
+
 #[derive(Clone)]
 struct Header {
     page: WebPage,
     name: String,
     icon: IconName,
-    tag: Option<String>,
+    tag: Option<Rc<Prop<String>>>,
     open: Callback,
     actions: Rc<[Action]>,
     footer: Option<Action>,
@@ -375,10 +427,10 @@ fn full_screen(
     card: Signal<PaintRegion>,
     status: impl Fn() -> String + Clone + 'static,
     morph: Morph,
+    leave: impl Fn() + Copy + 'static,
     id: Option<String>,
 ) -> impl View {
     let (page, grown, dock) = (header.page, morph.grown, morph.dock);
-    let leave = move || morph.collapse();
     let (insets, theme) = (safe_area(), Theme::current());
     let radius = UiStyle::current().radii.px(Radius::Floating);
     let (window, area) = (signal(Rect::ZERO), signal(Rect::ZERO));
@@ -399,10 +451,12 @@ fn full_screen(
             bounds.around(&dock),
         )
     });
-    let toward = move |from| {
+    let toward = move |from: Rect| {
         let target = layout.get().0;
         if window.get().is_empty() {
             from
+        } else if from.is_empty() {
+            target
         } else {
             between(from, target, grown.value())
         }
@@ -443,7 +497,7 @@ fn full_screen(
                 </div>
             </div>
         };
-        let bar = header.bar(status, swap, &None);
+        let bar = header.bar(status, swap, &id.part("screen"));
         view! {
                 <div absolute inset=0.0 pass_through focus_scope focus_scope_with?=dock autofocus tab_index=-1 track_bounds=window
                      role=access::Role::Dialog access_label={header.name.clone()}
@@ -492,7 +546,7 @@ fn full_screen(
     view! { <overlay><show when={move || morph.shown.get()} children=screen/></overlay> }
 }
 
-fn title(icon: IconName, name: String, label: Option<String>) -> Div {
+fn title(icon: IconName, name: String, label: Option<Rc<Prop<String>>>) -> Div {
     view! {
         <div flex items_center gap=Space::X2 min_w=0.0>
             {Icon::new(icon, Role::TextSecondary).size(ICON_SIZE_SMALL)}
@@ -502,7 +556,7 @@ fn title(icon: IconName, name: String, label: Option<String>) -> Div {
     }
 }
 
-fn tag(tag: String) -> Div {
+fn tag(tag: Rc<Prop<String>>) -> Div {
     let theme = Theme::current();
     let tint = move || {
         theme
@@ -511,7 +565,7 @@ fn tag(tag: String) -> Div {
     };
     view! {
         <div flex_none px=Space::X1 rounded=Radius::Inner bg=tint>
-            <text caption secondary no_wrap>{tag}</text>
+            <text caption secondary no_wrap>{move || tag.get()}</text>
         </div>
     }
 }
