@@ -112,6 +112,10 @@ web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ClipboardE
 name = "board"
 required-features = ["webview"]
 
+[[example]]
+name = "code_editor"
+required-features = ["syntax"]
+
 [[test]]
 name = "integration"
 path = "tests/integration.rs"

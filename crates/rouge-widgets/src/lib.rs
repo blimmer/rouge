@@ -7,6 +7,8 @@ mod board;
 mod breadcrumb;
 mod chip;
 mod choice;
+#[cfg(feature = "syntax")]
+mod code_editor;
 mod code_input;
 mod components;
 mod data_table;
@@ -73,6 +75,8 @@ pub use board::{Artboard, Board, Camera, board};
 pub use breadcrumb::{Breadcrumb, breadcrumb};
 pub use chip::{Chip, chip, chip_row};
 pub use choice::{Radio, Toggle, radio, toggle};
+#[cfg(feature = "syntax")]
+pub use code_editor::{CodeEditor, code_editor};
 pub use code_input::{CodeInput, code_input};
 pub use components::{
     Backdrop, Button, CheckModel, CheckState, Checkbox, ControlSize, Disclosure, IconButton,
@@ -123,7 +127,7 @@ pub use slider::{Slider, slider};
 pub use sortable::{Reorder, SortHandle, Sortable, sortable, sortable_by};
 pub use style::UiStyle;
 #[cfg(feature = "syntax")]
-pub use syntax::{CODE_WRAP, syntax_spans};
+pub use syntax::{CODE_WRAP, document_highlights, syntax_spans};
 pub use tabs::{Tabs, tabs};
 pub use tag_input::{TagInput, tag_input};
 pub use toast::{Toast, Toasts, toast};
