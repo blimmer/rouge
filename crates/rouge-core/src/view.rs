@@ -20,7 +20,7 @@ use crate::tree::{
 };
 use crate::window::Sent;
 use rouge_macros::component;
-use rouge_reactive::{Scope, Signal, effect, provide_context, run_in, use_context};
+use rouge_reactive::{ReadSignal, Scope, Signal, effect, provide_context, run_in, use_context};
 use rouge_render::{BlendMode, EffectInstance, ImageData, Mask, Point, Rect, Size};
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -256,6 +256,11 @@ pub fn div() -> Div {
 }
 
 impl Div {
+    pub fn drag_scroll_within(mut self, region: ReadSignal<Option<Rect>>) -> Self {
+        self.spec.extras().drag_scroll_region = Some(region);
+        self
+    }
+
     pub fn drag_axis(mut self, axis: DragAxis) -> Self {
         self.spec.flags.drag_axis = Some(axis);
         self

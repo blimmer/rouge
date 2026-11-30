@@ -87,6 +87,7 @@ pub fn modifiers() -> ReadSignal<Modifiers> {
 }
 
 const DRAG_SLOP: f32 = 3.0;
+const DRAG_SCROLL_FRAME: f64 = 1.0 / 60.0;
 const TOUCH_SLOP: f32 = 8.0;
 const VELOCITY_WINDOW: f64 = 0.1;
 const MULTI_CLICK_SECONDS: f64 = 0.4;
@@ -129,6 +130,7 @@ struct Drag {
     start: Point,
     last: Point,
     started: bool,
+    ticked: f64,
     samples: Samples,
 }
 
@@ -330,6 +332,12 @@ impl Ui {
         self.tree.layers.advance(now);
         self.tree.tick_caret(now);
         self.tree.tick_selection(now);
+        if let Some((layer, by)) = self.drag_scroll_at(now) {
+            self.tree.scroll_by(layer, Point::new(0.0, by));
+        }
+        if let Some(drag) = &mut self.drag {
+            drag.ticked = now;
+        }
         self.flush();
         self.publish();
         self.flush();
@@ -440,9 +448,23 @@ impl Ui {
         self.text_system.add_font(data)
     }
 
+    fn drag_scroll_at(&self, now: f64) -> Option<(LayerId, f32)> {
+        let drag = self
+            .drag
+            .as_ref()
+            .filter(|drag| drag.started && !self.outside)?;
+        let seconds = (now - drag.ticked).clamp(0.0, 0.05) as f32;
+        self.tree.drag_scroll_step(drag.element, drag.last, seconds)
+    }
+
     pub fn next_frame(&self) -> Wake {
         let now = self.time();
+        let drag_scroll = self.drag.as_ref().map_or(Wake::Idle, |drag| {
+            let at = drag.ticked + DRAG_SCROLL_FRAME;
+            self.drag_scroll_at(at).map_or(Wake::Idle, |_| Wake::At(at))
+        });
         self.pending()
+            .sooner(drag_scroll)
             .sooner(self.tree.caret_wake(now))
             .sooner(self.tree.selection_wake(now))
     }
@@ -952,6 +974,7 @@ impl Ui {
                 start: position,
                 last: position,
                 started: false,
+                ticked: now,
                 samples,
             });
         }

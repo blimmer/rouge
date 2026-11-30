@@ -166,6 +166,7 @@ pub(crate) struct Extras {
     pub theme: Option<Theme>,
     pub size_observer: Option<Signal<Size>>,
     pub bounds_observer: Option<Signal<Rect>>,
+    pub drag_scroll_region: Option<Memo<Option<Rect>>>,
     pub focus_extension: Option<Signal<Rect>>,
     pub paint_region: Option<Signal<PaintRegion>>,
     pub selection: Option<Box<SelectionScope>>,

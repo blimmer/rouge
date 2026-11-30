@@ -49,6 +49,39 @@ impl Tree {
         }
     }
 
+    pub(crate) fn drag_scroll_step(
+        &self,
+        source: ElementId,
+        pointer: Point,
+        seconds: f32,
+    ) -> Option<(LayerId, f32)> {
+        let region = self.elements.get(source)?.extras()?.drag_scroll_region?;
+        let region = region.try_get().flatten().filter(|r| r.contains(pointer))?;
+        let (id, layer) = self
+            .chain(source)
+            .into_iter()
+            .rev()
+            .find_map(|id| Some((id, self.layer_id(id, Slot::Content)?)))?;
+        let viewport = self.paint_region(id).bounds;
+        if !viewport.contains(pointer) {
+            return None;
+        }
+        let band = (viewport.size.height * 0.25).min(40.0);
+        let top = (1.0 - (pointer.y - viewport.origin.y) / band).max(0.0);
+        let bottom = (1.0 - (viewport.max().y - pointer.y) / band).max(0.0);
+        let travel = (bottom - top) * 720.0 * seconds;
+        let travel = travel.clamp(
+            (region.origin.y - viewport.origin.y).min(0.0),
+            (region.max().y - viewport.max().y).max(0.0),
+        );
+        if travel == 0.0 {
+            return None;
+        }
+        let state = self.layers.scroll(layer)?;
+        let delta = state.clamp(state.offset + Point::new(0.0, travel)).y - state.offset.y;
+        (delta != 0.0).then_some((layer, delta))
+    }
+
     pub(crate) fn scroll_targets(&self) -> Vec<LayerId> {
         let path = self.hover_path.iter().rev();
         path.filter_map(|id| Some(self.elements.get(*id)?.layer(Slot::Content)?.id))
