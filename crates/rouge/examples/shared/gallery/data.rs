@@ -6,8 +6,8 @@ use rouge::widgets::{
     ButtonVariant, ControlSize, Icon, IconName, InterfaceSize, MenuItem, NoticeTone, PickerItem,
     SelectionState, Sort, UiStyles, action_bar, avatar, avatar_group, badge, breadcrumb, button,
     column as table_column, context_menu, data_table, disclosure, empty_state, inline_edit,
-    muted_text, notification, picker_list, progress, section_header, skeleton, sortable, spinner,
-    tabs, tree_row,
+    muted_text, notification, picker_list, progress, section_header, skeleton, sortable,
+    sortable_by, spinner, tabs, tree_row,
 };
 
 pub(crate) fn data(size: InterfaceSize, status: Signal<String>) -> Div {
@@ -318,24 +318,46 @@ fn table(status: Signal<String>) -> Cell {
 }
 
 fn queue() -> Cell {
-    let queue = keyed_list(|title: &&'static str| *title);
-    queue.extend(ALBUMS.iter().take(4).map(|album| album.title));
-    let content = view! {
-        <sortable list=queue
-             row={|title, _| {
-                 view! {
-                     <div flex items_center gap=8.0 h=28.0 px=8.0>
-                         {Icon::new(IconName::AudioLines, Role::TextSecondary)}
-                         <text body primary no_wrap>{*title}</text>
-                     </div>
-                 }
-             }}
-             test_id="queue"/>
-    };
+    let artists = signal(vec![ALBUMS[0].artist, ALBUMS[2].artist]);
+    let content = sortable_by(
+        artists,
+        Clone::clone,
+        move |change| {
+            artists.update(|artists| {
+                change.apply(artists);
+            });
+        },
+        |artist, grip| {
+            let artist = artist.get_untracked();
+            let header = grip.bind(
+                view! { <div h=28.0 flex items_center><text body primary>{artist}</text></div> },
+            );
+            let albums = keyed_list(|title: &&'static str| *title);
+            albums.extend(
+                ALBUMS
+                    .iter()
+                    .take(3)
+                    .filter(|album| album.artist == artist)
+                    .map(|album| album.title),
+            );
+            view! {
+                <div flex col>
+                    {header}
+                    <sortable list=albums pl=12.0 row={|title, _| {
+                        view! { <div flex items_center gap=8.0 h=28.0>
+                            {Icon::new(IconName::AudioLines, Role::TextSecondary)}
+                            <text body no_wrap>{*title}</text>
+                        </div> }
+                    }}/>
+                </div>
+            }
+        },
+    )
+    .test_id("queue");
     cell(
         "sortable",
         1.0,
-        "Drag a row, or focus it and press Alt with an arrow. Neighbours make room with Pace::Layout.",
+        "Drag an artist to move the group, or an album to move it within its artist. Alt with an arrow does the same on a focused row.",
         content,
     )
 }
