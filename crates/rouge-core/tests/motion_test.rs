@@ -235,6 +235,7 @@ fn a_drag_moves_a_motion_and_flings_it_with_decay() -> TestResult {
                     .translate_x(x)
                     .on_drag(move |drag| match drag.phase {
                         DragPhase::End => drop(x.decay(drag.velocity.x, Decay::new().rate(40.0))),
+                        DragPhase::Cancel => {}
                         _ => x.set(drag.translation.x),
                     });
             (div().size_full().child(card), x)

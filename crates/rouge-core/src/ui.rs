@@ -419,6 +419,9 @@ impl Ui {
     }
 
     pub fn set_focused(&mut self, focused: bool) {
+        if !focused {
+            self.pointer_cancel();
+        }
         self.window_handle.focused.set_if_changed(focused);
     }
 
@@ -832,6 +835,11 @@ impl Ui {
     }
 
     pub fn key_down(&mut self, event: KeyEvent) -> bool {
+        if event.key == Key::Escape && self.drag.as_ref().is_some_and(|drag| drag.started) {
+            self.release_press();
+            self.touch = None;
+            return true;
+        }
         self.flush();
         if event.key == Key::Enter && self.tree.is_composing() {
             return true;
@@ -955,7 +963,15 @@ impl Ui {
         let primary = button == PointerButton::Primary;
         let dragged = self.drag.take_if(|_| primary).filter(|drag| drag.started);
         if let Some(drag) = &dragged {
-            self.drag_event(drag, DragPhase::End, position);
+            self.drag_event(
+                drag,
+                if self.outside {
+                    DragPhase::Cancel
+                } else {
+                    DragPhase::End
+                },
+                position,
+            );
         }
         self.flush();
         let path = self.tree.pointer_path().to_vec();
@@ -981,17 +997,18 @@ impl Ui {
 
     pub fn pointer_cancel(&mut self) {
         self.release_press();
+        self.touch = None;
         self.pointer_left();
     }
 
     fn release_press(&mut self) {
-        self.held = None;
-        self.tree.release_selection();
         if let (Some(drag), Some(position)) =
             (self.drag.take().filter(|drag| drag.started), self.pointer)
         {
-            self.drag_event(&drag, DragPhase::End, position);
+            self.drag_event(&drag, DragPhase::Cancel, position);
         }
+        self.held = None;
+        self.tree.release_selection();
         self.tree.release_capture();
         self.tree.release();
     }

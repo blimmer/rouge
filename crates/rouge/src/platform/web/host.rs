@@ -664,7 +664,6 @@ impl Host {
         self.input.set_value("");
         let ui = state.driver.ui();
         ui.set_focused(false);
-        ui.pointer_cancel();
         ui.clear_focus();
     }
 

@@ -152,7 +152,7 @@ fn scrubber(
                      let steps = (f64::from(event.translation.x) / SCRUB_STEP).round();
                      write(origin.get_untracked() + steps * step);
                  }
-                 DragPhase::End => {}
+                 DragPhase::End | DragPhase::Cancel => {}
              }}>
             <text label no_wrap>{label}</text>
         </div>

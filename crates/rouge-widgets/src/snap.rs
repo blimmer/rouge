@@ -24,6 +24,7 @@ pub(crate) fn dragged(
                 let held = to.clamp(low, high.max(low));
                 at.set(held + (to - held) * RESISTANCE);
             }
+            DragPhase::Cancel => at.set(origin.get_untracked()),
             DragPhase::End => {
                 let velocity = along(event.velocity);
                 if let Some(to) = settle(at.get() + velocity * PROJECTION, velocity) {

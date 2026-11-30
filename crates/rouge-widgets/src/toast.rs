@@ -341,6 +341,10 @@ fn card(toasts: Toasts, entry: &Entry, limit: usize, fanned: Signal<bool>) -> Di
                         },
                 );
             }
+            DragPhase::Cancel => {
+                x.set(0.0);
+                y.set(0.0);
+            }
             DragPhase::End => {
                 let sideways = x.get() + event.velocity.x * PROJECTION;
                 let along = (y.get() + event.velocity.y * PROJECTION) * -away;

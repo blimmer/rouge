@@ -361,7 +361,7 @@ fn grip(width: Signal<f32>) -> Div {
                  DragPhase::Move => {
                      width.set((origin.get_untracked() + event.translation.x).max(MIN_COLUMN));
                  }
-                 DragPhase::End => {}
+                 DragPhase::End | DragPhase::Cancel => {}
              }}/>
     }
 }

@@ -441,6 +441,7 @@ pub enum DragPhase {
     Start,
     Move,
     End,
+    Cancel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

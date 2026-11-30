@@ -1453,6 +1453,7 @@ fn swiped(root: Div, actions: Vec<RowAction>, on_click: Callback) -> Div {
                     let past = (-width - to).max(0.0);
                     x.set(to.clamp(-width, 0.0) - past * SWIPE_RESISTANCE);
                 }
+                DragPhase::Cancel => x.set(origin.get_untracked()),
                 DragPhase::End => {
                     let projected = x.get() + event.velocity.x * SWIPE_PROJECTION;
                     let to = if projected < -width / 2.0 {

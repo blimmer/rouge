@@ -5,10 +5,11 @@ use rouge_core::testing::{
 };
 use rouge_core::view;
 use rouge_core::{
-    COMPACT_WIDTH, Color, Div, DragAxis, DragEvent, DragPhase, Edges, InputKind, Keyframes, Menu,
-    MenuItem, Modifiers, Point, PointerButton, Presentation, Rect, ScrollState, Scrollable, Size,
-    Styled, TouchPhase, Ui, UiPalette, WidthClass, canvas, div, dynamic, keyboard_inset, modifiers,
-    pct, presentation, safe_area, scroll, show, text, window_scope, window_size, zoom,
+    COMPACT_WIDTH, Color, Div, DragAxis, DragEvent, DragPhase, Edges, InputKind, Key, KeyEvent,
+    Keyframes, Menu, MenuItem, Modifiers, Point, PointerButton, Presentation, Rect, ScrollState,
+    Scrollable, Size, Styled, TouchPhase, Ui, UiPalette, WidthClass, canvas, div, dynamic,
+    keyboard_inset, modifiers, pct, presentation, safe_area, scroll, show, text, window_scope,
+    window_size, zoom,
 };
 use rouge_reactive::{
     Runtime, Signal, effect, provide_context, resource, signal, sleep, spawn, spawn_blocking,
@@ -964,6 +965,53 @@ fn a_touch_on_a_drag_target_drags_it_instead_of_panning() {
         [DragPhase::Start, DragPhase::Move, DragPhase::End]
     );
     assert_eq!(state.get_untracked().offset.y, 0.0);
+}
+
+#[test]
+fn drag_cancellation_emits_cancel_only_after_activation() {
+    let _rt = Runtime::new().enter();
+    let events = signal(Vec::<DragPhase>::new());
+    let clicks = signal(0);
+    let mut ui = TestUi::new(move || {
+        div()
+            .size(100.0)
+            .on_click(move |_| clicks.update(|n| *n += 1))
+            .on_drag(move |event| events.update(|events| events.push(event.phase)))
+    });
+    ui.pointer_moved(Point::new(20.0, 20.0));
+    ui.pointer_down(PointerButton::Primary);
+    ui.pointer_cancel();
+    assert!(
+        events.get_untracked().is_empty(),
+        "unactivated drags have no lifecycle callbacks"
+    );
+
+    let interruptions: [fn(&mut TestUi); 4] = [
+        |ui| assert!(ui.key_down(KeyEvent::new(Key::Escape))),
+        |ui| ui.set_focused(false),
+        |ui| ui.pointer_left(),
+        |ui| ui.pointer_cancel(),
+    ];
+    for interrupt in interruptions {
+        ui.pointer_moved(Point::new(20.0, 20.0));
+        ui.pointer_down(PointerButton::Primary);
+        ui.pointer_moved(Point::new(40.0, 20.0));
+        interrupt(&mut ui);
+        ui.pointer_up(PointerButton::Primary);
+        assert_eq!(
+            events.get_untracked(),
+            [DragPhase::Start, DragPhase::Move, DragPhase::Cancel]
+        );
+        events.set(Vec::new());
+    }
+    ui.touch(TouchPhase::Start, Point::new(20.0, 20.0));
+    ui.touch(TouchPhase::Move, Point::new(40.0, 20.0));
+    ui.touch(TouchPhase::Cancel, Point::new(40.0, 20.0));
+    assert_eq!(clicks.get(), 0);
+    assert_eq!(
+        events.get_untracked(),
+        [DragPhase::Start, DragPhase::Move, DragPhase::Cancel]
+    );
 }
 
 #[test]

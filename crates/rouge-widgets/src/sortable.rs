@@ -110,6 +110,10 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Sortable<T, U> {
                                     }
                                 });
                             }
+                            DragPhase::Cancel => {
+                                carry.set(None);
+                                offset.animate_to(0.0, Pace::Layout);
+                            }
                             DragPhase::End => batch(|| {
                                 if let Some(done) = carry.get_untracked() {
                                     list.move_to(&done.key, done.to);

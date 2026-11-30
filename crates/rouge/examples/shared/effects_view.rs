@@ -79,6 +79,10 @@ fn chip() -> impl View {
             x.set(left + drag.translation.x);
             y.set(top + drag.translation.y);
         }
+        DragPhase::Cancel => {
+            x.set(origin.get_untracked().0);
+            y.set(origin.get_untracked().1);
+        }
         DragPhase::End => {
             x.decay(drag.velocity.x, Decay::new().rate(5.0));
             y.decay(drag.velocity.y, Decay::new().rate(5.0));

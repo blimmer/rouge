@@ -174,7 +174,7 @@ impl View for ResizablePanel {
                         dragging.set(true);
                     }
                     DragPhase::Move => {}
-                    DragPhase::End => dragging.set(false),
+                    DragPhase::End | DragPhase::Cancel => dragging.set(false),
                 }
                 let delta = match side {
                     Side::Left => event.translation.x,

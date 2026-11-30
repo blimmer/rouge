@@ -227,7 +227,8 @@ impl Deck {
                         x.fling_to(0.0, event.velocity.x, Timing::from(Pace::Gesture));
                     }
                 }
-                DragPhase::Move | DragPhase::End => {}
+                DragPhase::Cancel if armed.get_untracked() => x.set(0.0),
+                DragPhase::Move | DragPhase::End | DragPhase::Cancel => {}
             })
     }
 }
