@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/jcarver989/rouge/compare/rouge-webview-v0.7.0...rouge-webview-v0.8.0) - 2026-11-30
+
+### Added
+
+- *(widgets)* add a pannable web artboard canvas
+- *(webview)* [**breaking**] support isolated content scripts
+
+### Fixed
+
+- *(framer)* package the Android WebView bridge from rouge-webview
+
+### Other
+
+- consolidate integration binaries by crate
+- *(design)* rewrite design.md as an architectural RFC
+
 ### Added
 
 - *(webview)* a page's `content_script` runs in an isolated world that shares the document but not the page's globals, and talks to the app over `on_script_message` and `post_to_script`; engines without isolated worlds show the page without it, which `WebPage::has_content_script()` reports

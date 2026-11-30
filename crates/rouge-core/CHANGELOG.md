@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.7.0...rouge-core-v0.8.0) - 2026-11-30
+
+### Added
+
+- *(core)* page keys, no-wrap leaves and block-signal bindings for editable
+- *(core)* pin virtual list rows and fix layers to a scroller's axis
+- *(editor)* resync sessions with a Sync handshake and share a Peer test harness
+- *(core)* report per-phase frame timings
+- *(core)* count layout computations, visited bounds and painted elements
+- *(core)* add a Room test harness for multi-replica UIs
+- *(core)* bind editable to rouge-editor documents
+- *(core)* add opt-in drag edge scrolling
+- *(core)* [**breaking**] distinguish canceled drags from drops
+- *(testing)* expose accessibility placeholders in TestUi
+- *(core)* [**breaking**] coordinate keyboard focus with embedded pages
+- *(core)* dispatch trackpad and ctrl-wheel pinch gestures
+
+### Other
+
+- consolidate integration binaries by crate
+- *(core)* edit text through one engine over document offsets
+- *(design)* rewrite design.md as an architectural RFC
+
 ### Added
 
 - *(core)* `Div::on_pinch` hears trackpad and ctrl-wheel pinches (`Ui::pinch`), and `focus_scope_with` lets a focus scope's Tab cycle reach a tracked region outside it

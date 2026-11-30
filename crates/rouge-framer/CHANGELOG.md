@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/jcarver989/rouge/compare/rouge-framer-v0.7.0...rouge-framer-v0.8.0) - 2026-11-30
+
+### Fixed
+
+- *(framer)* package the Android WebView bridge from rouge-webview
+
+### Other
+
+- consolidate integration binaries by crate
+
 ## [0.7.0](https://github.com/jcarver989/rouge/compare/rouge-framer-v0.6.0...rouge-framer-v0.7.0) - 2026-11-28
 
 ### Added

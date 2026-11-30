@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/jcarver989/rouge/compare/rouge-widgets-v0.7.0...rouge-widgets-v0.8.0) - 2026-11-30
+
+### Added
+
+- *(widgets)* add a code editor widget
+- *(widgets)* present a web card full screen from outside the card
+- *(widgets)* let callers drive a board's camera, reveal and selection
+- *(widgets)* [**breaking**] add controlled sortable lists with custom grips
+- *(core)* [**breaking**] distinguish canceled drags from drops
+- *(widgets)* add a pannable web artboard canvas
+- *(widgets)* [**breaking**] let full-screen web cards leave room for a dock
+
+### Fixed
+
+- *(ci)* restore sortable grip roles and sync framer test-ci source
+
+### Other
+
+- consolidate integration binaries by crate
+- *(design)* rewrite design.md as an architectural RFC
+
 ### Added
 
 - *(widgets)* `WebCard::bottom_dock` leaves the composer dock uncovered and in reach while a page is full screen
