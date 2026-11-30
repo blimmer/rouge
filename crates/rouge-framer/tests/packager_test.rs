@@ -1,6 +1,10 @@
 #![cfg(unix)]
 
 use framer::{DiskFs, Mode, Project};
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use rouge_framer::Linux;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+use rouge_framer::Macos;
 use rouge_framer::{
     Action, Channel, GitHubPages, GitHubReleases, Packager, PlayInternal, PublishError,
     RougePublish, Target, TestFlight, Web,
@@ -77,6 +81,94 @@ fn desktop_publishes_only_the_recorded_release() -> Result {
             ));
         }
         assert!(!sh.path_exists("upload"));
+        Ok(())
+    })
+}
+
+#[test]
+fn desktop_platforms_package_their_own_crate() -> Result {
+    in_app("desktop_platforms_package_their_own_crate", |sh| {
+        sh.write_file(
+            "Cargo.toml",
+            "[workspace]\nmembers=['desktop']\n[package]\nname='app'\nversion='1.0.0'\nedition='2024'\n[lib]\ncrate-type=['cdylib']\n",
+        )?;
+        sh.write_file(
+            "desktop/Cargo.toml",
+            "[package]\nname='desktop'\nversion='2.0.0'\nedition='2024'\n[[bin]]\nname='desktop-app'\npath='src/main.rs'\n",
+        )?;
+        sh.write_file("desktop/src/main.rs", "fn main() {}")?;
+        sh.copy_file(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/mobile/icon.png"
+            ),
+            "desktop.png",
+        )?;
+        cmd!(sh, "cargo generate-lockfile --offline").run()?;
+        let mobile = || {
+            RougePublish::new(APP_ID)
+                .name("App Name")
+                .icon("missing-mobile-icon.png")
+                .package("app")
+                .binary("app")
+        };
+
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            Packager::new(
+                mobile().linux(
+                    Linux::new(GitHubReleases)
+                        .package("desktop")
+                        .icon("desktop.png"),
+                ),
+                ".",
+            )
+            .run(Action::Build, Target::Linux)?;
+            assert!(sh.path_exists(".rouge/out/linux/desktop-app-2.0.0-linux-x86_64.tar.gz"));
+        }
+
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            tool(
+                sh,
+                "hdiutil",
+                r#"[ "$1 $2 $4 $5 $6 $7" = 'create -srcfolder -volname App Name -format UDZO' ]
+cp -R "$3" "$ROUGE_TEST_APP/volume"
+touch "$8""#,
+            )?;
+            Packager::new(
+                mobile().macos(
+                    Macos::new(GitHubReleases)
+                        .package("desktop")
+                        .icon("desktop.png")
+                        .id("com.example.desktop"),
+                ),
+                ".",
+            )
+            .run(Action::Build, Target::Macos)?;
+            assert!(sh.path_exists(".rouge/out/macos/desktop-app-2.0.0-macos-arm64.dmg"));
+            let contents = sh.current_dir().join("volume/App Name.app/Contents");
+            assert!(contents.join("MacOS/desktop-app").is_file());
+            assert!(contents.join("Resources/AppIcon.icns").is_file());
+            let info = plist::Value::from_file(contents.join("Info.plist"))?;
+            let info = info
+                .as_dictionary()
+                .ok_or("Info.plist is not a dictionary")?;
+            assert_eq!(
+                info.get("CFBundleIdentifier")
+                    .and_then(plist::Value::as_string),
+                Some("com.example.desktop")
+            );
+            assert_eq!(
+                info.get("NSHighResolutionCapable")
+                    .and_then(plist::Value::as_boolean),
+                Some(true)
+            );
+            assert_eq!(
+                fs::read_link(sh.current_dir().join("volume/Applications"))?,
+                Path::new("/Applications")
+            );
+        }
         Ok(())
     })
 }
@@ -439,7 +531,8 @@ fn in_app(test: &str, run: impl FnOnce(&Shell) -> Result) -> Result {
         &env::var_os("PATH").ok_or("missing PATH")?,
     )))?;
     let exe = env::current_exe()?;
-    cmd!(sh, "{exe} --exact {test} --nocapture")
+    let name = format!("packager_test::{test}");
+    let output = cmd!(sh, "{exe} --exact {name} --nocapture")
         .env("ROUGE_TEST_APP", root)
         .env("PATH", path)
         .env("REAL_CARGO", env!("CARGO"))
@@ -454,8 +547,13 @@ fn in_app(test: &str, run: impl FnOnce(&Shell) -> Result) -> Result {
         .env("APPLE_CERTIFICATE_PASSWORD", "test")
         .env("ANDROID_UPLOAD_STORE_PASSWORD", "test")
         .env("GH_TOKEN", "test")
-        .run()?;
-    Ok(())
+        .read()?;
+    println!("{output}");
+    if output.contains("test result: ok. 1 passed") {
+        Ok(())
+    } else {
+        Err(format!("{name} did not run in the fixture app").into())
+    }
 }
 
 fn generate(sh: &Shell, app: RougePublish) -> Result {

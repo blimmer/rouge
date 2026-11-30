@@ -42,6 +42,21 @@ If the workspace has more than one default package, select one with `.package(..
 
 Pass a platform builder to change its defaults. For example, `.linux(Linux::new(GitHubReleases).apt_packages(["libasound2-dev"]))` adds a Linux build dependency. Every platform builder accepts `runner`, `timeout_minutes`, and `setup`.
 
+## Desktop apps
+
+A desktop app can live in a different crate from the mobile one. `Linux` and `Macos` accept `.package(...)`, `.binary(...)`, `.id(...)` and `.icon(...)`, which override the `RougePublish` settings for that platform only:
+
+```rust,ignore
+RougePublish::new("com.example.myapp")
+    .package("myapp-mobile")
+    .ios(TestFlight::new("1234567890"))
+    .macos(Macos::new(GitHubReleases).package("myapp-desktop").id("com.example.myapp.desktop"))
+```
+
+To publish a desktop app whenever a release tag is pushed, such as the `myapp-desktop-v1.2.0` tags release-plz creates, add `.release_on_tag("myapp-desktop-v")`. The workflow then also runs on pushes of matching tags and publishes that platform to the `production` channel. Tags pushed with the workflow's default `GITHUB_TOKEN` don't trigger workflows, so push them with a GitHub App or personal access token.
+
+The macOS download is a disk image holding `<name>.app` next to a link to `/Applications`. The app is signed with the hardened runtime, then the disk image is signed, notarized and stapled. Publishing needs a Developer ID Application certificate exported as a `.p12` (`APPLE_CERTIFICATE_BASE64`, base64-encoded, and `APPLE_CERTIFICATE_PASSWORD`) and an App Store Connect API key for notarization (`APPLE_API_KEY`, `APPLE_KEY_ID`, `APPLE_ISSUER_ID`).
+
 ## Run on the iOS Simulator
 
 Apps with `.ios(...)` get a `mise run ios-sim` task after Framer synthesis. Install [Mise](https://mise.jdx.dev) and run `mise trust` from your app’s checkout to use the task. Use an Apple Silicon Mac with full Xcode selected and a compatible iOS simulator runtime installed in Xcode.

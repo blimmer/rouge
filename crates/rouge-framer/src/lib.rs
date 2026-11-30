@@ -183,14 +183,7 @@ impl RougePublish {
             path: ".framer/src/main.rs".into(),
             message: format!("RougePublish: {message}"),
         };
-        if self.id.split('.').count() < 2
-            || !self.id.split('.').all(|part| {
-                part.starts_with(|c: char| c.is_ascii_lowercase())
-                    && part
-                        .bytes()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            })
-        {
+        if !app_id(&self.id) {
             return Err(invalid(
                 "use a lowercase reverse-DNS app ID such as com.example.myapp",
             ));
@@ -199,22 +192,42 @@ impl RougePublish {
             return Err(invalid("enable at least one publishing target"));
         }
         if let Some(name) = &self.name
-            && (name.trim().is_empty() || name.chars().any(char::is_control))
+            && (name.trim().is_empty()
+                || name.chars().any(|c| c.is_control() || c == '/' || c == ':'))
         {
-            return Err(invalid("the display name must be nonempty and on one line"));
+            return Err(invalid(
+                "the display name must be nonempty, on one line, and without / or :",
+            ));
         }
         if let Some(path) = &self.icon
-            && (Path::new(path).extension().and_then(|value| value.to_str()) != Some("png")
-                || !Path::new(path)
-                    .components()
-                    .all(|part| matches!(part, PathComponent::Normal(_))))
+            && !icon_path(path)
         {
-            return Err(invalid("the icon must be a repository-relative PNG path"));
+            return Err(invalid(ICON_PATH));
         }
         self.platforms()
             .try_for_each(|platform| platform.validate(self))
             .map_err(|message| invalid(&message))
     }
+}
+
+pub(crate) const ICON_PATH: &str = "the icon must be a repository-relative PNG path";
+
+pub(crate) fn icon_path(path: &str) -> bool {
+    let path = Path::new(path);
+    path.extension().and_then(|value| value.to_str()) == Some("png")
+        && path
+            .components()
+            .all(|part| matches!(part, PathComponent::Normal(_)))
+}
+
+pub(crate) fn app_id(id: &str) -> bool {
+    id.split('.').count() >= 2
+        && id.split('.').all(|part| {
+            part.starts_with(|c: char| c.is_ascii_lowercase())
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
 }
 
 impl Preset for RougePublish {

@@ -1,7 +1,8 @@
 use crate::error::Result;
 use crate::packager::Build;
 use crate::platform::apple::{Bundle, bundle_options};
-use crate::platform::{GitHubReleases, Platform, apple, desktop, os_version};
+use crate::platform::desktop::{self, Desktop, desktop_options};
+use crate::platform::{GitHubReleases, Platform, apple, os_version};
 use crate::secrets::{self, APPLE};
 use crate::workflow::{self, Ci, PUBLISHING, ci_options};
 use crate::{RougePublish, Target};
@@ -17,6 +18,7 @@ pub struct Macos {
     minimum_os: Option<String>,
     category: Option<String>,
     bundle: Bundle,
+    desktop: Desktop,
     ci: Ci,
 }
 
@@ -26,6 +28,7 @@ impl Macos {
             minimum_os: None,
             category: None,
             bundle: Bundle::default(),
+            desktop: Desktop::default(),
             ci: Ci::default(),
         }
     }
@@ -49,10 +52,15 @@ impl From<GitHubReleases> for Macos {
 
 bundle_options!(Macos);
 ci_options!(Macos);
+desktop_options!(Macos);
 
 impl Platform for Macos {
     fn target(&self) -> Target {
         Target::Macos
+    }
+
+    fn desktop(&self) -> Option<&Desktop> {
+        Some(&self.desktop)
     }
 
     fn job(&self, _config: &RougePublish) -> Job {
@@ -70,6 +78,7 @@ impl Platform for Macos {
 
     fn validate(&self, _config: &RougePublish) -> Result<(), String> {
         self.bundle.toolchain.validate()?;
+        self.desktop.validate()?;
         match &self.minimum_os {
             Some(version) if os_version(version).is_none() => Err(format!(
                 "`{version}` is not a macOS version; use one such as 13.0"
@@ -89,7 +98,8 @@ impl Platform for Macos {
     fn build(&self, build: &Build) -> Result<()> {
         self.doctor(build)?;
         let scratch = secrets::scratch()?;
-        let bundle = scratch.path().join(format!("{}.app", build.app.target));
+        let volume = scratch.path().join("volume");
+        let bundle = volume.join(format!("{}.app", build.app.name));
         let contents = bundle.join("Contents");
 
         self.compile_bundle_binary(build, &contents)?;
@@ -103,7 +113,7 @@ impl Platform for Macos {
         }
         let package = package_name(build);
         let image = build.out.join(&package);
-        create_disk_image(build, &bundle, &image)?;
+        create_disk_image(build, &volume, &image)?;
         if let Some(tool) = &signer {
             sign_and_notarize_image(build, scratch.path(), tool, &image)?;
             desktop::record(build, &package)?;
@@ -135,6 +145,7 @@ impl Macos {
 
     fn write_bundle_info(&self, build: &Build, scratch: &Path, contents: &Path) -> Result<()> {
         let mut info = apple::info(build);
+        info["NSHighResolutionCapable"] = true.into();
         if let Some(version) = &self.minimum_os {
             info["LSMinimumSystemVersion"] = version.as_str().into();
         }
@@ -219,12 +230,12 @@ fn package_name(build: &Build) -> String {
     format!("{}-{}-macos-arm64.dmg", build.app.target, build.app.version)
 }
 
-fn create_disk_image(build: &Build, bundle: &Path, image: &Path) -> Result<()> {
-    let (sh, app) = (&build.sh, &build.app);
-    let binary = &app.target;
+fn create_disk_image(build: &Build, volume: &Path, image: &Path) -> Result<()> {
+    let (sh, name) = (&build.sh, &build.app.name);
+    cmd!(sh, "ln -s /Applications {volume}/Applications").run()?;
     cmd!(
         sh,
-        "hdiutil create -srcfolder {bundle} -volname {binary} -format UDZO {image}"
+        "hdiutil create -srcfolder {volume} -volname {name} -format UDZO {image}"
     )
     .run()?;
     Ok(())

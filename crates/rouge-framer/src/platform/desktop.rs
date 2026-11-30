@@ -1,7 +1,7 @@
 use crate::error::{Result, ensure, invalid};
 use crate::packager::Build;
 use crate::workflow::{self, Ci, PUBLISHING};
-use crate::{Channel, Target};
+use crate::{Channel, ICON_PATH, Target, app_id, icon_path};
 use framer::github::{Job, Step};
 use serde_json::json;
 use std::env;
@@ -9,6 +9,77 @@ use xshell::cmd;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GitHubReleases;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Desktop {
+    pub(crate) id: Option<String>,
+    pub(crate) icon: Option<String>,
+    pub(crate) package: Option<String>,
+    pub(crate) binary: Option<String>,
+    pub(crate) release_tag: Option<String>,
+}
+
+impl Desktop {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if let Some(id) = &self.id
+            && !app_id(id)
+        {
+            return Err(format!(
+                "`{id}` is not a lowercase reverse-DNS app ID such as com.example.myapp"
+            ));
+        }
+        if let Some(path) = &self.icon
+            && !icon_path(path)
+        {
+            return Err(ICON_PATH.into());
+        }
+        match &self.release_tag {
+            Some(prefix)
+                if prefix.is_empty()
+                    || !prefix
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c)) =>
+            {
+                Err(format!(
+                    "`{prefix}` is not a release tag prefix such as my-app-v"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+macro_rules! desktop_options {
+    ($platform:ty) => {
+        impl $platform {
+            pub fn id(mut self, id: impl Into<String>) -> Self {
+                self.desktop.id = Some(id.into());
+                self
+            }
+
+            pub fn icon(mut self, path: impl Into<String>) -> Self {
+                self.desktop.icon = Some(path.into());
+                self
+            }
+
+            pub fn package(mut self, package: impl Into<String>) -> Self {
+                self.desktop.package = Some(package.into());
+                self
+            }
+
+            pub fn binary(mut self, binary: impl Into<String>) -> Self {
+                self.desktop.binary = Some(binary.into());
+                self
+            }
+
+            pub fn release_on_tag(mut self, prefix: impl Into<String>) -> Self {
+                self.desktop.release_tag = Some(prefix.into());
+                self
+            }
+        }
+    };
+}
+pub(crate) use desktop_options;
 
 pub(crate) fn job(
     target: Target,

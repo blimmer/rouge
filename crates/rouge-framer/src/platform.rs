@@ -11,6 +11,7 @@ use crate::packager::Build;
 use crate::{RougePublish, Target};
 pub use android::{Android, AndroidToolchain, PlayInternal};
 pub use apple::AppleToolchain;
+pub(crate) use desktop::Desktop;
 pub use desktop::GitHubReleases;
 use framer::github::Job;
 use framer::yaml::Yaml;
@@ -25,6 +26,10 @@ pub(crate) trait Platform {
     fn job(&self, config: &RougePublish) -> Job;
 
     fn preview_job(&self, _config: &RougePublish) -> Option<Job> {
+        None
+    }
+
+    fn desktop(&self) -> Option<&Desktop> {
         None
     }
 

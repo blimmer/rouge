@@ -1,6 +1,7 @@
 use crate::error::{Result, ensure};
 use crate::packager::Build;
-use crate::platform::{GitHubReleases, Platform, desktop};
+use crate::platform::desktop::{self, Desktop, desktop_options};
+use crate::platform::{GitHubReleases, Platform};
 use crate::workflow::{Ci, ci_options};
 use crate::{RougePublish, Target};
 use framer::github::{Job, Step};
@@ -11,6 +12,7 @@ const TRIPLE: &str = "x86_64-unknown-linux-gnu";
 #[derive(Clone, Debug)]
 pub struct Linux {
     apt_packages: Vec<String>,
+    desktop: Desktop,
     ci: Ci,
 }
 
@@ -18,6 +20,7 @@ impl Linux {
     pub fn new(_destination: GitHubReleases) -> Self {
         Self {
             apt_packages: vec!["libfontconfig1-dev".into()],
+            desktop: Desktop::default(),
             ci: Ci::default(),
         }
     }
@@ -36,10 +39,15 @@ impl From<GitHubReleases> for Linux {
 }
 
 ci_options!(Linux);
+desktop_options!(Linux);
 
 impl Platform for Linux {
     fn target(&self) -> Target {
         Target::Linux
+    }
+
+    fn desktop(&self) -> Option<&Desktop> {
+        Some(&self.desktop)
     }
 
     fn job(&self, _config: &RougePublish) -> Job {
@@ -57,6 +65,7 @@ impl Platform for Linux {
     }
 
     fn validate(&self, _config: &RougePublish) -> Result<(), String> {
+        self.desktop.validate()?;
         let named = |package: &&String| {
             !package.is_empty()
                 && package

@@ -103,10 +103,19 @@ pub(crate) fn preview_secrets(step: Step, names: &[&str]) -> Step {
 
 pub(crate) fn render(config: &RougePublish) -> String {
     let mut targets = vec!["all".to_owned()];
+    let tags: Vec<&str> = config
+        .platforms()
+        .filter_map(|platform| platform.desktop()?.release_tag.as_deref())
+        .collect();
+    let channel = if tags.is_empty() {
+        "${{ inputs.channel }}"
+    } else {
+        "${{ inputs.channel || 'production' }}"
+    };
     let mut workflow = Workflow::new("rouge-publish", "Publish Rouge app")
         .on(Triggers::new().workflow_dispatch())
         .concurrency("rouge-app-publish", false)
-        .env("ROUGE_CHANNEL", "${{ inputs.channel }}")
+        .env("ROUGE_CHANNEL", channel)
         .env(
             "ROUGE_BUILD_NUMBER",
             "${{ inputs.build_number || github.run_number }}",
@@ -126,7 +135,22 @@ pub(crate) fn render(config: &RougePublish) -> String {
             ""
         };
         workflow = workflow.job(platform.job(config));
-        jobs.push((name.clone(), condition(channels), platform.environment()));
+        let release_tag = platform
+            .desktop()
+            .and_then(|desktop| desktop.release_tag.as_deref());
+        jobs.push(match release_tag {
+            Some(prefix) => (
+                name.clone(),
+                format!(
+                    "${{{{ ({branch}) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/{prefix}')) }}}}"
+                ),
+                format!(
+                    "${{{{ inputs.channel == 'check' && 'rouge-package-check' || format('rouge-{name}-{{0}}', inputs.channel || 'production') }}}}"
+                )
+                .into(),
+            ),
+            None => (name.clone(), condition(channels), platform.environment()),
+        });
         if let Some(preview) = platform.preview_job(config) {
             jobs.push((
                 preview.id().to_owned(),
@@ -138,9 +162,14 @@ pub(crate) fn render(config: &RougePublish) -> String {
         targets.push(name);
     }
     let mut document = workflow.to_yaml();
-    if let Some(dispatch) = child(&mut document, "on").and_then(|on| child(on, "workflow_dispatch"))
-    {
-        *dispatch = Yaml::map().with("inputs", inputs(targets));
+    if let Some(Yaml::Map(on)) = child(&mut document, "on") {
+        if let Some((_, dispatch)) = on.iter_mut().find(|(key, _)| key == "workflow_dispatch") {
+            *dispatch = Yaml::map().with("inputs", inputs(targets));
+        }
+        if !tags.is_empty() {
+            let patterns: Vec<String> = tags.iter().map(|prefix| format!("{prefix}*")).collect();
+            on.push(("push".into(), Yaml::map().with("tags", patterns)));
+        }
     }
     for (id, run_if, environment) in jobs {
         if let Some(Yaml::Map(entries)) =

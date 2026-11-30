@@ -282,9 +282,38 @@ fn platform_options_change_the_generated_workflow() -> Result<(), Box<dyn std::e
 }
 
 #[test]
+fn desktop_platforms_release_when_their_tag_is_pushed() -> Result<(), Box<dyn std::error::Error>> {
+    let fs = render_preset(
+        RougePublish::new(APP_ID)
+            .icon("assets/icon.png")
+            .ios(TestFlight::new("12345"))
+            .macos(Macos::new(GitHubReleases).release_on_tag("app-desktop-v")),
+    )?;
+    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
+    assert!(workflow.contains("  push:\n    tags: [app-desktop-v*]\n"));
+    assert!(workflow.contains("ROUGE_CHANNEL: ${{ inputs.channel || 'production' }}"));
+    let macos = workflow_job(workflow, "macos")?;
+    for expected in [
+        "inputs.target == 'macos')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/app-desktop-v'))",
+        "format('rouge-macos-{0}', inputs.channel || 'production')",
+    ] {
+        assert!(macos.contains(expected), "missing {expected} in {macos}");
+    }
+    let ios = workflow_job(workflow, "ios")?;
+    assert!(!ios.contains("refs/tags/"));
+    assert!(ios.contains("format('rouge-ios-{0}', inputs.channel)"));
+
+    let fs = render_preset(RougePublish::new(APP_ID).macos(GitHubReleases))?;
+    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
+    assert!(!workflow.contains("push:"));
+    assert!(workflow.contains("ROUGE_CHANNEL: ${{ inputs.channel }}\n"));
+    Ok(())
+}
+
+#[test]
 fn rejects_platform_options_rouge_cannot_build() {
     let ios = || Ios::new(TestFlight::new("12345"));
-    for (bad, reason) in [
+    for (bad, reason) in vec![
         (
             RougePublish::new(APP_ID).android(Android::new(PlayInternal).min_sdk(24)),
             "API level 30",
@@ -335,6 +364,24 @@ fn rejects_platform_options_rouge_cannot_build() {
             RougePublish::new(APP_ID)
                 .linux(Linux::new(GitHubReleases).apt_packages(["curl; rm -rf /"])),
             "apt package",
+        ),
+        (
+            RougePublish::new(APP_ID).macos(Macos::new(GitHubReleases).id("com.example.App")),
+            "reverse-DNS app ID",
+        ),
+        (
+            RougePublish::new(APP_ID).linux(Linux::new(GitHubReleases).release_on_tag("v*")),
+            "release tag prefix",
+        ),
+        (
+            RougePublish::new(APP_ID).macos(Macos::new(GitHubReleases).icon("../icon.png")),
+            "repository-relative PNG",
+        ),
+        (
+            RougePublish::new(APP_ID)
+                .name("App/Name")
+                .macos(GitHubReleases),
+            "without / or :",
         ),
     ] {
         match render_preset(bad) {

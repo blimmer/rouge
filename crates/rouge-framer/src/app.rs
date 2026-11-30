@@ -1,4 +1,5 @@
 use crate::error::{Result, ensure, invalid};
+use crate::platform::{Desktop, Platform};
 use crate::{RougePublish, Target, secrets};
 use cargo_metadata::semver::Version;
 use cargo_metadata::{MetadataCommand, TargetKind};
@@ -25,8 +26,22 @@ impl App {
             command.env_remove(secret);
         }
         let metadata = command.exec()?;
+        let desktop = config.platform(target).and_then(Platform::desktop);
+        let (selected_package, selected_binary) = match desktop {
+            Some(Desktop {
+                package: Some(package),
+                binary,
+                ..
+            }) => (Some(package), binary.as_ref()),
+            _ => (
+                config.package.as_ref(),
+                desktop
+                    .and_then(|desktop| desktop.binary.as_ref())
+                    .or(config.binary.as_ref()),
+            ),
+        };
         let package = only(
-            match &config.package {
+            match selected_package {
                 Some(name) => metadata
                     .packages
                     .iter()
@@ -37,15 +52,15 @@ impl App {
             "Select one workspace package with RougePublish::package()",
         )?;
         let (kind, selected) = match target {
-            Target::Android => (TargetKind::CDyLib, &config.android_library),
-            _ => (TargetKind::Bin, &config.binary),
+            Target::Android => (TargetKind::CDyLib, config.android_library.as_ref()),
+            _ => (TargetKind::Bin, selected_binary),
         };
         let cargo_target = only(
             package
                 .targets
                 .iter()
                 .filter(|candidate| candidate.is_kind(kind.clone()))
-                .filter(|candidate| selected.as_ref().is_none_or(|name| *name == candidate.name))
+                .filter(|candidate| selected.is_none_or(|name| *name == candidate.name))
                 .collect(),
             "Package needs one Cargo binary (web/desktop/iOS) or cdylib (Android); use binary() or android_library() to select it",
         )?;
@@ -54,7 +69,10 @@ impl App {
             target != Target::Ios || (version.pre.is_empty() && version.build.is_empty()),
             "iOS requires a Cargo package version in MAJOR.MINOR.PATCH format, without a suffix",
         )?;
-        let icon = config.icon.as_ref().map(|icon| root.join(icon));
+        let icon = desktop
+            .and_then(|desktop| desktop.icon.as_ref())
+            .or(config.icon.as_ref())
+            .map(|icon| root.join(icon));
         if let Some(icon) = &icon {
             ensure(
                 icon.is_file(),
@@ -62,7 +80,9 @@ impl App {
             )?;
         }
         Ok(Self {
-            id: config.id.clone(),
+            id: desktop
+                .and_then(|desktop| desktop.id.clone())
+                .unwrap_or_else(|| config.id.clone()),
             name: config
                 .name
                 .clone()
