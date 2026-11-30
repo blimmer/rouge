@@ -331,7 +331,7 @@ impl Ui {
         let animating = self.tree.layers.is_animating();
         self.tree.layers.advance(now);
         self.tree.tick_caret(now);
-        self.tree.tick_selection(now);
+        self.tree.tick_selection(now, &mut self.text_system);
         if let Some((layer, by)) = self.drag_scroll_at(now) {
             self.tree.scroll_by(layer, Point::new(0.0, by));
         }
@@ -785,7 +785,8 @@ impl Ui {
         let button = self.held.unwrap_or(PointerButton::Primary);
         self.dispatch(&path, On::PointerMove, position, button);
         if self.held == Some(PointerButton::Primary) {
-            self.tree.move_selection(position, DRAG_SLOP);
+            self.tree
+                .move_selection(position, DRAG_SLOP, &mut self.text_system);
         }
         self.drag_moved(position);
     }
@@ -960,12 +961,11 @@ impl Ui {
         let path = self.tree.hover_path().to_vec();
         self.dispatch(&path, On::PointerDown, position, button);
         if button == PointerButton::Primary {
-            self.tree.press_selection(
-                &path,
-                position,
-                self.clicks.map_or(1, |(_, _, count)| count),
-                self.modifiers.get_untracked().shift,
-            );
+            let clicks = self.clicks.map_or(1, |(_, _, count)| count);
+            let shift = self.modifiers.get_untracked().shift;
+            self.tree.press_selection(&path, position, clicks, shift);
+            self.tree
+                .press_edit(&path, position, clicks, shift, &mut self.text_system);
             let samples = Samples::new(self.time(), position);
             let targets = self.tree.listeners(&path, On::Drag);
             self.drag = targets.first().map(|(element, _)| Drag {

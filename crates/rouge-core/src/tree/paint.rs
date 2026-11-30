@@ -1,5 +1,5 @@
 use super::content::TextData;
-use super::edit::CARET_WIDTH;
+use super::edit::{CARET_WIDTH, Shown};
 use super::layers::{LayerRef, LayerState, Slot};
 use super::{Element, ElementId, Kind, Tree, theme_at};
 use crate::canvas::{PaintOp, ShapedRun};
@@ -7,7 +7,9 @@ use crate::compositor::{Content, Layers, Nested};
 use crate::image::{Fit, ImageSpec};
 use crate::path::Path;
 use crate::style::Dirty;
-use crate::text::{GlyphKey, TextLayout, TextRect, TextSelection, TextStyle, TextSystem, TextWrap};
+use crate::text::{
+    GlyphKey, TextLayout, TextRect, TextSelection, TextStyle, TextSystem, TextWrap, boundary,
+};
 use crate::theme::Palette;
 use rouge_render::{
     Atlas, AtlasRect, Color, Corners, DrawList, Edges, Glyph, ImageData, ImageQuad, Point, Quad,
@@ -16,6 +18,7 @@ use rouge_render::{
 use rustc_hash::FxHashMap;
 use slotmap::SlotMap;
 use std::mem::{replace, take};
+use std::ops::Range;
 use tracing::trace_span;
 use zeno::{Cap, Fill, Join, Mask, Stroke, Transform};
 
@@ -440,15 +443,18 @@ fn paint_element(
         }
         Kind::Canvas(canvas) => paint_canvas(&canvas.ops, bounds.origin, clip, target.out(), cx),
         Kind::Text(text) => {
-            let focused = cx.focused == Some(id);
-            paint_text(
-                text,
-                bounds.origin + text.inset,
-                clip,
-                focused,
-                target.out(),
-                cx,
-            );
+            let scope = text.edit.as_deref().and_then(|leaf| {
+                let owner = leaf.scope.unwrap_or(id);
+                let scope = elements.get(owner)?.edit_scope()?;
+                Some(ScopePaint {
+                    focused: cx.focused == Some(owner),
+                    caret: scope.collapsed() && !scope.caret_hidden,
+                    selection_color: scope.selection_color.unwrap_or(SELECTION_COLOR),
+                    caret_color: scope.caret_color,
+                })
+            });
+            let origin = bounds.origin + text.inset;
+            paint_text(text, origin, clip, scope, target.out(), cx);
         }
         Kind::Div | Kind::Surface(_) => {}
     }
@@ -633,32 +639,40 @@ fn paint_canvas(
 }
 
 const SELECTION_ALPHA: f32 = 0.3;
+const SELECTION_COLOR: Color = Color::new(0.2, 0.45, 1.0, 0.35);
+const PEER_SELECTION_ALPHA: f32 = 0.28;
+const PEER_CARET_WIDTH: f32 = 2.0;
+const PEER_FLAG: (f32, f32) = (6.0, 4.0);
+const BREAK_WIDTH_RATIO: f32 = 0.45;
+const MIN_BREAK_WIDTH: f32 = 6.0;
+
+#[derive(Clone, Copy)]
+struct ScopePaint {
+    focused: bool,
+    caret: bool,
+    selection_color: Color,
+    caret_color: Option<Color>,
+}
 
 fn paint_text(
     text: &TextData,
     mut origin: Point,
     mut clip: Rect,
-    focused: bool,
+    scope: Option<ScopePaint>,
     out: &mut DrawList,
     cx: &mut PaintCx<'_>,
 ) {
     let Some(layout) = text.layout.as_ref() else {
         return;
     };
-    let Some(edit) = &text.edit else {
+    let color = text.color.resolve(&cx.palette);
+    let Some((leaf, scope)) = text.edit.as_deref().zip(scope) else {
         if let Some(range) = &text.selected {
             let color = cx.palette.accent.with_alpha(SELECTION_ALPHA);
             let selection = layout.select(range.start, range.end);
             paint_selection(layout, selection, origin, clip, color, out);
         }
-        return paint_glyphs(
-            layout,
-            origin,
-            clip,
-            text.color.resolve(&cx.palette),
-            out,
-            cx,
-        );
+        return paint_glyphs(layout, origin, clip, color, out, cx);
     };
     if text.content.is_empty() && !text.placeholder.is_empty() {
         let shaped = placeholder(text, cx.text_system);
@@ -672,44 +686,71 @@ fn paint_text(
         }
         .inflate(CARET_WIDTH),
     );
-    origin = origin - edit.scroll;
-    let rect = |rect: &TextRect| text_rect(origin, rect);
-    let selection = edit.current(layout, &text.content);
-    if focused {
-        paint_selection(layout, selection, origin, clip, edit.selection_color, out);
-    }
-    paint_glyphs(
-        layout,
-        origin,
+    origin = origin - leaf.scroll;
+    let select = |range: &Range<usize>| {
+        let (start, end) = (
+            boundary(&text.content, range.start),
+            boundary(&text.content, range.end),
+        );
+        layout.select(start, end)
+    };
+    let line = |rect: TextRect, color: Color| Quad {
         clip,
-        text.color.resolve(&cx.palette),
-        out,
-        cx,
-    );
-    if !focused {
+        ..Quad::line(text_rect(origin, &rect), color)
+    };
+    let mut highlight = |shown: &Shown, color: Color| {
+        if !shown.range.is_empty() {
+            paint_selection(layout, select(&shown.range), origin, clip, color, out);
+        }
+        if shown.trailing_break {
+            let end = text.content.len();
+            let caret = text_rect(origin, &layout.caret(select(&(end..end)), CARET_WIDTH));
+            let width = (text.style.size * BREAK_WIDTH_RATIO).max(MIN_BREAK_WIDTH);
+            let bounds = Rect::new(caret.origin.x, caret.origin.y, width, caret.size.height);
+            out.push_quad(Quad {
+                clip,
+                ..Quad::new(bounds, color)
+            });
+        }
+    };
+    for (peer, color) in &leaf.peers {
+        highlight(peer, color.with_alpha(PEER_SELECTION_ALPHA));
+    }
+    let shown = leaf.shown.as_ref().filter(|_| scope.focused);
+    if let Some(shown) = shown {
+        highlight(shown, scope.selection_color);
+    }
+    paint_glyphs(layout, origin, clip, color, out, cx);
+    for (peer, color) in &leaf.peers {
+        let Some(head) = peer.head else { continue };
+        let caret = layout.caret(select(&(head..head)), PEER_CARET_WIDTH);
+        let at = text_rect(origin, &caret);
+        let flag = Rect::new(at.origin.x, at.origin.y, PEER_FLAG.0, PEER_FLAG.1);
+        out.push_quad(line(caret, *color));
+        out.push_quad(Quad {
+            clip,
+            ..Quad::new(flag, *color)
+        });
+    }
+    if shown.is_none() {
         return;
     }
-    for composed in edit
-        .compose(layout, &text.content)
+    for composed in leaf
+        .compose
         .iter()
-        .flat_map(|range| layout.selection_rects(*range))
+        .flat_map(|range| layout.selection_rects(select(range)))
     {
-        let line = rect(&composed);
-        let underline = Rect::new(line.origin.x, line.max().y - 1.5, line.size.width, 1.0);
-        out.push_quad(Quad {
-            clip,
-            ..Quad::line(underline, text.color.resolve(&cx.palette))
-        });
+        let bottom = composed.y + composed.height - 1.5;
+        let underline = TextRect {
+            y: bottom,
+            height: 1.0,
+            ..composed
+        };
+        out.push_quad(line(underline, color));
     }
-    if selection.is_collapsed() && edit.caret_visible {
-        let caret = rect(&layout.caret(selection, CARET_WIDTH));
-        out.push_quad(Quad {
-            clip,
-            ..Quad::line(
-                caret,
-                edit.caret_color.unwrap_or(text.color.resolve(&cx.palette)),
-            )
-        });
+    if let Some(caret) = text.caret(layout).filter(|_| scope.caret) {
+        let caret = layout.caret(caret, CARET_WIDTH);
+        out.push_quad(line(caret, scope.caret_color.unwrap_or(color)));
     }
 }
 

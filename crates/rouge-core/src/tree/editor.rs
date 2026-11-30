@@ -1,4 +1,4 @@
-use super::edit::{CARET_WIDTH, EditState};
+use super::edit::{CARET_WIDTH, EditScope, Leaf, Shown};
 use super::{ElementId, TextData, Tree};
 use crate::text::{Granularity, Movement, TextLayout, TextRect, boundary};
 use rouge_render::{Point, Rect, Size};
@@ -95,15 +95,17 @@ pub struct EditorId(ElementId);
 
 pub struct Editor<'a> {
     tree: &'a Tree,
+    owner: ElementId,
     id: ElementId,
     text: &'a TextData,
-    edit: &'a EditState,
+    scope: &'a EditScope,
+    leaf: &'a Leaf,
     layout: &'a TextLayout,
 }
 
 impl<'a> Editor<'a> {
     pub fn id(&self) -> EditorId {
-        EditorId(self.id)
+        EditorId(self.owner)
     }
 
     pub fn text(&self) -> &'a str {
@@ -116,20 +118,22 @@ impl<'a> Editor<'a> {
     }
 
     pub fn selection(&self) -> (usize, usize) {
-        let selection = self.edit.current(self.layout, &self.text.content);
-        (selection.anchor(), selection.focus())
+        let ends = self.leaf.shown.as_ref().map(Shown::ends);
+        let (anchor, head) = ends.unwrap_or_default();
+        (self.clamp(anchor), self.clamp(head))
     }
 
     pub fn marked(&self) -> Option<Range<usize>> {
-        self.edit.marked(&self.text.content)
+        let marked = self.leaf.compose.as_ref()?;
+        Some(self.clamp(marked.start)..self.clamp(marked.end))
     }
 
     pub fn multiline(&self) -> bool {
-        self.edit.multiline
+        self.scope.multiline
     }
 
     pub fn hints(&self) -> InputHints {
-        self.edit.hints
+        self.scope.hints
     }
 
     pub fn bounds(&self) -> Rect {
@@ -192,12 +196,16 @@ impl Tree {
 
     pub(crate) fn editor(&self) -> Option<Editor<'_>> {
         let id = self.focused.filter(|id| self.accepts_value(*id))?;
-        let text = self.elements.get(id)?.kind.text()?;
+        let scope = self.elements.get(id)?.edit_scope()?;
+        let leaf = self.head_leaf(id)?;
+        let text = self.elements.get(leaf)?.kind.text()?;
         Some(Editor {
             tree: self,
-            id,
+            owner: id,
+            id: leaf,
             text,
-            edit: text.edit.as_deref()?,
+            scope,
+            leaf: text.edit.as_deref()?,
             layout: text.layout.as_ref()?,
         })
     }

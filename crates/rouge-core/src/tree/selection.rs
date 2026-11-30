@@ -1,9 +1,10 @@
+use super::edit::EditOp;
 use super::layers::Slot;
 use super::{ElementId, On, Tree};
 use crate::event::Cursor;
 use crate::selection::TextBreak;
 use crate::style::Dirty;
-use crate::text::Granularity;
+use crate::text::{Granularity, TextSystem};
 use crate::ui::Wake;
 use crate::window::EditAction;
 use rouge_reactive::untrack;
@@ -34,7 +35,7 @@ pub(crate) struct SelectionScope {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct TextPoint {
+pub(super) struct TextPoint {
     row: usize,
     leaf: usize,
     offset: usize,
@@ -112,10 +113,27 @@ struct RowSnapshot {
 }
 
 #[derive(Clone, Copy)]
-enum Unit {
+pub(super) enum Unit {
     Caret,
     Word,
     Leaf,
+}
+
+impl Unit {
+    pub(super) fn of(clicks: u32, extending: bool) -> Self {
+        match clicks {
+            _ if extending => Unit::Caret,
+            0 | 1 => Unit::Caret,
+            2 => Unit::Word,
+            _ => Unit::Leaf,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Origin {
+    Text((TextPoint, TextPoint)),
+    Edit((usize, usize)),
 }
 
 #[derive(Clone, Copy)]
@@ -123,11 +141,44 @@ pub(super) struct SelectionDrag {
     pub(crate) scope: ElementId,
     scroller: Option<ElementId>,
     start: Point,
-    position: Point,
+    pub(super) position: Point,
     started: bool,
-    unit: Unit,
-    origin: (TextPoint, TextPoint),
+    pub(super) unit: Unit,
+    pub(super) origin: Origin,
     ticked: Option<f64>,
+}
+
+impl SelectionDrag {
+    pub(super) fn new(
+        scope: ElementId,
+        scroller: Option<ElementId>,
+        position: Point,
+        unit: Unit,
+        origin: Origin,
+    ) -> Self {
+        SelectionDrag {
+            scope,
+            scroller,
+            start: position,
+            position,
+            started: false,
+            unit,
+            origin,
+            ticked: None,
+        }
+    }
+}
+
+pub(super) fn drag_range<T: Ord + Copy>(
+    (start, end): (T, T),
+    point: T,
+    (before, after): (T, T),
+) -> (T, T) {
+    if point < start {
+        (end, before)
+    } else {
+        (start, after)
+    }
 }
 
 struct Leaf {
@@ -247,6 +298,7 @@ impl Tree {
                 element.flags.unselectable
                     || element.disabled()
                     || !element.listeners(On::Drag).is_empty()
+                    || element.edit_scope().is_some()
                     || element.kind.text().is_some_and(|text| text.edit.is_some())
             })
         });
@@ -276,45 +328,45 @@ impl Tree {
             .filter(|state| extend && state.list == list && self.valid_selection(state))
             .and_then(|state| state.range)
             .map(|range| range.anchor);
-        let unit = match clicks {
-            _ if anchor.is_some() => Unit::Caret,
-            0 | 1 => Unit::Caret,
-            2 => Unit::Word,
-            _ => Unit::Leaf,
-        };
-        let drag = SelectionDrag {
-            scope,
-            scroller: list.or_else(|| {
-                self.chain(hit.leaf.id)
-                    .into_iter()
-                    .rev()
-                    .find(|id| self.elements[*id].scroll().is_some())
-            }),
-            start: position,
-            position,
-            started: false,
-            unit,
-            origin: anchor.map_or_else(|| hit.span(unit), |anchor| (anchor, anchor)),
-            ticked: None,
-        };
-        self.set_range(scope, list, drag.range(&hit), &leaves);
-        self.selection_drag = Some(drag);
+        let unit = Unit::of(clicks, anchor.is_some());
+        let scroller = list.or_else(|| {
+            self.chain(hit.leaf.id)
+                .into_iter()
+                .rev()
+                .find(|id| self.elements[*id].scroll().is_some())
+        });
+        let origin = anchor.map_or_else(|| hit.span(unit), |anchor| (anchor, anchor));
+        let (anchor, focus) = drag_range(origin, hit.point, hit.span(unit));
+        self.set_range(scope, list, TextRange { anchor, focus }, &leaves);
+        let origin = Origin::Text(origin);
+        self.selection_drag = Some(SelectionDrag::new(scope, scroller, position, unit, origin));
     }
 
-    pub(crate) fn move_selection(&mut self, position: Point, slop: f32) {
+    pub(crate) fn move_selection(&mut self, position: Point, slop: f32, system: &mut TextSystem) {
         let Some(drag) = &mut self.selection_drag else {
             return;
         };
         let travel = position - drag.start;
         drag.started |= travel.x.hypot(travel.y) >= slop;
         drag.position = position;
-        let scope = drag.scope;
         if self.selection_overshoot().is_none()
             && let Some(drag) = &mut self.selection_drag
         {
             drag.ticked = None;
         }
-        self.refresh_selection(scope, &self.selection_leaves(scope), true);
+        self.follow_drag(system);
+    }
+
+    fn follow_drag(&mut self, system: &mut TextSystem) {
+        let Some(drag) = self.selection_drag else {
+            return;
+        };
+        match drag.origin {
+            Origin::Text(..) => {
+                self.refresh_selection(drag.scope, &self.selection_leaves(drag.scope), true);
+            }
+            Origin::Edit(..) => self.edit(drag.scope, EditOp::Drag, system),
+        }
     }
 
     pub(crate) fn release_selection(&mut self) -> bool {
@@ -335,7 +387,7 @@ impl Tree {
             .map_or(Wake::Idle, |_| Wake::At(now + AUTOSCROLL_FRAME))
     }
 
-    pub(crate) fn tick_selection(&mut self, now: f64) {
+    pub(crate) fn tick_selection(&mut self, now: f64, system: &mut TextSystem) {
         let Some((scroller, over)) = self.selection_overshoot() else {
             return;
         };
@@ -345,13 +397,12 @@ impl Tree {
         let Some(last) = drag.ticked.replace(now) else {
             return;
         };
-        let scope = drag.scope;
         let speed = (AUTOSCROLL_BASE + over.abs() * AUTOSCROLL_GAIN).min(AUTOSCROLL_MAX);
         let delta = speed.copysign(over) * (now - last).max(0.0) as f32;
         if let Some(layer) = self.layer_id(scroller, Slot::Content) {
             self.scroll_by(layer, Point::new(0.0, delta));
         }
-        self.refresh_selection(scope, &self.selection_leaves(scope), true);
+        self.follow_drag(system);
     }
 
     pub(crate) fn refresh_selections(&mut self) {
@@ -443,7 +494,9 @@ impl Tree {
             state.list,
             state.range.filter(|_| self.valid_selection(state)),
         );
-        if let Some(drag) = self.selection_drag.filter(|drag| drag.scope == scope) {
+        if let Some(drag) = self.selection_drag.filter(|drag| drag.scope == scope)
+            && let Origin::Text(origin) = drag.origin
+        {
             if range.is_none() {
                 self.selection_drag = None;
             } else if follow_drag
@@ -453,7 +506,8 @@ impl Tree {
                     None,
                 )
             {
-                range = Some(drag.range(&hit));
+                let (anchor, focus) = drag_range(origin, hit.point, hit.span(drag.unit));
+                range = Some(TextRange { anchor, focus });
             }
         }
         let mut endpoints = take(
@@ -569,7 +623,10 @@ impl Tree {
             let Some(element) = self.elements.get(id) else {
                 continue;
             };
-            if element.flags.unselectable || (id != scope && self.selection(id).is_some()) {
+            if element.flags.unselectable
+                || element.edit_scope().is_some()
+                || (id != scope && self.selection(id).is_some())
+            {
                 continue;
             }
             let list = list.or_else(|| self.row_source(id).map(|_| id));
@@ -650,18 +707,5 @@ impl Tree {
             word,
             len: text.content.len(),
         })
-    }
-}
-
-impl SelectionDrag {
-    fn range(self, hit: &Hit<'_>) -> TextRange {
-        let (start, end) = self.origin;
-        let (before, after) = hit.span(self.unit);
-        let (anchor, focus) = if hit.point < start {
-            (end, before)
-        } else {
-            (start, after)
-        };
-        TextRange { anchor, focus }
     }
 }

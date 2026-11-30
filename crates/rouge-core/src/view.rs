@@ -244,7 +244,7 @@ pub struct Div {
     pub(crate) spec: ElementSpec,
     writes: Vec<Write>,
     children: Vec<AnyView>,
-    provided: Vec<Box<dyn FnOnce()>>,
+    provided: Vec<Box<dyn FnOnce(ElementId)>>,
     effects: usize,
     autofocus: bool,
     focus_policy: FocusPolicy,
@@ -397,7 +397,17 @@ impl Div {
     }
 
     pub fn provide<T: Clone + 'static>(mut self, value: T) -> Self {
-        self.provided.push(Box::new(move || provide_context(value)));
+        self.provided
+            .push(Box::new(move |_| provide_context(value)));
+        self
+    }
+
+    pub(crate) fn provide_with_id<T: Clone + 'static>(
+        mut self,
+        f: impl FnOnce(ElementId) -> T + 'static,
+    ) -> Self {
+        self.provided
+            .push(Box::new(move |id| provide_context(f(id))));
         self
     }
 
@@ -898,7 +908,7 @@ impl Div {
             } else {
                 Scope::new().run(|| {
                     for provide in provided {
-                        provide();
+                        provide(id);
                     }
                     build(cx);
                 });
@@ -928,6 +938,12 @@ pub fn rich_text<T, U>(
 }
 
 impl Text {
+    pub(crate) fn empty() -> Self {
+        let mut div = div();
+        div.spec.kind = Kind::Text(Box::default());
+        Text(div)
+    }
+
     pub fn test_id(self, name: impl Into<String>) -> Self {
         Text(self.0.test_id(name.into()))
     }

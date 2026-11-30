@@ -11,6 +11,7 @@ keywords = ["gui", "ui", "layout", "compositor", "text"]
 categories = ["gui", "rendering"]
 
 [dependencies]
+rouge-editor.workspace = true
 rouge-macros.workspace = true
 rouge-reactive.workspace = true
 rouge-render.workspace = true

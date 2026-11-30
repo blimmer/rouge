@@ -1,4 +1,4 @@
-use super::edit::EditState;
+use super::edit::Leaf;
 use super::{ElementId, Kind, Tree};
 use crate::canvas::{PaintOp, ShapedRun};
 use crate::selection::TextBreak;
@@ -15,7 +15,7 @@ pub(crate) struct TextData {
     pub content: String,
     pub style: TextStyle,
     pub color: Fill,
-    pub edit: Option<Box<EditState>>,
+    pub edit: Option<Box<Leaf>>,
     pub placeholder: String,
     pub placeholder_color: Fill,
     pub selection_break: TextBreak,
@@ -75,19 +75,17 @@ impl Tree {
         };
         let previous = text.content.clone();
         f(text);
-        if previous != text.content
-            && let Some(edit) = &mut text.edit
-        {
-            edit.clear_history();
+        let rewritten = previous != text.content;
+        if dirty.needs_layout() {
+            text.layout = None;
+        }
+        if rewritten && let Some(scope) = element.edit_scope_mut() {
+            scope.clear_history();
             if self.focused == Some(id) {
                 Rc::make_mut(&mut self.clipboard_target);
             }
         }
         if dirty.needs_layout() {
-            text.layout = None;
-            if let Some(edit) = &mut text.edit {
-                edit.stale = true;
-            }
             self.invalidate_layout(id);
         }
         self.mark_element(id, dirty);
@@ -97,7 +95,12 @@ impl Tree {
     pub(crate) fn update_text_prop(&mut self, id: ElementId, op: TextOp) {
         match op {
             TextOp::Spans(spans) => {
-                self.update_text(id, Dirty::Layout, |text| text.style.spans = spans);
+                self.update_text(id, Dirty::Layout, |text| {
+                    text.style.spans = match &mut text.edit {
+                        Some(edit) => edit.set_spans(spans),
+                        None => spans,
+                    };
+                });
             }
             TextOp::Placeholder(placeholder) => {
                 self.update_text(id, Dirty::Paint, |text| text.placeholder = placeholder);

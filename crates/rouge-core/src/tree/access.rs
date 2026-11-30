@@ -1,8 +1,9 @@
+use super::edit::block_text;
 use super::events::On;
 use super::layers::Slot;
 use super::{Element, ElementId, Interaction, Kind, TextData, Tree};
 use crate::access::{AccessOp, Decrement, Increment, Semantics};
-use crate::text::{TextSelection, access::TextRuns};
+use crate::text::{TextSelection, TextWrap, access::TextRuns};
 use accesskit::{
     Action, Affine as NodeTransform, Node, NodeId, Rect as NodeRect, Role,
     TextSelection as AccessSelection, TreeId, TreeInfo, TreeUpdate,
@@ -32,7 +33,7 @@ impl Access {
             let runs = self.editors.get(&id);
             runs.is_none_or(|runs| !runs.matches(layout, origin + text.offset()))
         };
-        text.edit.is_some() && text.layout.as_ref().is_some_and(stale)
+        text.field().is_some() && text.layout.as_ref().is_some_and(stale)
     }
 }
 
@@ -118,7 +119,7 @@ impl Element {
     }
 
     fn editable(&self) -> bool {
-        self.kind.text().is_some_and(|text| text.edit.is_some())
+        self.edit_scope().is_some()
     }
 
     fn inaccessible(&self) -> bool {
@@ -154,12 +155,13 @@ impl Element {
         let extras = self.extras();
         match &self.kind {
             _ if root => Role::Window,
-            Kind::Text(text) => match &text.edit {
-                Some(edit) if edit.multiline => Role::MultilineTextInput,
+            Kind::Text(text) => match text.field() {
+                Some(_) if text.style.wrap == TextWrap::Wrap => Role::MultilineTextInput,
                 Some(_) => Role::TextInput,
                 None => Role::Label,
             },
             Kind::Image(_) if semantics.is_some() => Role::Image,
+            _ if self.edit_scope().is_some() => Role::MultilineTextInput,
             _ if extras.is_some_and(|extras| extras.scroll.is_some()) => Role::ScrollView,
             _ if semantics.is_some_and(|s| s.activates) => Role::Button,
             _ if self.interactive() => Role::Unknown,
@@ -326,6 +328,10 @@ impl Tree {
     }
 
     pub(crate) fn reveal(&mut self, id: ElementId) {
+        self.reveal_with(id, |tree| Some(tree.window_bounds(id)));
+    }
+
+    pub(super) fn reveal_with(&mut self, id: ElementId, target: impl Fn(&Self) -> Option<Rect>) {
         for scroller in self.chain(id).into_iter().rev().skip(1) {
             let Some(state) = self
                 .layer_id(scroller, Slot::Content)
@@ -333,7 +339,8 @@ impl Tree {
             else {
                 continue;
             };
-            let (target, port) = (self.window_bounds(id), self.window_bounds(scroller));
+            let Some(target) = target(self) else { return };
+            let port = self.window_bounds(scroller);
             let along = |start: f32, end: f32, low: f32, high: f32| {
                 if start < low || end - start > high - low {
                     start - low
@@ -426,13 +433,14 @@ impl Tree {
         }
         let element = &self.elements[id];
         if let Some(text) = element.kind.text()
-            && let (Some(edit), Some(layout)) = (&text.edit, &text.layout)
+            && let (Some(_), Some(layout)) = (text.field(), &text.layout)
         {
             let origin = element.bounds.origin + text.offset();
             let runs = access.editors.entry(id).or_default();
             runs.publish(layout, &text.content, origin, nodes);
             children.extend(runs.children());
-            if let Some(selection) = runs.selection(edit.current(layout, &text.content)) {
+            let shown = text.shown(layout).unwrap_or_else(|| layout.select(0, 0));
+            if let Some(selection) = runs.selection(shown) {
                 node.set_text_selection(selection);
                 if !self.is_disabled(id) {
                     node.add_action(Action::SetTextSelection);
@@ -464,16 +472,22 @@ impl Tree {
             node.set_selected(selected);
         }
         if let Some(text) = element.kind.text() {
-            if role == Role::Label || text.edit.is_some() {
+            if role == Role::Label || text.field().is_some() {
                 if node.value().is_none() {
                     node.set_value(text.content.as_str());
                 }
             } else if node.label().is_none() {
                 node.set_label(text.content.as_str());
             }
-            if text.edit.is_some() && !text.placeholder.is_empty() {
+            if text.field().is_some() && !text.placeholder.is_empty() {
                 node.set_placeholder(text.placeholder.as_str());
             }
+        }
+        if let Some(bound) = element.edit_scope().and_then(|scope| scope.bound.as_ref())
+            && node.value().is_none()
+            && let Some(value) = bound.read(|model, link| block_text(model.document(), link.block))
+        {
+            node.set_value(value);
         }
         if element.flags.focus_scope && matches!(role, Role::Dialog | Role::AlertDialog) {
             node.set_modal();

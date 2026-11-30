@@ -154,11 +154,7 @@ impl Tree {
             text.content_size = Size::new(content_width.max(0.0), content_height.max(0.0));
             let wrap_width = text.wrap_width;
             text.laid_out(cx.text_system, wrap_width);
-            if let (Some(edit), Some(layout)) = (&mut text.edit, &text.layout) {
-                edit.selection = edit.current(layout, &text.content);
-                edit.stale = false;
-                edit.scroll_to_caret(layout, &text.content, text.content_size);
-            }
+            text.scroll_to_caret();
         }
         let origin = parent.origin + Point::new(layout.location.x, layout.location.y);
         let size = Size::new(layout.size.width, layout.size.height);
@@ -545,12 +541,9 @@ fn measure_text(
         AvailableSpace::MaxContent => None,
     });
     let (width, mut height) = text.laid_out(system, constraint).size();
-    if let Some(edit) = &text.edit {
+    if let Some((min, max)) = text.edit.as_ref().and_then(|leaf| leaf.rows) {
         let row = text.style.size * text.style.line_height;
-        height = height.clamp(
-            row * edit.min_rows as f32,
-            row * edit.max_rows.max(edit.min_rows) as f32,
-        );
+        height = height.clamp(row * min as f32, row * max.max(min) as f32);
     }
     Extent {
         width: known.width.unwrap_or(width.ceil()),

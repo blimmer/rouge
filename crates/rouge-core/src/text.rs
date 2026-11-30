@@ -224,6 +224,10 @@ impl TextSelection {
     pub fn focus(&self) -> usize {
         self.0.focus().index()
     }
+
+    pub(crate) fn upstream(&self) -> bool {
+        self.0.focus().affinity() == Affinity::Upstream
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -439,6 +443,16 @@ impl TextLayout {
 
     pub fn select(&self, anchor: usize, focus: usize) -> TextSelection {
         TextSelection(Selection::new(self.cursor(anchor), self.cursor(focus)))
+    }
+
+    pub(crate) fn caret_at(&self, index: usize, upstream: bool) -> TextSelection {
+        let affinity = if upstream {
+            Affinity::Upstream
+        } else {
+            Affinity::Downstream
+        };
+        let index = index.min(self.shaped.len);
+        TextSelection(Cursor::from_byte_index(&self.shaped.layout, index, affinity).into())
     }
 
     pub fn select_at(&self, x: f32, y: f32, granularity: Granularity) -> TextSelection {

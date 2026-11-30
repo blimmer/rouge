@@ -1,12 +1,20 @@
-use super::content::laid_out;
 use super::editor::{EditTransaction, InputHints};
+use super::events::On;
+use super::selection::{Origin, SelectionDrag, Unit, drag_range};
 use super::{ElementId, TextData, Tree};
 use crate::clipboard::{Clipboard, ClipboardMedia, ClipboardTarget, PasteRequest, Pasted};
 use crate::style::Dirty;
-use crate::text::{Granularity, Movement, TextLayout, TextSelection, TextSystem, boundary};
+use crate::text::{
+    Granularity, Movement, SpanStyle, TextLayout, TextSelection, TextSystem, TextWrap, boundary,
+};
 use crate::ui::Wake;
+use rouge_editor::{
+    AttrValue, Attrs, Bias, BlockId, Document, EditError, Editor as Model, HistoryMode, MarkSpec,
+    ReplicaId, Selection, Transaction, ViewId,
+};
 use rouge_reactive::{Signal, batch};
-use rouge_render::{Color, Point, Rect, Size};
+use rouge_render::{Color, Point, Rect};
+use std::cmp::Ordering;
 use std::mem::take;
 use std::ops::Range;
 use std::rc::Rc;
@@ -17,8 +25,16 @@ const CARET_IDLE: f64 = 10.0;
 
 pub(crate) type TextHandler = Rc<dyn Fn(&str)>;
 pub(crate) type MediaHandler = Rc<dyn Fn(ClipboardMedia)>;
+pub(crate) type MarkStyle = Rc<dyn Fn(&MarkSpec, &Attrs) -> Option<SpanStyle>>;
+pub(crate) type Spans = Vec<(Range<usize>, SpanStyle)>;
+
+const PEER_COLORS: [u32; 6] = [
+    0xf3_8b_a8, 0xa6_e3_a1, 0x89_b4_fa, 0xfa_b3_87, 0xcb_a6_f7, 0x94_e2_d5,
+];
 
 pub(crate) enum EditOp {
+    Sync,
+    Reset(String),
     Insert(String),
     Erase(Movement),
     Move(Movement, bool),
@@ -28,13 +44,12 @@ pub(crate) enum EditOp {
     Undo,
     Redo,
     Press {
-        local: Point,
+        position: Point,
+        target: Option<ElementId>,
         clicks: u32,
         extend: bool,
     },
-    Drag {
-        local: Point,
-    },
+    Drag,
     Compose {
         text: String,
         cursor: Option<(usize, usize)>,
@@ -46,143 +61,193 @@ pub(crate) enum EditOp {
     Transact(EditTransaction),
 }
 
-#[derive(Clone)]
-struct Snapshot {
-    content: String,
-    anchor: usize,
-    focus: usize,
+#[derive(Clone, Copy)]
+pub(crate) struct Link {
+    pub view: ViewId,
+    pub block: Option<BlockId>,
 }
 
-#[expect(clippy::struct_excessive_bools)]
-pub(crate) struct EditState {
-    pub multiline: bool,
-    pub hints: InputHints,
-    pub min_rows: usize,
-    pub max_rows: usize,
-    pub selection_signal: Option<Signal<Range<usize>>>,
-    pub(super) caret_visible: bool,
-    pub(super) activity: f64,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
-    typing: bool,
-    composition: Option<Snapshot>,
-    pub selection_color: Color,
-    pub caret_color: Option<Color>,
-    pub on_change: Option<TextHandler>,
-    pub on_paste: Option<MediaHandler>,
-    pub(super) selection: TextSelection,
-    pub(super) stale: bool,
-    pub(super) compose: Option<Range<usize>>,
-    pub(super) scroll: Point,
+fn span_of(doc: &Document, block: Option<BlockId>) -> Option<Range<usize>> {
+    match block {
+        Some(block) => doc.block(block).ok().map(|block| block.range()),
+        None => Some(0..doc.text().len_bytes()),
+    }
 }
 
-impl Default for EditState {
-    fn default() -> Self {
-        EditState {
-            multiline: false,
-            hints: InputHints::default(),
-            min_rows: 1,
-            max_rows: usize::MAX,
-            selection_signal: None,
-            caret_visible: true,
-            activity: 0.0,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            typing: false,
-            composition: None,
-            selection_color: Color::new(0.2, 0.45, 1.0, 0.35),
-            caret_color: None,
-            on_change: None,
-            on_paste: None,
-            selection: TextSelection::default(),
-            stale: true,
-            compose: None,
-            scroll: Point::ZERO,
+pub(crate) enum Store {
+    Shared(Signal<Model>),
+    Owned(Box<Model>, Signal<String>),
+}
+
+pub(crate) struct Bound {
+    pub store: Store,
+    pub link: Link,
+}
+
+impl Bound {
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&Model, Link) -> T) -> Option<T> {
+        match &self.store {
+            Store::Shared(editor) => editor
+                .is_alive()
+                .then(|| editor.with_untracked(|model| f(model, self.link))),
+            Store::Owned(model, _) => Some(f(model, self.link)),
+        }
+    }
+
+    fn write<T>(&mut self, f: impl FnOnce(&mut Model, Link) -> T) -> Option<T> {
+        let link = self.link;
+        match &mut self.store {
+            Store::Shared(editor) => editor.try_update(|model| f(model, link)),
+            Store::Owned(model, _) => Some(f(model, link)),
+        }
+    }
+
+    fn publish(&self, content: &str) {
+        if let Store::Owned(_, value) = &self.store
+            && value.is_alive()
+        {
+            batch(|| value.set_if_changed(content.to_owned()));
         }
     }
 }
 
-impl EditState {
-    pub(super) fn restore(&mut self, previous: EditState, same_content: bool) {
-        self.selection = previous.selection;
-        self.stale = true;
-        self.scroll = previous.scroll;
-        if same_content {
-            self.undo = previous.undo;
-            self.redo = previous.redo;
-            self.composition = previous.composition;
-            self.compose = previous.compose;
+pub(crate) fn block_text(doc: &Document, block: Option<BlockId>) -> String {
+    let text = span_of(doc, block).and_then(|span| doc.text().slice(span).ok());
+    text.map_or_else(String::new, |text| text.to_string())
+}
+
+fn primary(model: &Model, view: ViewId) -> Option<(usize, usize)> {
+    let range = model.selection(view).ok()?.primary();
+    Some((range.anchor, range.head))
+}
+
+fn resolve(
+    model: &Model,
+    link: Link,
+    held: (usize, usize),
+) -> Option<(Range<usize>, (usize, usize))> {
+    let doc = model.document();
+    let span = span_of(doc, link.block)?;
+    let inside = |at: usize| (span.start..=span.end).contains(&at);
+    let at = |local: usize| {
+        let at = span.start + local.min(span.len());
+        doc.text().clip_offset(at, Bias::Left)
+    };
+    let selection = primary(model, link.view)
+        .filter(|(anchor, head)| inside(*anchor) && inside(*head))
+        .unwrap_or((at(held.0), at(held.1)));
+    Some((span, selection))
+}
+
+fn select(model: &mut Model, view: ViewId, (anchor, head): (usize, usize)) {
+    if primary(model, view) != Some((anchor, head)) {
+        let _ = model.edit(view, |tx| {
+            tx.select(Selection::range(anchor, head));
+            Ok(())
+        });
+    }
+}
+
+fn transact(
+    model: &mut Model,
+    link: Link,
+    change: &EditTransaction,
+    mode: HistoryMode,
+    held: (usize, usize),
+    blocks: bool,
+) -> Option<bool> {
+    let clip = |doc: &Document, at: usize| {
+        let span = span_of(doc, link.block).ok_or(EditError::InvalidRange)?;
+        let at = at.clamp(span.start, span.end);
+        Ok::<_, EditError>(doc.text().clip_offset(at, Bias::Left))
+    };
+    let update = model.edit(link.view, |tx| {
+        tx.history(mode);
+        let mut end = None;
+        for (range, with) in &change.replacements {
+            let from = clip(tx.doc(), range.start)?;
+            let to = clip(tx.doc(), range.end)?.max(from);
+            if from == to && with.is_empty() {
+                continue;
+            }
+            end = Some(from + with.len());
+            if !tx.doc().text().slice(from..to)?.eq_str(with) {
+                if blocks || link.block.is_some() {
+                    split(tx, from..to, with)?;
+                } else {
+                    tx.replace(from..to, with)?;
+                }
+            }
         }
-    }
+        let (anchor, focus) = match (change.selection, end) {
+            (None, Some(end)) => (end, end),
+            (selection, _) => {
+                let (anchor, focus) = selection.unwrap_or(held);
+                (clip(tx.doc(), anchor)?, clip(tx.doc(), focus)?)
+            }
+        };
+        tx.select(Selection::range(anchor, focus));
+        Ok(())
+    });
+    Some(!update.ok()?.patch().is_empty())
+}
 
-    pub(super) fn clear_history(&mut self) {
-        self.undo.clear();
-        self.redo.clear();
-        self.composition = None;
-        self.compose = None;
-        self.typing = false;
+fn split(tx: &mut Transaction, range: Range<usize>, with: &str) -> Result<(), EditError> {
+    if !with.contains('\n') {
+        return tx.replace(range, with);
     }
+    tx.replace(range.clone(), "")?;
+    let mut at = range.start;
+    for (index, line) in with.split('\n').enumerate() {
+        if index > 0 {
+            tx.split(at)?;
+            at += 1;
+        }
+        tx.replace(at..at, line)?;
+        at += line.len();
+    }
+    Ok(())
+}
 
-    pub(super) fn scroll_to_caret(&mut self, layout: &TextLayout, content: &str, size: Size) {
-        let caret = layout.caret(self.current(layout, content), CARET_WIDTH);
-        let (width, height) = layout.size();
-        let viewport = (size.width - CARET_WIDTH).max(0.0);
-        if self.multiline {
-            self.scroll.y = self
-                .scroll
-                .y
-                .max(caret.y + caret.height - size.height)
-                .min(caret.y)
-                .clamp(
-                    0.0,
-                    (height.max(caret.y + caret.height) - size.height).max(0.0),
-                );
+fn reset(model: &mut Model, link: Link, next: &str) {
+    let before = block_text(model.document(), link.block);
+    if before == next {
+        return;
+    }
+    let _ = model.edit(link.view, |tx| {
+        tx.history(HistoryMode::Skip);
+        let span = span_of(tx.doc(), link.block).ok_or(EditError::InvalidRange)?;
+        for (range, with) in EditTransaction::between(&before, next).replacements {
+            tx.replace(span.start + range.start..span.start + range.end, &with)?;
+        }
+        Ok(())
+    });
+    model.clear_history();
+}
+
+fn rebase(
+    mut change: EditTransaction,
+    base: &Range<usize>,
+    selected: &Range<usize>,
+    multiline: bool,
+) -> EditTransaction {
+    let at = |offset: usize| base.start.saturating_add(offset);
+    let within = |at: usize| at.clamp(base.start, base.end) - base.start;
+    let clamped = within(selected.start)..within(selected.end);
+    let outside = selected.start < base.start || selected.end > base.end;
+    for (range, with) in &mut change.replacements {
+        *with = sanitize(take(with), multiline);
+        *range = if outside && *range == clamped {
+            selected.clone()
         } else {
-            self.scroll.x = self
-                .scroll
-                .x
-                .max(caret.x - viewport)
-                .min(caret.x)
-                .clamp(0.0, (width - viewport).max(0.0));
-        }
+            at(range.start)..at(range.end)
+        };
     }
-
-    pub(super) fn current(&self, layout: &TextLayout, content: &str) -> TextSelection {
-        if !self.stale {
-            return self.selection;
-        }
-        layout.select(
-            boundary(content, self.selection.anchor()),
-            boundary(content, self.selection.focus()),
-        )
-    }
-
-    pub(super) fn marked(&self, content: &str) -> Option<Range<usize>> {
-        self.compose
-            .clone()
-            .filter(|range| range.end <= content.len())
-    }
-
-    pub(super) fn compose(&self, layout: &TextLayout, content: &str) -> Option<TextSelection> {
-        let range = self.marked(content)?;
-        Some(layout.select(range.start, range.end))
-    }
-}
-
-impl EditTransaction {
-    fn types_at(&self, selection: &TextSelection) -> bool {
-        let caret = selection.focus();
-        self.marked.is_none()
-            && selection.is_collapsed()
-            && self.selection.is_none_or(|(anchor, focus)| anchor == focus)
-            && matches!(
-                self.replacements.as_slice(),
-                [(range, with)] if range.is_empty()
-                    && range.start == caret
-                    && !with.is_empty()
-                    && !with.contains('\n')
-            )
-    }
+    change.selection = change
+        .selection
+        .map(|(anchor, focus)| (at(anchor), at(focus)));
+    change.marked = change.marked.map(|range| at(range.start)..at(range.end));
+    change
 }
 
 fn sanitize(text: String, multiline: bool) -> String {
@@ -195,309 +260,862 @@ fn sanitize(text: String, multiline: bool) -> String {
     text.chars().filter(keep).collect()
 }
 
-fn apply(text: &mut TextData, op: EditOp, system: &mut TextSystem, clipboard: &mut dyn Clipboard) {
-    let TextData {
-        content,
-        style,
-        layout,
-        edit,
-        wrap_width,
-        content_size,
-        inset,
-        ..
-    } = text;
-    let Some(edit) = edit.as_mut() else { return };
-    let current = laid_out(layout, content, style, *wrap_width, system);
-    let mut selection = edit.current(current, content);
-    let multiline = edit.multiline;
-    let point = |local: Point| {
-        (
-            local.x - inset.x + edit.scroll.x,
-            local.y - inset.y + edit.scroll.y,
-        )
-    };
-    let before = Snapshot {
-        content: content.clone(),
-        anchor: selection.anchor(),
-        focus: selection.focus(),
-    };
-    let target = edit.compose.clone().unwrap_or(selection.range());
-    let mut history = false;
-    let mut restored = None;
-    let mut change = None;
-    match op {
-        EditOp::Undo | EditOp::Redo => {
-            let (from, to) = if matches!(op, EditOp::Undo) {
-                (&mut edit.undo, &mut edit.redo)
-            } else {
-                (&mut edit.redo, &mut edit.undo)
-            };
-            history = true;
-            restored = from.pop();
-            if restored.is_some() {
-                to.push(before.clone());
-                edit.composition = None;
-            }
+enum Travel {
+    Undo,
+    Redo,
+    Cancel,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Shown {
+    pub range: Range<usize>,
+    pub trailing_break: bool,
+    pub head: Option<usize>,
+    pub upstream: bool,
+}
+
+impl Shown {
+    fn of(span: &Range<usize>, (anchor, head): (usize, usize), upstream: bool) -> Option<Self> {
+        let (start, end) = (anchor.min(head), anchor.max(head));
+        if end < span.start || start > span.end {
+            return None;
         }
-        EditOp::Compose { text, .. } if text.is_empty() => {
-            restored = edit.composition.take();
-            history = restored.is_some();
-        }
-        EditOp::Select(range) => {
-            selection =
-                current.select(boundary(content, range.start), boundary(content, range.end));
-        }
-        EditOp::Move(movement, extend) => {
-            selection = current.move_selection(selection, movement, extend);
-        }
-        EditOp::SetSelection(next) => selection = next,
-        EditOp::SelectAll => selection = current.select(0, content.len()),
-        EditOp::Press {
-            local,
-            clicks,
-            extend,
-        } => {
-            let (x, y) = point(local);
-            selection = match clicks {
-                _ if extend => current.extend_selection(selection, x, y, true),
-                0 | 1 => current.select_at(x, y, Granularity::Caret),
-                2 => current.select_at(x, y, Granularity::Word),
-                _ => current.select_at(x, y, Granularity::Line),
-            };
-        }
-        EditOp::Drag { local } => {
-            let (x, y) = point(local);
-            selection = current.extend_selection(selection, x, y, false);
-        }
-        EditOp::Copy | EditOp::Cut if selection.is_collapsed() => {}
-        EditOp::Copy => clipboard.write(&content[selection.range()]),
-        EditOp::Paste => {}
-        EditOp::Cut => {
-            clipboard.write(&content[selection.range()]);
-            change = Some(EditTransaction::new().replace(selection.range(), ""));
-        }
-        EditOp::Erase(movement) => {
-            let range = if selection.is_collapsed() {
-                current.move_selection(selection, movement, true).range()
-            } else {
-                selection.range()
-            };
-            change = Some(EditTransaction::new().replace(range, ""));
-        }
-        EditOp::Insert(text) => {
-            change = Some(EditTransaction::new().replace(target, sanitize(text, multiline)));
-        }
-        EditOp::PasteText(text) => {
-            change = Some(sanitize(text, multiline))
-                .filter(|text| !text.is_empty())
-                .map(|text| EditTransaction::new().replace(selection.range(), text));
-        }
-        EditOp::Compose { text, cursor } => {
-            let text = sanitize(text, multiline);
-            let end = cursor.map_or(text.len(), |(_, end)| boundary(&text, end));
-            let (caret, marked) = (target.start + end, target.start..target.start + text.len());
-            change = Some(
-                EditTransaction::new()
-                    .replace(target, text)
-                    .mark(marked)
-                    .select(caret, caret),
-            );
-        }
-        EditOp::Transact(mut transaction) => {
-            for (_, with) in &mut transaction.replacements {
-                *with = sanitize(take(with), multiline);
-            }
-            change = Some(transaction);
-        }
+        let local = |at: usize| at.clamp(span.start, span.end) - span.start;
+        Some(Shown {
+            range: local(start)..local(end),
+            trailing_break: start < end && end > span.end,
+            head: (span.start..=span.end).contains(&head).then(|| local(head)),
+            upstream,
+        })
     }
-    let typing = edit.compose.is_none()
-        && change
-            .as_ref()
-            .is_some_and(|change| change.types_at(&selection));
-    let coalesce = typing && edit.typing;
-    let composing = change
-        .as_ref()
-        .is_some_and(|change| change.marked.is_some());
-    let mut commit = false;
-    if let Some(snapshot) = restored {
-        *content = snapshot.content;
-        *layout = None;
-        selection = laid_out(layout, content, style, *wrap_width, system)
-            .select(snapshot.anchor, snapshot.focus);
-        edit.compose = None;
-    }
-    if let Some(change) = change {
-        let mut end = None;
-        for (range, with) in change.replacements {
-            let start = boundary(content, range.start);
-            let range = start..boundary(content, range.end).max(start);
-            if range.is_empty() && with.is_empty() {
-                continue;
-            }
-            end = Some(range.start + with.len());
-            content.replace_range(range, &with);
-            *layout = None;
-        }
-        if end.is_some() || change.selection.is_some() || change.marked.is_some() {
-            let (anchor, focus) = change
-                .selection
-                .or(end.map(|end| (end, end)))
-                .unwrap_or((selection.anchor(), selection.focus()));
-            selection = laid_out(layout, content, style, *wrap_width, system)
-                .select(boundary(content, anchor), boundary(content, focus));
-            edit.compose = change
-                .marked
-                .map(|range| boundary(content, range.start)..boundary(content, range.end))
-                .filter(|range| range.start < range.end);
-            commit = !composing && edit.composition.is_some();
-        }
-    }
-    if (*content != before.content || commit) && !history {
-        if composing {
-            if edit.composition.is_none() {
-                edit.composition = Some(before);
-            }
+
+    pub(super) fn ends(&self) -> (usize, usize) {
+        let head = self.head.unwrap_or(self.range.end);
+        let anchor = if head == self.range.start {
+            self.range.end
         } else {
-            if commit {
-                if let Some(snapshot) = edit.composition.take()
-                    && snapshot.content != *content
-                {
-                    edit.undo.push(snapshot);
-                }
-            } else if !coalesce {
-                edit.undo.push(before);
-            }
-            edit.redo.clear();
+            self.range.start
+        };
+        (anchor, head)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Pulled {
+    Same,
+    Paint,
+    Layout,
+    Content,
+}
+
+#[derive(Default)]
+pub(crate) struct Leaf {
+    pub scope: Option<ElementId>,
+    pub block: Option<BlockId>,
+    pub rows: Option<(usize, usize)>,
+    pub spans: Spans,
+    pub(super) shown: Option<Shown>,
+    pub(super) compose: Option<Range<usize>>,
+    pub(super) peers: Vec<(Shown, Color)>,
+    pub(super) scroll: Point,
+    marks: Spans,
+    synced: Option<Document>,
+}
+
+impl Leaf {
+    pub(crate) fn new(
+        scope: Option<ElementId>,
+        block: Option<BlockId>,
+        rows: Option<(usize, usize)>,
+    ) -> Self {
+        Leaf {
+            scope,
+            block,
+            rows,
+            ..Leaf::default()
         }
     }
-    edit.typing = typing && !commit;
-    (edit.selection, edit.stale) = (selection, false);
-    if let Some(signal) = edit.selection_signal.filter(|signal| signal.is_alive()) {
-        signal.set_if_changed(selection.range());
+
+    pub(super) fn set_spans(&mut self, spans: Spans) -> Spans {
+        self.spans = spans;
+        self.styled_spans()
     }
-    let current = laid_out(layout, content, style, *wrap_width, system);
-    edit.scroll_to_caret(current, content, *content_size);
+
+    fn styled_spans(&self) -> Spans {
+        self.marks.iter().chain(&self.spans).cloned().collect()
+    }
+}
+
+impl TextData {
+    pub(super) fn field(&self) -> Option<&Leaf> {
+        self.edit.as_deref().filter(|leaf| leaf.scope.is_none())
+    }
+
+    pub(super) fn shown(&self, layout: &TextLayout) -> Option<TextSelection> {
+        let (anchor, head) = self.edit.as_ref()?.shown.as_ref()?.ends();
+        Some(layout.select(
+            boundary(&self.content, anchor),
+            boundary(&self.content, head),
+        ))
+    }
+
+    pub(super) fn caret(&self, layout: &TextLayout) -> Option<TextSelection> {
+        let shown = self.edit.as_ref()?.shown.as_ref()?;
+        Some(layout.caret_at(boundary(&self.content, shown.head?), shown.upstream))
+    }
+
+    fn pull(
+        &mut self,
+        model: &Model,
+        style: Option<&MarkStyle>,
+        selection: (usize, usize),
+        upstream: bool,
+        compose: Option<&Range<usize>>,
+    ) -> Pulled {
+        let doc = model.document();
+        let Some(leaf) = self.edit.as_deref_mut() else {
+            return Pulled::Same;
+        };
+        let Some(span) = span_of(doc, leaf.block) else {
+            return Pulled::Same;
+        };
+        let mut pulled = Pulled::Same;
+        let behind = |synced: &Document| !synced.same_snapshot(doc);
+        if leaf.synced.as_ref().is_none_or(behind) {
+            let text = doc.text().slice(span.clone()).ok();
+            if !text.as_ref().is_some_and(|text| text.eq_str(&self.content)) {
+                self.content = text.map_or_else(String::new, |text| text.to_string());
+                pulled = Pulled::Content;
+            }
+            let marks = mark_spans(doc, &span, style);
+            if marks != leaf.marks {
+                leaf.marks = marks;
+                self.style.spans = leaf.styled_spans();
+                pulled = pulled.max(Pulled::Layout);
+            }
+            leaf.synced = Some(doc.clone());
+        }
+        if pulled >= Pulled::Layout {
+            self.layout = None;
+        }
+        let shown = Shown::of(&span, selection, upstream);
+        let compose = compose.and_then(|compose| {
+            let (from, to) = (compose.start.max(span.start), compose.end.min(span.end));
+            (from < to).then(|| from - span.start..to - span.start)
+        });
+        let peers = peer_carets(model, &span);
+        if (&leaf.shown, &leaf.compose, &leaf.peers) != (&shown, &compose, &peers) {
+            (leaf.shown, leaf.compose, leaf.peers) = (shown, compose, peers);
+            pulled = pulled.max(Pulled::Paint);
+        }
+        pulled
+    }
+
+    pub(super) fn scroll_to_caret(&mut self) -> bool {
+        let Some(layout) = &self.layout else {
+            return false;
+        };
+        let Some(caret) = self.caret(layout) else {
+            return false;
+        };
+        let caret = layout.caret(caret, CARET_WIDTH);
+        let (width, height) = layout.size();
+        let size = self.content_size;
+        let viewport = (size.width - CARET_WIDTH).max(0.0);
+        let multiline = self.style.wrap == TextWrap::Wrap;
+        let Some(leaf) = self.edit.as_deref_mut() else {
+            return false;
+        };
+        let previous = leaf.scroll;
+        if multiline {
+            let bottom = caret.y + caret.height;
+            let limit = (height.max(bottom) - size.height).max(0.0);
+            let y = leaf.scroll.y.max(bottom - size.height).min(caret.y);
+            leaf.scroll.y = y.clamp(0.0, limit);
+        } else {
+            let x = leaf.scroll.x.max(caret.x - viewport).min(caret.x);
+            leaf.scroll.x = x.clamp(0.0, (width - viewport).max(0.0));
+        }
+        leaf.scroll != previous
+    }
+}
+
+#[derive(Default)]
+#[expect(clippy::struct_excessive_bools)]
+pub(crate) struct EditScope {
+    pub bound: Option<Bound>,
+    pub blocks: bool,
+    pub multiline: bool,
+    pub hints: InputHints,
+    pub selection_signal: Option<Signal<Range<usize>>>,
+    pub selection_color: Option<Color>,
+    pub caret_color: Option<Color>,
+    pub on_paste: Option<MediaHandler>,
+    pub mark_style: Option<MarkStyle>,
+    pub(super) caret_hidden: bool,
+    pub(super) activity: f64,
+    compose: Option<Range<usize>>,
+    composition: Option<Document>,
+    held: (usize, usize),
+    upstream: Option<usize>,
+    typing: bool,
+    goal_x: Option<f32>,
+}
+
+impl EditScope {
+    pub(super) fn clear_history(&mut self) {
+        self.composition = None;
+        self.compose = None;
+        self.typing = false;
+    }
+
+    pub(super) fn selection_range(&self) -> Range<usize> {
+        self.held.0.min(self.held.1)..self.held.0.max(self.held.1)
+    }
+
+    pub(super) fn collapsed(&self) -> bool {
+        self.held.0 == self.held.1
+    }
+
+    fn restore(&mut self, previous: EditScope, same_content: bool) {
+        let held = previous.held;
+        self.held = held;
+        let Some(bound) = &mut self.bound else { return };
+        if same_content {
+            (self.compose, self.composition) = (previous.compose, previous.composition);
+            if let (Store::Owned(model, _), Some(old)) = (&mut bound.store, previous.bound)
+                && let Store::Owned(carried, _) = old.store
+            {
+                *model = carried;
+                bound.link = old.link;
+            }
+        }
+        bound.write(|model, link| {
+            if let Some((span, _)) = resolve(model, link, held) {
+                let text = model.document().text();
+                let at = |local: usize| text.clip_offset(span.start + local, Bias::Left);
+                let wanted = (at(held.0).min(span.end), at(held.1).min(span.end));
+                select(model, link.view, wanted);
+            }
+        });
+    }
+}
+
+impl EditTransaction {
+    fn types_at(&self, caret: usize) -> bool {
+        self.marked.is_none()
+            && self.selection.is_none_or(|(anchor, focus)| anchor == focus)
+            && matches!(
+                self.replacements.as_slice(),
+                [(range, with)] if range.is_empty()
+                    && range.start == caret
+                    && !with.is_empty()
+                    && !with.contains('\n')
+            )
+    }
+
+    fn touches(&self) -> bool {
+        let replaces =
+            |(range, with): &(Range<usize>, String)| !range.is_empty() || !with.is_empty();
+        self.selection.is_some() || self.marked.is_some() || self.replacements.iter().any(replaces)
+    }
+}
+
+type Synced = (Document, Range<usize>, (usize, usize));
+
+struct Hit {
+    offset: usize,
+    upstream: bool,
+    word: (usize, usize),
+    line: (usize, usize),
+}
+
+impl Hit {
+    fn span(&self, unit: Unit) -> (usize, usize) {
+        match unit {
+            Unit::Caret => (self.offset, self.offset),
+            Unit::Word => self.word,
+            Unit::Leaf => self.line,
+        }
+    }
 }
 
 impl Tree {
+    fn scope(&self, id: ElementId) -> Option<&EditScope> {
+        self.elements.get(id)?.edit_scope()
+    }
+
+    fn scope_mut(&mut self, id: ElementId) -> Option<&mut EditScope> {
+        self.elements.get_mut(id)?.edit_scope_mut()
+    }
+
+    pub(super) fn edit_leaves(&self, scope: ElementId) -> Vec<(ElementId, bool)> {
+        let mut leaves = Vec::new();
+        let mut pending = vec![(scope, true)];
+        while let Some((id, visible)) = pending.pop() {
+            let Some(element) = self.elements.get(id) else {
+                continue;
+            };
+            if id != scope && (element.flags.unselectable || element.edit_scope().is_some()) {
+                continue;
+            }
+            let visible = visible && !element.unseen();
+            let leaf = element.kind.text().and_then(|text| text.edit.as_ref());
+            if leaf.is_some_and(|leaf| leaf.scope.unwrap_or(id) == scope) {
+                leaves.push((id, visible));
+            }
+            pending.extend(element.children.iter().rev().map(|child| (*child, visible)));
+        }
+        leaves
+    }
+
+    fn leaf_at(
+        &self,
+        scope: ElementId,
+        doc: &Document,
+        at: usize,
+    ) -> Option<(ElementId, Range<usize>)> {
+        self.edit_leaves(scope).into_iter().find_map(|(leaf, _)| {
+            let span = self.leaf_span(leaf, doc)?;
+            (span.start..=span.end)
+                .contains(&at)
+                .then_some((leaf, span))
+        })
+    }
+
+    fn leaf_span(&self, leaf: ElementId, doc: &Document) -> Option<Range<usize>> {
+        let text = self.elements.get(leaf)?.kind.text()?;
+        span_of(doc, text.edit.as_ref()?.block)
+    }
+
+    pub(super) fn head_leaf(&self, scope: ElementId) -> Option<ElementId> {
+        let leaves = self.edit_leaves(scope).into_iter();
+        leaves.map(|(leaf, _)| leaf).find(|leaf| {
+            let text = self.elements[*leaf].kind.text();
+            let shown = text.and_then(|text| text.edit.as_ref()?.shown.as_ref());
+            shown.is_some_and(|shown| shown.head.is_some())
+        })
+    }
+
+    fn caret_rect(&self, scope: ElementId) -> Option<Rect> {
+        let leaf = self.head_leaf(scope)?;
+        let text = self.elements.get(leaf)?.kind.text()?;
+        let layout = text.layout.as_ref()?;
+        let caret = layout.caret(text.caret(layout)?, CARET_WIDTH);
+        Some(self.text_rect(leaf, text, caret))
+    }
+
+    fn laid_out(&mut self, leaf: ElementId, system: &mut TextSystem) -> Option<&TextData> {
+        let text = self.elements.get_mut(leaf)?.kind.text_mut()?;
+        let width = text.wrap_width;
+        text.laid_out(system, width);
+        Some(text)
+    }
+
+    fn edit_hit(
+        &mut self,
+        scope: ElementId,
+        doc: &Document,
+        position: Point,
+        target: Option<ElementId>,
+        system: &mut TextSystem,
+    ) -> Option<Hit> {
+        let gap = |value: f32, low: f32, high: f32| (low - value).max(value - high).max(0.0);
+        let leaves = self.edit_leaves(scope).into_iter();
+        let (_, leaf) = leaves
+            .filter(|(_, visible)| *visible)
+            .map(|(leaf, _)| {
+                let rect = self.window_bounds(leaf);
+                let vertical = gap(position.y, rect.origin.y, rect.max().y);
+                let horizontal = gap(position.x, rect.origin.x, rect.max().x);
+                ((target != Some(leaf), vertical, horizontal), leaf)
+            })
+            .min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(Ordering::Equal))?;
+        let span = self.leaf_span(leaf, doc)?;
+        let local = self.to_local(leaf, position);
+        let text = self.laid_out(leaf, system)?;
+        let (layout, local) = (text.layout.as_ref()?, local - text.offset());
+        let at = |granularity| layout.select_at(local.x, local.y, granularity);
+        let within = |offset: usize| span.start + offset.min(span.len());
+        let ends = |range: Range<usize>| (within(range.start), within(range.end));
+        let caret = at(Granularity::Caret);
+        Some(Hit {
+            offset: within(caret.focus()),
+            upstream: caret.upstream(),
+            word: ends(at(Granularity::Word).range()),
+            line: ends(at(Granularity::Line).range()),
+        })
+    }
+
+    fn hit_line(
+        &mut self,
+        (leaf, span): (ElementId, &Range<usize>),
+        x: f32,
+        y: impl FnOnce(&TextLayout) -> f32,
+        system: &mut TextSystem,
+    ) -> Option<(usize, bool)> {
+        let x = self.to_local(leaf, Point::new(x, 0.0)).x;
+        let text = self.laid_out(leaf, system)?;
+        let layout = text.layout.as_ref()?;
+        let hit = layout.select_at(x - text.offset().x, y(layout), Granularity::Caret);
+        Some((span.start + hit.focus().min(span.len()), hit.upstream()))
+    }
+
+    fn step(
+        &mut self,
+        scope: ElementId,
+        doc: &Document,
+        limit: &Range<usize>,
+        head: usize,
+        movement: Movement,
+        system: &mut TextSystem,
+    ) -> Option<(usize, bool)> {
+        let up = match movement {
+            Movement::Start => return Some((limit.start, false)),
+            Movement::End => return Some((limit.end, false)),
+            movement => movement == Movement::Up,
+        };
+        let (leaf, span) = self.leaf_at(scope, doc, head)?;
+        let upstream = self.scope(scope)?.upstream == Some(head);
+        let local = head - span.start;
+        let text = self.laid_out(leaf, system)?;
+        let layout = text.layout.as_ref()?;
+        let from = layout.caret_at(boundary(&text.content, local), upstream);
+        let moved = layout.move_selection(from, movement, false);
+        let (before, after) = (
+            layout.caret(from, CARET_WIDTH),
+            layout.caret(moved, CARET_WIDTH),
+        );
+        let landed = (span.start + moved.focus().min(span.len()), moved.upstream());
+        match movement {
+            Movement::Left | Movement::WordLeft if local == 0 => {
+                return Some((head.saturating_sub(1).max(limit.start), false));
+            }
+            Movement::Right | Movement::WordRight if local == span.len() => {
+                return Some(((head + 1).min(limit.end), false));
+            }
+            Movement::Up | Movement::Down => {}
+            _ => return Some(landed),
+        }
+        let text = self.elements[leaf].kind.text()?;
+        let x = self.text_rect(leaf, text, before).origin.x;
+        let x = *self.scope_mut(scope)?.goal_x.get_or_insert(x);
+        if (after.y - before.y).abs() > 0.5 {
+            let line = self.hit_line((leaf, &span), x, |_| after.y + 1.0, system);
+            return line.or(Some(landed));
+        }
+        let edge = if up { limit.start } else { limit.end };
+        let next = if up {
+            span.start.checked_sub(1)
+        } else {
+            Some(span.end + 1)
+        };
+        let Some(next) = next.filter(|next| limit.contains(next) || *next == limit.end) else {
+            return Some((edge, false));
+        };
+        let Some((leaf, span)) = self.leaf_at(scope, doc, next) else {
+            return Some((next, false));
+        };
+        let y = |layout: &TextLayout| {
+            let mut tops = layout.line_tops();
+            let top = if up { tops.last() } else { tops.next() };
+            top.unwrap_or(0.0) + 1.0
+        };
+        let line = self.hit_line((leaf, &span), x, y, system);
+        line.or(Some((next, false)))
+    }
+
+    fn sync_edit(&mut self, id: ElementId, bound: &Bound, local: bool) -> Option<Synced> {
+        let scope = self.scope(id)?;
+        let (style, compose) = (scope.mark_style.clone(), scope.compose.clone());
+        let (held, affinity, signal) = (scope.held, scope.upstream, scope.selection_signal);
+        let leaves = self.edit_leaves(id);
+        let (synced, pulls) = bound.read(|model, link| {
+            let (limit, selection) = resolve(model, link, held)?;
+            let upstream = affinity == Some(selection.1);
+            let pull = |(leaf, _): &(ElementId, bool)| {
+                let text = self.elements.get_mut(*leaf)?.kind.text_mut()?;
+                let style = style.as_ref();
+                let pulled = text.pull(model, style, selection, upstream, compose.as_ref());
+                Some((*leaf, pulled))
+            };
+            let pulls: Vec<_> = leaves.iter().filter_map(pull).collect();
+            Some(((model.document().clone(), limit, selection), pulls))
+        })??;
+        let mut changed = false;
+        for (leaf, pulled) in pulls {
+            match pulled {
+                Pulled::Same => continue,
+                Pulled::Paint => self.mark_element(leaf, Dirty::Paint),
+                Pulled::Layout | Pulled::Content => {
+                    self.invalidate_layout(leaf);
+                    self.mark_element(leaf, Dirty::Layout);
+                }
+            }
+            changed |= pulled == Pulled::Content;
+            self.mark_access(leaf);
+        }
+        let (start, selection) = (synced.1.start, synced.2);
+        let scope = self.scope_mut(id)?;
+        scope.held = (selection.0 - start, selection.1 - start);
+        if changed && !local {
+            let composed = scope.compose.is_some();
+            scope.clear_history();
+            if composed {
+                return self.sync_edit(id, bound, true);
+            }
+        }
+        let range = scope.selection_range();
+        if changed {
+            bound.publish(&block_text(&synced.0, bound.link.block));
+            self.mark_access(id);
+            if self.focused == Some(id) {
+                Rc::make_mut(&mut self.clipboard_target);
+            }
+        }
+        if let Some(signal) = signal.filter(|signal| signal.is_alive()) {
+            signal.set_if_changed(range);
+        }
+        Some(synced)
+    }
+
+    fn settle(&mut self, id: ElementId, reveal: bool, system: &mut TextSystem) {
+        let Some(leaf) = self.head_leaf(id) else {
+            return;
+        };
+        let Some(text) = self.elements[leaf].kind.text_mut() else {
+            return;
+        };
+        let width = text.wrap_width;
+        text.laid_out(system, width);
+        if text.scroll_to_caret() {
+            self.mark_access(leaf);
+        }
+        self.mark_element(leaf, Dirty::Paint);
+        if reveal {
+            self.reveal_with(leaf, |tree| tree.caret_rect(id));
+        }
+    }
+
+    fn with_bound(&mut self, id: ElementId, f: impl FnOnce(&mut Self, &mut Bound)) {
+        let Some(mut bound) = self.scope_mut(id).and_then(|scope| scope.bound.take()) else {
+            return;
+        };
+        f(self, &mut bound);
+        if let Some(scope) = self.scope_mut(id) {
+            scope.bound = Some(bound);
+        }
+    }
+
+    pub(crate) fn edit(&mut self, id: ElementId, op: EditOp, system: &mut TextSystem) {
+        self.with_bound(id, |tree, bound| tree.apply(id, bound, op, system));
+    }
+
+    pub(super) fn restore_edit(&mut self, id: ElementId, previous: EditScope, same: bool) {
+        if let Some(scope) = self.scope_mut(id) {
+            scope.restore(previous, same);
+        }
+        self.with_bound(id, |tree, bound| {
+            tree.sync_edit(id, bound, true);
+        });
+    }
+
+    fn apply(&mut self, id: ElementId, bound: &mut Bound, op: EditOp, system: &mut TextSystem) {
+        match &op {
+            EditOp::Paste => {
+                let request = PasteRequest {
+                    element: id,
+                    target: ClipboardTarget(self.clipboard_target.clone()),
+                    media: self.scope(id).is_some_and(|scope| scope.on_paste.is_some()),
+                    queue: self.queue.clone(),
+                };
+                return self.clipboard.read(request);
+            }
+            EditOp::Reset(next) => {
+                bound.write(|model, link| reset(model, link, next));
+            }
+            _ => {}
+        }
+        let Some((doc, limit, (anchor, head))) = self.sync_edit(id, bound, false) else {
+            return;
+        };
+        let range = anchor.min(head)..anchor.max(head);
+        let idle = match &op {
+            EditOp::Sync | EditOp::Reset(_) => true,
+            EditOp::Select(next) => *next == (range.start - limit.start..range.end - limit.start),
+            _ => false,
+        };
+        if idle {
+            return self.settle(id, false, system);
+        }
+        let (time, focused) = (self.time, self.focused == Some(id));
+        let Some(scope) = self.scope_mut(id) else {
+            return;
+        };
+        if time - scope.activity > 1.0 {
+            scope.typing = false;
+        }
+        (scope.activity, scope.caret_hidden) = (time, false);
+        let (multiline, blocks) = (scope.multiline, scope.blocks);
+        let (composing, composed) = (scope.composition.is_some(), scope.compose.is_some());
+        let was_typing = scope.typing;
+        let target = scope.compose.clone().unwrap_or(range.clone());
+        if focused {
+            Rc::make_mut(&mut self.clipboard_target);
+        }
+        let head_leaf = self.leaf_at(id, &doc, head);
+        let base = head_leaf.map_or(limit.clone(), |(_, span)| span);
+        let clip = |at: usize| {
+            let at = at.clamp(limit.start, limit.end);
+            doc.text().clip_offset(at, Bias::Left)
+        };
+        let erase = |range: Range<usize>| {
+            (!range.is_empty()).then(|| EditTransaction::new().replace(range, ""))
+        };
+        let (mut travel, mut change, mut next) = (None, None, None);
+        let (mut upstream, mut vertical, mut pointer) = (false, false, false);
+        match op {
+            EditOp::Sync | EditOp::Reset(_) | EditOp::Paste => {}
+            EditOp::Undo => travel = Some(Travel::Undo),
+            EditOp::Redo => travel = Some(Travel::Redo),
+            EditOp::Compose { text, .. } if text.is_empty() => {
+                travel = composing.then_some(Travel::Cancel);
+            }
+            EditOp::SelectAll => next = Some((limit.start, limit.end)),
+            EditOp::Select(range) => {
+                let at = |local: usize| clip(limit.start.saturating_add(local));
+                next = Some((at(range.start), at(range.end)));
+            }
+            EditOp::SetSelection(selection) => {
+                let at = |local: usize| clip(base.start + local.min(base.len()));
+                next = Some((at(selection.anchor()), at(selection.focus())));
+            }
+            EditOp::Move(Movement::Left, false) if anchor != head => {
+                next = Some((range.start, range.start));
+            }
+            EditOp::Move(Movement::Right, false) if anchor != head => {
+                next = Some((range.end, range.end));
+            }
+            EditOp::Move(movement, extend) => {
+                vertical = matches!(movement, Movement::Up | Movement::Down);
+                let stepped = self.step(id, &doc, &limit, head, movement, system);
+                let to;
+                (to, upstream) = stepped.unwrap_or((head, false));
+                next = Some((if extend { anchor } else { to }, to));
+            }
+            EditOp::Press {
+                position,
+                target,
+                clicks,
+                extend,
+            } => {
+                pointer = true;
+                if let Some(hit) = self.edit_hit(id, &doc, position, target, system) {
+                    let unit = Unit::of(clicks, extend);
+                    let origin = if extend {
+                        (anchor, anchor)
+                    } else {
+                        hit.span(unit)
+                    };
+                    let mut chain = self.chain(id).into_iter().rev();
+                    let scroller = chain.find(|id| self.elements[*id].scroll().is_some());
+                    let drag =
+                        SelectionDrag::new(id, scroller, position, unit, Origin::Edit(origin));
+                    self.selection_drag = Some(drag);
+                    upstream = hit.upstream;
+                    next = Some(drag_range(origin, hit.offset, hit.span(unit)));
+                }
+            }
+            EditOp::Drag => {
+                pointer = true;
+                if let Some(drag) = self.selection_drag
+                    && let Origin::Edit(origin) = drag.origin
+                    && let Some(hit) = self.edit_hit(id, &doc, drag.position, None, system)
+                {
+                    upstream = hit.upstream;
+                    next = Some(drag_range(origin, hit.offset, hit.span(drag.unit)));
+                }
+            }
+            EditOp::Copy | EditOp::Cut if range.is_empty() => {}
+            EditOp::Copy | EditOp::Cut => {
+                if let Ok(slice) = doc.text().slice(range.clone()) {
+                    self.clipboard.write(&slice.to_string());
+                }
+                if matches!(op, EditOp::Cut) {
+                    change = erase(range.clone());
+                }
+            }
+            EditOp::Erase(_) if !range.is_empty() => change = erase(range.clone()),
+            EditOp::Erase(movement) => {
+                let stepped = self.step(id, &doc, &limit, head, movement, system);
+                let to = stepped.map_or(head, |(to, _)| to);
+                change = erase(head.min(to)..head.max(to));
+            }
+            EditOp::Insert(text) => {
+                change = Some(EditTransaction::new().replace(target, sanitize(text, multiline)));
+            }
+            EditOp::PasteText(text) => {
+                change = Some(sanitize(text, multiline))
+                    .filter(|text| !text.is_empty())
+                    .map(|text| EditTransaction::new().replace(range.clone(), text));
+            }
+            EditOp::Compose { text, cursor } => {
+                let text = sanitize(text, multiline);
+                let end = cursor.map_or(text.len(), |(_, end)| boundary(&text, end));
+                let (caret, marked) = (target.start + end, target.start..target.start + text.len());
+                change = Some(
+                    EditTransaction::new()
+                        .replace(target, text)
+                        .mark(marked)
+                        .select(caret, caret),
+                );
+            }
+            EditOp::Transact(transaction) => {
+                change = Some(rebase(transaction, &base, &range, multiline));
+            }
+        }
+        if !vertical && let Some(scope) = self.scope_mut(id) {
+            scope.goal_x = None;
+        }
+        if let Some(travel) = travel {
+            let moved = bound.write(|model, link| match travel {
+                Travel::Undo => model.undo(link.view).is_some(),
+                Travel::Redo => model.redo(link.view).is_some(),
+                Travel::Cancel => model.rollback(link.view).is_some(),
+            });
+            if moved == Some(true) {
+                if let Some(scope) = self.scope_mut(id) {
+                    scope.clear_history();
+                }
+                self.sync_edit(id, bound, false);
+            }
+            return self.settle(id, true, system);
+        }
+        let Some(change) = change else {
+            let wanted = next.unwrap_or((anchor, head));
+            if let Some(scope) = self.scope_mut(id) {
+                scope.typing = false;
+                scope.upstream = upstream.then_some(wanted.1);
+            }
+            bound.write(|model, link| select(model, link.view, wanted));
+            self.sync_edit(id, bound, true);
+            return self.settle(id, !pointer, system);
+        };
+        let typing = !composed && anchor == head && change.types_at(head);
+        let (marking, touches) = (change.marked.is_some(), change.touches());
+        let mode = if (composing && touches) || (typing && was_typing) {
+            HistoryMode::Merge
+        } else {
+            HistoryMode::Separate
+        };
+        let edited = bound
+            .write(|model, link| transact(model, link, &change, mode, (anchor, head), blocks))
+            .flatten();
+        let mut commit = None;
+        if let Some(edited) = edited {
+            if let Some(scope) = self.scope_mut(id) {
+                if edited && marking && !composing {
+                    scope.composition = Some(doc);
+                }
+                if touches {
+                    scope.compose = change.marked.filter(|range| range.start < range.end);
+                    commit = scope.composition.take_if(|_| !marking);
+                }
+            }
+            self.sync_edit(id, bound, true);
+        }
+        if let Some(before) = &commit {
+            let block = bound.link.block;
+            bound.write(|model, link| {
+                let wanted = primary(model, link.view);
+                if block_text(model.document(), block) == block_text(before, block)
+                    && model.rollback(link.view).is_some()
+                    && let Some(wanted) = wanted
+                {
+                    select(model, link.view, wanted);
+                }
+            });
+            self.sync_edit(id, bound, true);
+        }
+        if let Some(scope) = self.scope_mut(id) {
+            scope.typing = typing && commit.is_none();
+            scope.upstream = None;
+        }
+        self.settle(id, true, system);
+    }
+
+    pub(crate) fn press_edit(
+        &mut self,
+        path: &[ElementId],
+        position: Point,
+        clicks: u32,
+        extend: bool,
+        system: &mut TextSystem,
+    ) {
+        let Some(depth) = path.iter().rposition(|id| self.scope(*id).is_some()) else {
+            return;
+        };
+        let scope = path[depth];
+        let claimed = path[depth + 1..].iter().any(|id| {
+            self.elements.get(*id).is_some_and(|element| {
+                element.flags.unselectable
+                    || element.disabled()
+                    || !element.listeners(On::Drag).is_empty()
+                    || !element.listeners(On::Click).is_empty()
+                    || element
+                        .extras()
+                        .is_some_and(|extras| extras.focus.is_some())
+            })
+        });
+        let captured = self.capture.as_ref();
+        if claimed
+            || self.is_disabled(scope)
+            || captured.is_some_and(|path| path.last() != Some(&scope))
+        {
+            return;
+        }
+        let op = EditOp::Press {
+            position,
+            target: path.last().copied(),
+            clicks,
+            extend,
+        };
+        self.edit(scope, op, system);
+    }
+
     pub(crate) fn caret_wake(&self, now: f64) -> Wake {
-        let Some(edit) = self
-            .focused
-            .and_then(|id| self.elements.get(id))
-            .and_then(|element| element.kind.text())
-            .and_then(|text| text.edit.as_ref())
-        else {
+        let Some(scope) = self.focused.and_then(|id| self.scope(id)) else {
             return Wake::Idle;
         };
-        let elapsed = (now - edit.activity).max(0.0);
-        if caret_visible(elapsed) != edit.caret_visible {
+        let elapsed = (now - scope.activity).max(0.0);
+        if caret_visible(elapsed) == scope.caret_hidden {
             return Wake::Now;
         }
         if elapsed >= CARET_IDLE {
             return Wake::Idle;
         }
         let next = (caret_phase(elapsed) + 1) as f64 * CARET_HALF_PERIOD;
-        Wake::At(edit.activity + next.min(CARET_IDLE))
+        Wake::At(scope.activity + next.min(CARET_IDLE))
     }
 
     pub(crate) fn tick_caret(&mut self, now: f64) {
         self.time = now;
         let Some(id) = self.focused else { return };
-        let Some(edit) = self
-            .elements
-            .get_mut(id)
-            .and_then(|element| element.kind.text_mut())
-            .and_then(|text| text.edit.as_mut())
-        else {
+        let Some(scope) = self.scope_mut(id) else {
             return;
         };
-        let visible = caret_visible((now - edit.activity).max(0.0));
-        if edit.caret_visible != visible {
-            edit.caret_visible = visible;
-            self.mark_element(id, Dirty::Paint);
-        }
-    }
-
-    pub(crate) fn edit(&mut self, id: ElementId, op: EditOp, system: &mut TextSystem) {
-        let Some(element) = self.elements.get_mut(id) else {
-            return;
-        };
-        let Some(text) = element.kind.text_mut().filter(|text| text.edit.is_some()) else {
-            return;
-        };
-        if let EditOp::Paste = op {
-            let media = text
-                .edit
-                .as_ref()
-                .is_some_and(|edit| edit.on_paste.is_some());
-            let request = PasteRequest {
-                element: id,
-                target: ClipboardTarget(self.clipboard_target.clone()),
-                media,
-                queue: self.queue.clone(),
-            };
-            self.clipboard.read(request);
-            return;
-        }
-        if let EditOp::Select(range) = &op {
-            let layout = laid_out(
-                &mut text.layout,
-                &text.content,
-                &text.style,
-                text.wrap_width,
-                system,
-            );
-            if text
-                .edit
-                .as_ref()
-                .is_some_and(|edit| edit.current(layout, &text.content).range() == *range)
-            {
-                return;
+        let hidden = !caret_visible((now - scope.activity).max(0.0));
+        if scope.caret_hidden != hidden {
+            scope.caret_hidden = hidden;
+            if let Some(leaf) = self.head_leaf(id) {
+                self.mark_element(leaf, Dirty::Paint);
             }
         }
-        if let Some(edit) = &mut text.edit {
-            if self.time - edit.activity > 1.0 {
-                edit.typing = false;
-            }
-            edit.activity = self.time;
-            edit.caret_visible = true;
-        }
-        if self.focused == Some(id) {
-            Rc::make_mut(&mut self.clipboard_target);
-        }
-        let before = text.content.clone();
-        let previous = text.edit.as_ref().map(|edit| (edit.selection, edit.scroll));
-        apply(text, op, system, &mut *self.clipboard);
-        let moved = previous != text.edit.as_ref().map(|edit| (edit.selection, edit.scroll));
-        let changed = (text.content != before).then(|| text.content.clone());
-        let on_change = text.edit.as_ref().and_then(|edit| edit.on_change.clone());
-        if changed.is_some() {
-            self.invalidate_layout(id);
-        }
-        if changed.is_some() || moved {
-            self.mark_access(id);
-        }
-        self.mark_element(
-            id,
-            if changed.is_some() {
-                Dirty::Layout
-            } else {
-                Dirty::Paint
-            },
-        );
-        if let (Some(content), Some(on_change)) = (changed, on_change) {
-            batch(|| on_change(&content));
-        }
-    }
-
-    fn focused_text(&self) -> Option<&TextData> {
-        self.elements.get(self.focused?)?.kind.text()
     }
 
     pub(crate) fn is_composing(&self) -> bool {
-        self.focused_text()
-            .and_then(|text| text.edit.as_ref())
-            .is_some_and(|edit| edit.composition.is_some())
+        let scope = self.focused.and_then(|id| self.scope(id));
+        scope.is_some_and(|scope| scope.composition.is_some())
     }
 
     pub(crate) fn paste(
@@ -516,10 +1134,7 @@ impl Tree {
         match pasted {
             Pasted::Text(text) => self.edit(id, EditOp::PasteText(text), system),
             Pasted::Media(media) => {
-                let on_paste = self
-                    .focused_text()
-                    .and_then(|text| text.edit.as_ref())
-                    .and_then(|edit| edit.on_paste.clone());
+                let on_paste = self.scope(id).and_then(|scope| scope.on_paste.clone());
                 if let Some(on_paste) = on_paste {
                     batch(|| on_paste(media));
                 }
@@ -536,12 +1151,58 @@ impl Tree {
     }
 
     pub(crate) fn caret_area(&self) -> Option<Rect> {
-        let id = self.focused?;
-        let text = self.elements.get(id)?.kind.text()?;
-        let (edit, layout) = (text.edit.as_ref()?, text.layout.as_ref()?);
-        let caret = layout.caret(edit.current(layout, &text.content), CARET_WIDTH);
-        Some(self.text_rect(id, text, caret))
+        self.caret_rect(self.focused?)
     }
+}
+
+fn peer_carets(model: &Model, span: &Range<usize>) -> Vec<(Shown, Color)> {
+    let doc = model.document();
+    let peers = model.peers().filter_map(|(replica, presence)| {
+        let primary = presence.selection.primary();
+        let ends = (doc.resolve(primary.anchor), doc.resolve(primary.head));
+        Some((
+            Shown::of(span, ends, false)?,
+            peer_color(replica, &presence.metadata),
+        ))
+    });
+    peers.collect()
+}
+
+fn peer_color(replica: ReplicaId, metadata: &Attrs) -> Color {
+    if let Some(AttrValue::Int(rgb)) = metadata.get("color") {
+        return Color::rgb(u32::try_from(*rgb).unwrap_or_default());
+    }
+    let index = usize::try_from(replica.raw()).unwrap_or_default() % PEER_COLORS.len();
+    Color::rgb(PEER_COLORS[index])
+}
+
+fn mark_spans(doc: &Document, span: &Range<usize>, style: Option<&MarkStyle>) -> Spans {
+    let marks = doc.marks(span.clone()).into_iter();
+    let styled = marks.filter_map(|ranged| {
+        let (spec, attrs) = (doc.schema().mark(ranged.value.kind)?, &ranged.value.attrs);
+        let style = style.map_or_else(|| default_mark_style(spec), |style| style(spec, attrs));
+        Some((ranged.range, style?))
+    });
+    styled.collect()
+}
+
+fn default_mark_style(spec: &MarkSpec) -> Option<SpanStyle> {
+    let style = match spec.name() {
+        "bold" | "strong" => SpanStyle {
+            weight: Some(700.0),
+            ..SpanStyle::default()
+        },
+        "italic" | "em" | "emphasis" => SpanStyle {
+            italic: Some(true),
+            ..SpanStyle::default()
+        },
+        "strike" | "strikethrough" => SpanStyle {
+            strikethrough: Some(true),
+            ..SpanStyle::default()
+        },
+        _ => return None,
+    };
+    Some(style)
 }
 
 fn caret_phase(elapsed: f64) -> u64 {

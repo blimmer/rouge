@@ -47,6 +47,7 @@ mod selection;
 mod surfaces;
 
 pub(crate) use content::TextData;
+pub(crate) use edit::EditScope;
 pub use editor::{ContentType, EditTransaction, Editor, EditorId, EnterKey, InputHints};
 pub(crate) use events::{ActionHandler, Event, Listeners, On, emit};
 pub(crate) use focus::FocusSpec;
@@ -170,6 +171,7 @@ pub(crate) struct Extras {
     pub focus_extension: Option<Signal<Rect>>,
     pub paint_region: Option<Signal<PaintRegion>>,
     pub selection: Option<Box<SelectionScope>>,
+    pub edit_scope: Option<Box<EditScope>>,
     pub select_row: Option<Memo<usize>>,
     pub row_source: Option<RowSource>,
     pub access: Option<Box<Semantics>>,
@@ -263,6 +265,14 @@ struct Element {
 impl Element {
     fn extras(&self) -> Option<&Extras> {
         self.extras.as_deref()
+    }
+
+    pub(super) fn edit_scope(&self) -> Option<&EditScope> {
+        self.extras()?.edit_scope.as_deref()
+    }
+
+    pub(super) fn edit_scope_mut(&mut self) -> Option<&mut EditScope> {
+        self.extras.as_deref_mut()?.edit_scope.as_deref_mut()
     }
 
     fn layer(&self, slot: Slot) -> Option<&LayerState> {
@@ -565,15 +575,17 @@ impl Tree {
             layer
         });
         let observer = observer.flatten();
-        let selection = spec.kind.text().and_then(|text| text.edit.as_ref());
         let watched = observer.is_some()
             || extras.is_some_and(|extras| {
                 extras.size_observer.is_some()
                     || extras.bounds_observer.is_some()
                     || extras.paint_region.is_some()
                     || extras.selection.is_some()
-            })
-            || selection.is_some_and(|edit| edit.selection_signal.is_some());
+                    || extras
+                        .edit_scope
+                        .as_ref()
+                        .is_some_and(|scope| scope.selection_signal.is_some())
+            });
         let handle = extras
             .and_then(|extras| extras.focus)
             .and_then(|focus| focus.handle);

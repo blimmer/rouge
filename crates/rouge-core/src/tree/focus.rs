@@ -1,13 +1,14 @@
-use super::edit::EditState;
+use super::edit::EditScope;
 use super::events::{Event, Listener, On};
 use super::{Element, ElementId, Interaction, Tree};
 use crate::event::FocusEvent;
 use crate::style::Dirty;
 use crate::window::{Sent, WindowCommand};
 use rouge_reactive::{Signal, batch};
+use rouge_render::Point;
 use std::rc::Rc;
 
-pub(super) type ReplacedFocus = (u64, Option<(String, Box<EditState>)>);
+pub(super) type ReplacedFocus = (u64, Option<(String, Point, Box<EditScope>)>);
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct FocusSpec {
@@ -73,10 +74,10 @@ impl Tree {
                     .focus()
                     .and_then(|focus| focus.handle)
                     .map(|(_, focused)| focused);
-                let editable = element.kind.text().is_some_and(|text| text.edit.is_some());
                 calls.push((handlers, handle, on));
-                if editable {
-                    self.mark_element(id.unwrap_or_default(), Dirty::Paint);
+                let leaves = id.map_or_default(|id| self.edit_leaves(id));
+                for (leaf, _) in leaves {
+                    self.mark_element(leaf, Dirty::Paint);
                 }
             }
         }
@@ -85,10 +86,9 @@ impl Tree {
             self.set_interaction(id, Interaction::FocusVisible, false);
         }
         if let Some(id) = target {
-            let edit = self.elements[id].kind.text_mut();
-            if let Some(edit) = edit.and_then(|text| text.edit.as_mut()) {
-                edit.activity = self.time;
-                edit.caret_visible = true;
+            if let Some(scope) = self.elements[id].edit_scope_mut() {
+                scope.activity = self.time;
+                scope.caret_hidden = false;
             }
             self.set_interaction(id, Interaction::Focus, true);
             self.set_interaction(id, Interaction::FocusVisible, visible);
@@ -188,11 +188,14 @@ impl Tree {
         };
         let element = &mut self.elements[focused];
         if let Some((handle, _)) = element.focus().and_then(|focus| focus.handle) {
-            let state = element
-                .kind
-                .text_mut()
-                .and_then(|text| text.edit.take().map(|edit| (text.content.clone(), edit)));
-            self.replaced_focus = Some((handle, state));
+            let text = element.kind.text();
+            let content = text.map_or_else(String::new, |text| text.content.clone());
+            let scroll = text.map_or(Point::ZERO, |text| text.inset - text.offset());
+            let scope = element
+                .extras
+                .as_deref_mut()
+                .and_then(|e| e.edit_scope.take());
+            self.replaced_focus = Some((handle, scope.map(|scope| (content, scroll, scope))));
         }
     }
 
@@ -230,14 +233,14 @@ impl Tree {
         else {
             return;
         };
-        let text = self
-            .elements
-            .get_mut(new)
-            .and_then(|element| element.kind.text_mut());
-        if let (Some((content, old)), Some(text)) = (edit, text)
-            && let Some(edit) = &mut text.edit
-        {
-            edit.restore(*old, content == text.content);
+        if let Some((content, scroll, old)) = edit {
+            let element = &mut self.elements[new];
+            let text = element.kind.text_mut();
+            let same = text.as_ref().is_none_or(|text| text.content == content);
+            if let Some(leaf) = text.and_then(|text| text.edit.as_mut()) {
+                leaf.scroll = scroll;
+            }
+            self.restore_edit(new, *old, same);
         }
         self.set_focus(Some(new), self.focus_visible);
     }

@@ -321,11 +321,10 @@ impl Tree {
                 }
             }
         }
-        let edit = element.kind.text().and_then(|text| text.edit.as_ref());
-        if let Some(edit) = edit
-            && let Some(observer) = edit.selection_signal.filter(|o| o.is_alive())
+        if let Some(scope) = element.edit_scope()
+            && let Some(observer) = scope.selection_signal.filter(|o| o.is_alive())
         {
-            observer.set_if_changed(edit.selection.range());
+            observer.set_if_changed(scope.selection_range());
         }
         self.publish_scroll(id);
     }
