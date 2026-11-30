@@ -146,15 +146,16 @@ impl Room {
 
     pub fn settle(&self) {
         for _ in 0..MAX_ROUNDS {
-            let wait = self.network.with(|network| {
-                network
-                    .next_delivery()
-                    .map(|at| at.saturating_sub(network.now()))
+            let advanced = untrack(|| {
+                let advanced = self.network.update(LocalNetwork::advance_to_next_delivery);
+                if advanced {
+                    self.deliver();
+                }
+                advanced
             });
-            let Some(wait) = wait else {
+            if !advanced {
                 return;
-            };
-            self.advance(wait);
+            }
         }
     }
 
@@ -174,7 +175,7 @@ impl Room {
             }
             let session = member.session;
             member.editor.try_update(|model| {
-                session.with(|session| {
+                session.update(|session| {
                     for message in inbox {
                         session.receive(model, message);
                     }

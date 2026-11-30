@@ -67,7 +67,7 @@ impl Document {
         doc
     }
 
-    fn empty(replica: ReplicaId, schema: Arc<Schema>) -> Self {
+    pub fn empty(replica: ReplicaId, schema: Arc<Schema>) -> Self {
         Self {
             schema,
             replica,

@@ -1,4 +1,5 @@
-use crate::support::{Kinds, Scene, TestResult, outline};
+use crate::support::{Kinds, TestResult, block, outline};
+use rouge_editor::testing::Peer;
 use rouge_editor::{
     Atom, Attrs, BlockId, Document, EditError, Mark, Node, Point, ReplicaId, Utf16Point,
 };
@@ -71,9 +72,9 @@ fn schemas_reject_text_in_textless_kinds_bad_attrs_and_disallowed_marks() -> Tes
         Some(EditError::InvalidRange)
     );
 
-    let mut scene = Scene::document(kinds.document([divider, kinds.paragraph("p")])?).build()?;
+    let mut scene = Peer::builder(kinds.document([divider, kinds.paragraph("p")])?).build()?;
     assert_eq!(scene.insert(0, "x").err(), Some(invalid));
-    assert_eq!(scene.outline(), ["divider:", "paragraph:p"]);
+    assert_eq!(outline(scene.doc()), ["divider:", "paragraph:p"]);
     Ok(())
 }
 
@@ -81,8 +82,8 @@ fn schemas_reject_text_in_textless_kinds_bad_attrs_and_disallowed_marks() -> Tes
 fn marks_a_kind_disallows_are_hidden_when_read_but_kept_in_the_document() -> TestResult {
     let kinds = Kinds::new()?;
     let doc = kinds.document([kinds.paragraph("bold text"), kinds.paragraph("plain")])?;
-    let mut scene = Scene::document(doc).build()?;
-    let (first, second) = (scene.block(0)?, scene.block(1)?);
+    let mut scene = Peer::builder(doc).build()?;
+    let (first, second) = (block(scene.doc(), 0)?, block(scene.doc(), 1)?);
     scene.edit(|tx| tx.add_mark(0..12, Mark::new(kinds.bold)))?;
     assert_eq!(ranges(&scene, first)?, [(0, 9)]);
     assert_eq!(ranges(&scene, second)?, [(0, 2)]);
@@ -103,10 +104,10 @@ fn depth_never_jumps_more_than_one_level_below_the_block_above() -> TestResult {
     let doc = kinds.document([kinds
         .item("a")
         .child(kinds.item("b").child(kinds.item("c")))])?;
-    let mut scene = Scene::document(doc).build()?;
-    let middle = scene.block(1)?;
+    let mut scene = Peer::builder(doc).build()?;
+    let middle = block(scene.doc(), 1)?;
     scene.edit(|tx| tx.join(middle))?;
-    assert_eq!(scene.outline(), ["item:ab", "  item:c"]);
+    assert_eq!(outline(scene.doc()), ["item:ab", "  item:c"]);
     Ok(())
 }
 
@@ -127,13 +128,13 @@ fn slices_copy_kinds_marks_and_atoms_between_documents() -> TestResult {
     assert_eq!(slice.nodes()[0].content(), "world");
 
     let target = kinds.document([kinds.paragraph("[]")])?;
-    let mut scene = Scene::document(target).build()?;
+    let mut scene = Peer::builder(target).build()?;
     scene.edit(|tx| tx.paste(1..1, &slice))?;
     assert_eq!(
-        scene.outline(),
+        outline(scene.doc()),
         ["paragraph:[world", "heading:Title\u{fffc}]"]
     );
-    assert_eq!(ranges(&scene, scene.block(0)?)?, [(1, 6)]);
+    assert_eq!(ranges(&scene, block(scene.doc(), 0)?)?, [(1, 6)]);
     let atoms = scene.doc().block_at(1).ok_or("heading")?.atoms();
     assert_eq!(atoms.len(), 1);
     assert_eq!(
@@ -143,7 +144,7 @@ fn slices_copy_kinds_marks_and_atoms_between_documents() -> TestResult {
     Ok(())
 }
 
-fn ranges(scene: &Scene, block: BlockId) -> Result<Vec<(usize, usize)>, EditError> {
+fn ranges(scene: &Peer, block: BlockId) -> Result<Vec<(usize, usize)>, EditError> {
     let marks = scene.doc().block(block)?.marks();
     Ok(marks
         .into_iter()

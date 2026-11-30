@@ -74,6 +74,26 @@ fn leaving_clears_a_members_presence_for_everyone_else() {
     assert_eq!(network.receive(GRACE), vec![presence(ADA, None)]);
 }
 
+#[test]
+fn dropping_a_members_mail_loses_what_it_had_queued_in_both_directions() {
+    let mut network = Network::builder().members([ADA, GRACE, LINUS]).build();
+    network.send(ops(GRACE));
+    network.set_online(ADA, false);
+    network.send(ops(ADA));
+    assert_eq!(network.in_flight(ADA), 2);
+
+    network.drop_in_flight(ADA);
+    network.set_online(ADA, true);
+
+    assert_eq!(network.in_flight(ADA), 0);
+    assert_eq!(network.receive(ADA), Vec::new());
+    assert_eq!(network.receive(GRACE), vec![presence(ADA, None)]);
+    assert_eq!(
+        network.receive(LINUS),
+        vec![ops(GRACE), presence(ADA, None)]
+    );
+}
+
 struct Network;
 
 impl Network {

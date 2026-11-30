@@ -2,9 +2,14 @@ use crate::editor::{Editor, Update};
 use crate::id::{OpId, ReplicaId, Version};
 use crate::sync::{PeerPresence, SyncBatch, SyncError};
 use serde::{Deserialize, Serialize};
+use std::mem::take;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Message {
+    Sync {
+        from: ReplicaId,
+        version: Version,
+    },
     Ops {
         from: ReplicaId,
         batch: SyncBatch,
@@ -18,7 +23,7 @@ pub enum Message {
 impl Message {
     pub fn from(&self) -> ReplicaId {
         match self {
-            Self::Ops { from, .. } | Self::Presence { from, .. } => *from,
+            Self::Sync { from, .. } | Self::Ops { from, .. } | Self::Presence { from, .. } => *from,
         }
     }
 
@@ -36,6 +41,9 @@ pub struct Session {
     replica: ReplicaId,
     sent: u64,
     presence: Option<PeerPresence>,
+    sync: bool,
+    announce: bool,
+    replies: Vec<Message>,
 }
 
 impl Session {
@@ -45,6 +53,9 @@ impl Session {
             replica,
             sent: editor.version().get(replica),
             presence: None,
+            sync: true,
+            announce: false,
+            replies: Vec::new(),
         }
     }
 
@@ -52,8 +63,18 @@ impl Session {
         self.replica
     }
 
+    pub fn resync(&mut self) {
+        self.sync = true;
+    }
+
     pub fn outgoing(&mut self, editor: &Editor, presence: Option<PeerPresence>) -> Vec<Message> {
-        let mut messages = Vec::new();
+        let mut messages = take(&mut self.replies);
+        if take(&mut self.sync) {
+            messages.push(Message::Sync {
+                from: self.replica,
+                version: editor.version().clone(),
+            });
+        }
         let local = editor.version().get(self.replica);
         if local > self.sent {
             let mut since = Version::new();
@@ -71,7 +92,8 @@ impl Session {
                 batch: editor.document().ops_since(&since),
             });
         }
-        if presence != self.presence {
+        let announce = take(&mut self.announce) && presence.is_some();
+        if announce || presence != self.presence {
             self.presence.clone_from(&presence);
             messages.push(Message::Presence {
                 from: self.replica,
@@ -81,8 +103,20 @@ impl Session {
         messages
     }
 
-    pub fn receive(&self, editor: &mut Editor, message: Message) -> Option<Update> {
+    pub fn receive(&mut self, editor: &mut Editor, message: Message) -> Option<Update> {
         match message {
+            Message::Sync { from, version } if from != self.replica => {
+                let batch = editor.document().ops_since(&version);
+                if !batch.is_empty() {
+                    self.replies.push(Message::Ops {
+                        from: self.replica,
+                        batch,
+                    });
+                }
+                self.sync |= !editor.version().dominates(&version);
+                self.announce = true;
+                None
+            }
             Message::Ops { from, batch } if from != self.replica => {
                 Some(editor.apply_remote(batch))
             }
@@ -90,7 +124,7 @@ impl Session {
                 editor.set_peer_presence(from, presence);
                 None
             }
-            Message::Ops { .. } | Message::Presence { .. } => None,
+            _ => None,
         }
     }
 }

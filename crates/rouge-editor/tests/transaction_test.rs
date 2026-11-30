@@ -1,4 +1,5 @@
-use crate::support::{Kinds, Scene, TestResult};
+use crate::support::{Kinds, TestResult, block, outline, source};
+use rouge_editor::testing::Peer;
 use rouge_editor::{
     Atom, Attrs, BlockId, Document, EditError, HistoryMode, Node, Place, Point, Selection,
     Utf16Point,
@@ -6,7 +7,7 @@ use rouge_editor::{
 
 #[test]
 fn replacements_accept_offsets_points_and_utf16_points() -> TestResult {
-    let mut scene = Scene::source("a🦀\nsecond").build()?;
+    let mut scene = Peer::builder(source("a🦀\nsecond")).build()?;
     scene.edit(|tx| tx.replace(Utf16Point::new(0, 1)..Utf16Point::new(0, 3), "b"))?;
     scene.edit(|tx| tx.replace(Point::new(1, 0)..Point::new(1, 6), "2nd"))?;
     scene.edit(|tx| tx.replace(0..0, ">"))?;
@@ -25,7 +26,7 @@ fn replacements_accept_offsets_points_and_utf16_points() -> TestResult {
 
 #[test]
 fn a_failing_step_or_selection_rolls_back_the_whole_edit() -> TestResult {
-    let mut scene = Scene::source("hello").build()?;
+    let mut scene = Peer::builder(source("hello")).build()?;
     let before = scene.doc().clone();
     let late = scene.edit(|tx| {
         tx.replace(0..0, "typed ")?;
@@ -47,10 +48,10 @@ fn a_failing_step_or_selection_rolls_back_the_whole_edit() -> TestResult {
 fn split_uses_the_schema_target_and_join_restores_on_undo() -> TestResult {
     let kinds = Kinds::new()?;
     let heading = Node::new(kinds.heading).text("Title body").attr("level", 3);
-    let mut scene = Scene::document(kinds.document([heading, kinds.item("item")])?).build()?;
+    let mut scene = Peer::builder(kinds.document([heading, kinds.item("item")])?).build()?;
     scene.edit(|tx| tx.split(5).map(|_| ()))?;
     assert_eq!(
-        scene.outline(),
+        outline(scene.doc()),
         ["heading:Title", "paragraph: body", "item:item"]
     );
     assert_eq!(
@@ -64,11 +65,11 @@ fn split_uses_the_schema_target_and_join_restores_on_undo() -> TestResult {
     );
 
     scene.edit(|tx| tx.split(scene_end(tx.doc())).map(|_| ()))?;
-    assert_eq!(scene.outline()[2..], ["item:item", "item:"]);
+    assert_eq!(outline(scene.doc())[2..], ["item:item", "item:"]);
 
-    let body = scene.block(1)?;
+    let body = block(scene.doc(), 1)?;
     scene.edit(|tx| tx.join(body))?;
-    assert_eq!(scene.outline()[0], "heading:Title body");
+    assert_eq!(outline(scene.doc())[0], "heading:Title body");
     assert_eq!(
         scene.edit(|tx| tx.join(BlockId::FIRST)).err(),
         Some(EditError::InvalidStructure)
@@ -77,7 +78,7 @@ fn split_uses_the_schema_target_and_join_restores_on_undo() -> TestResult {
     scene.undo();
     scene.undo();
     scene.undo();
-    assert_eq!(scene.outline(), ["heading:Title body", "item:item"]);
+    assert_eq!(outline(scene.doc()), ["heading:Title body", "item:item"]);
     Ok(())
 }
 
@@ -85,8 +86,8 @@ fn split_uses_the_schema_target_and_join_restores_on_undo() -> TestResult {
 fn inserted_removed_and_moved_blocks_keep_their_subtrees_together() -> TestResult {
     let kinds = Kinds::new()?;
     let doc = kinds.document([kinds.item("a").child(kinds.item("a1")), kinds.item("b")])?;
-    let mut scene = Scene::document(doc).build()?;
-    let (a, b) = (scene.block(0)?, scene.block(2)?);
+    let mut scene = Peer::builder(doc).build()?;
+    let (a, b) = (block(scene.doc(), 0)?, block(scene.doc(), 2)?);
 
     scene.edit(|tx| tx.insert_block(kinds.item("a2"), Place::In(a)).map(|_| ()))?;
     scene.edit(|tx| {
@@ -98,7 +99,7 @@ fn inserted_removed_and_moved_blocks_keep_their_subtrees_together() -> TestResul
             .map(|_| ())
     })?;
     assert_eq!(
-        scene.outline(),
+        outline(scene.doc()),
         [
             "paragraph:top",
             "item:a",
@@ -109,10 +110,10 @@ fn inserted_removed_and_moved_blocks_keep_their_subtrees_together() -> TestResul
         ]
     );
 
-    let a = scene.block(1)?;
+    let a = block(scene.doc(), 1)?;
     scene.edit(|tx| tx.move_block(a, Place::After(b)).map(|_| ()))?;
     assert_eq!(
-        scene.outline(),
+        outline(scene.doc()),
         [
             "paragraph:top",
             "item:b",
@@ -122,8 +123,8 @@ fn inserted_removed_and_moved_blocks_keep_their_subtrees_together() -> TestResul
             "paragraph:end"
         ]
     );
-    let inside = scene.block(3)?;
-    let a = scene.block(2)?;
+    let inside = block(scene.doc(), 3)?;
+    let a = block(scene.doc(), 2)?;
     assert_eq!(
         scene
             .edit(|tx| tx.move_block(a, Place::In(inside)).map(|_| ()))
@@ -133,22 +134,22 @@ fn inserted_removed_and_moved_blocks_keep_their_subtrees_together() -> TestResul
 
     scene.edit(|tx| tx.remove_block(a))?;
     assert_eq!(
-        scene.outline(),
+        outline(scene.doc()),
         ["paragraph:top", "item:b", "paragraph:end"]
     );
     scene.edit(|tx| tx.remove_block(BlockId::FIRST))?;
-    assert_eq!(scene.outline(), ["item:b", "paragraph:end"]);
+    assert_eq!(outline(scene.doc()), ["item:b", "paragraph:end"]);
 
     for _ in 0..6 {
         scene.undo();
     }
-    assert_eq!(scene.outline(), ["item:a", "  item:a1", "item:b"]);
+    assert_eq!(outline(scene.doc()), ["item:a", "  item:a1", "item:b"]);
     Ok(())
 }
 
 #[test]
 fn the_only_block_cannot_be_removed() -> TestResult {
-    let mut scene = Scene::source("alone").build()?;
+    let mut scene = Peer::builder(source("alone")).build()?;
     let removed = scene.edit(|tx| tx.remove_block(BlockId::FIRST));
     assert_eq!(removed.err(), Some(EditError::InvalidStructure));
     Ok(())
@@ -157,9 +158,9 @@ fn the_only_block_cannot_be_removed() -> TestResult {
 #[test]
 fn retyping_and_attrs_enforce_the_schema_and_undo_cleanly() -> TestResult {
     let kinds = Kinds::new()?;
-    let mut scene = Scene::document(kinds.document([kinds.paragraph("text")])?).build()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("text")])?).build()?;
     let block = BlockId::FIRST;
-    let level = |scene: &Scene| {
+    let level = |scene: &Peer| {
         scene
             .doc()
             .block_at(0)
@@ -167,14 +168,14 @@ fn retyping_and_attrs_enforce_the_schema_and_undo_cleanly() -> TestResult {
     };
 
     scene.edit(|tx| tx.retype(block, kinds.heading, Attrs::new().with("level", 2)))?;
-    assert_eq!(scene.outline(), ["heading:text"]);
+    assert_eq!(outline(scene.doc()), ["heading:text"]);
     scene.edit(|tx| tx.set_attr(block, "level", Some(4.into())))?;
     assert_eq!(level(&scene), Some(4.into()));
     let bad = scene.edit(|tx| tx.set_attr(block, "level", Some("big".into())));
     assert_eq!(bad.err(), Some(EditError::InvalidStructure));
     scene.edit(|tx| tx.set_depth(block, 3))?;
     assert_eq!(
-        scene.outline(),
+        outline(scene.doc()),
         ["heading:text"],
         "the first block has nothing to nest under"
     );
@@ -186,14 +187,14 @@ fn retyping_and_attrs_enforce_the_schema_and_undo_cleanly() -> TestResult {
     scene.undo();
     assert_eq!(level(&scene), Some(2.into()));
     scene.undo();
-    assert_eq!(scene.outline(), ["paragraph:text"]);
+    assert_eq!(outline(scene.doc()), ["paragraph:text"]);
     Ok(())
 }
 
 #[test]
 fn atoms_are_one_character_with_typed_attrs() -> TestResult {
     let kinds = Kinds::new()?;
-    let mut scene = Scene::document(kinds.document([kinds.paragraph("hi ")])?).build()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("hi ")])?).build()?;
     let user = Attrs::new().with("user", "grace");
     scene.edit(|tx| {
         tx.insert_atom(3, Atom::new(kinds.mention).with_attrs(user.clone()))
@@ -218,7 +219,7 @@ fn atoms_are_one_character_with_typed_attrs() -> TestResult {
 
 #[test]
 fn history_modes_group_and_skip_changes() -> TestResult {
-    let mut scene = Scene::source("").build()?;
+    let mut scene = Peer::builder(source("")).build()?;
     for (at, text) in [(0, "a"), (1, "b"), (2, "c")] {
         scene.edit(|tx| {
             tx.history(HistoryMode::Merge);
@@ -239,9 +240,9 @@ fn history_modes_group_and_skip_changes() -> TestResult {
 fn replacing_across_a_textless_block_into_a_paragraph_reshapes_the_result() -> TestResult {
     let kinds = Kinds::new()?;
     let doc = kinds.document([Node::new(kinds.divider), kinds.paragraph("hello")])?;
-    let mut scene = Scene::document(doc).build()?;
+    let mut scene = Peer::builder(doc).build()?;
     scene.edit(|tx| tx.replace(0..4, "yo"))?;
-    assert_eq!(scene.outline(), ["paragraph:yolo"]);
+    assert_eq!(outline(scene.doc()), ["paragraph:yolo"]);
     Ok(())
 }
 

@@ -1,4 +1,5 @@
-use crate::support::{Cluster, Kinds, Rng, Scene, TestResult, describe};
+use crate::support::{Kinds, Rng, TestResult, converged, describe, outline};
+use rouge_editor::testing::{Cluster, Peer};
 use rouge_editor::{
     Attrs, Bias, BlockId, Document, Editor, Mark, OpId, Place, ReplicaId, SyncBatch, Update,
     Version,
@@ -8,7 +9,7 @@ use rouge_editor::{
 fn concurrent_edits_converge_under_any_delivery_order_and_duplicates() -> TestResult {
     let kinds = Kinds::new()?;
     let base = kinds.document([kinds.paragraph("shared text")])?;
-    let mut cluster = Cluster::new(&base, 3)?;
+    let mut cluster = Cluster::builder(&base).forks(2).build()?;
     cluster.peers[0].insert(6, " rich")?;
     cluster.peers[0].edit(|tx| tx.add_mark(0..6, Mark::new(kinds.bold)))?;
     cluster.peers[1].edit(|tx| tx.replace(0..6, "common"))?;
@@ -50,7 +51,9 @@ fn splitting_a_marked_block_keeps_a_peers_typing_anchor_and_marks_in_the_tail() 
     let paragraph = kinds
         .paragraph("Hello world")
         .mark(6..11, Mark::new(kinds.bold));
-    let mut cluster = Cluster::new(&kinds.document([paragraph])?, 2)?;
+    let mut cluster = Cluster::builder(&kinds.document([paragraph])?)
+        .forks(1)
+        .build()?;
     let inside = cluster.peers[1].doc().anchor_at(8, Bias::Left)?;
 
     cluster.peers[0].edit(|tx| tx.split(5).map(|_| ()))?;
@@ -58,7 +61,10 @@ fn splitting_a_marked_block_keeps_a_peers_typing_anchor_and_marks_in_the_tail() 
     cluster.settle();
 
     for peer in &cluster.peers {
-        assert_eq!(peer.outline(), ["paragraph:Hello", "paragraph: world!"]);
+        assert_eq!(
+            outline(peer.doc()),
+            ["paragraph:Hello", "paragraph: world!"]
+        );
         let tail = peer.doc().block_at(1).ok_or("tail")?;
         assert_eq!(peer.doc().resolve(inside), tail.range().start + 3);
         let marks = tail.marks();
@@ -67,7 +73,7 @@ fn splitting_a_marked_block_keeps_a_peers_typing_anchor_and_marks_in_the_tail() 
 
     cluster.peers[0].undo();
     cluster.settle();
-    assert_eq!(cluster.peers[1].outline(), ["paragraph:Hello world!"]);
+    assert_eq!(outline(cluster.peers[1].doc()), ["paragraph:Hello world!"]);
     assert_eq!(cluster.peers[1].doc().resolve(inside), 8);
 
     let snapshot = cluster.peers[1].doc().ops_since(&Version::new()).encode();
@@ -80,7 +86,9 @@ fn splitting_a_marked_block_keeps_a_peers_typing_anchor_and_marks_in_the_tail() 
 
 #[test]
 fn operations_from_one_replica_wait_for_their_predecessors() -> TestResult {
-    let mut cluster = Cluster::new(&Document::source(ReplicaId::new(1), "a"), 2)?;
+    let mut cluster = Cluster::builder(&Document::source(ReplicaId::new(1), "a"))
+        .forks(1)
+        .build()?;
     let start = cluster.peers[0].editor.version().clone();
     cluster.peers[0].insert(1, "b")?;
     cluster.peers[0].insert(2, "c")?;
@@ -107,7 +115,9 @@ fn operations_from_one_replica_wait_for_their_predecessors() -> TestResult {
 
 #[test]
 fn edits_since_is_exact_across_deletes_undos_and_remote_edits() -> TestResult {
-    let mut cluster = Cluster::new(&Document::source(ReplicaId::new(1), "0123456789"), 2)?;
+    let mut cluster = Cluster::builder(&Document::source(ReplicaId::new(1), "0123456789"))
+        .forks(1)
+        .build()?;
     let before = cluster.peers[0].doc().clone();
 
     cluster.peers[0].edit(|tx| tx.replace(2..4, ""))?;
@@ -141,7 +151,7 @@ fn randomized_three_peer_editing_always_converges() -> TestResult {
 fn converge(seed: u64) -> TestResult {
     let kinds = Kinds::new()?;
     let base = kinds.document([kinds.paragraph("alpha beta"), kinds.item("gamma")])?;
-    let mut cluster = Cluster::new(&base, 3)?;
+    let mut cluster = Cluster::builder(&base).forks(2).build()?;
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     for _ in 0..120 {
         let peer = rng.below(3);
@@ -156,12 +166,12 @@ fn converge(seed: u64) -> TestResult {
         }
     }
     cluster.settle();
-    let state = cluster.converged();
+    let state = converged(&cluster);
     assert!(state.is_some(), "seed {seed} diverged");
     Ok(())
 }
 
-fn act(scene: &mut Scene, kinds: &Kinds, rng: &mut Rng) -> TestResult {
+fn act(scene: &mut Peer, kinds: &Kinds, rng: &mut Rng) -> TestResult {
     let text = scene.text();
     let mut cuts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
     cuts.push(text.len());
@@ -172,8 +182,9 @@ fn act(scene: &mut Scene, kinds: &Kinds, rng: &mut Rng) -> TestResult {
         .copied()
         .rfind(|cut| *cut <= end)
         .unwrap_or(start);
-    let block = scene.block(rng.below(scene.doc().block_count()))?;
-    let other = scene.block(rng.below(scene.doc().block_count()))?;
+    let count = scene.doc().block_count();
+    let block = scene.doc().block_at(rng.below(count)).ok_or("block")?.id();
+    let other = scene.doc().block_at(rng.below(count)).ok_or("block")?.id();
     let mark = [kinds.bold, kinds.italic, kinds.link, kinds.inline_code][rng.below(4)];
     let kind = [kinds.paragraph, kinds.heading, kinds.item, kinds.code][rng.below(4)];
     let words = ["x", "yz", "é", "🦀", "\n", " w ", "a\nb"];

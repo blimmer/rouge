@@ -1,9 +1,10 @@
-use crate::support::{Scene, TestResult};
+use crate::support::{TestResult, source};
+use rouge_editor::testing::Peer;
 use rouge_editor::{EditError, Selection, SelectionGoal, SelectionRange};
 
 #[test]
 fn overlapping_ranges_merge_and_keep_the_primary_direction_and_goal() -> TestResult {
-    let mut scene = Scene::source("0123456789").build()?;
+    let mut scene = Peer::builder(source("0123456789")).build()?;
     let reversed = SelectionRange::new(6, 3).with_goal(SelectionGoal::Column(4));
     let ranges = [
         SelectionRange::new(8, 9),
@@ -26,7 +27,7 @@ fn overlapping_ranges_merge_and_keep_the_primary_direction_and_goal() -> TestRes
 
 #[test]
 fn selections_must_have_a_primary_range_on_character_boundaries() -> TestResult {
-    let mut scene = Scene::source("a🦀").build()?;
+    let mut scene = Peer::builder(source("a🦀")).build()?;
     let empty = Selection::<usize>::new([], 0);
     assert_eq!(empty.err(), Some(EditError::InvalidSelection));
     let missing = Selection::new([SelectionRange::caret(0)], 1);
@@ -43,7 +44,7 @@ fn selections_must_have_a_primary_range_on_character_boundaries() -> TestResult 
 
 #[test]
 fn detached_views_are_unknown() -> TestResult {
-    let mut scene = Scene::source("text").build()?;
+    let mut scene = Peer::builder(source("text")).build()?;
     scene.editor.detach(scene.view);
     assert_eq!(scene.caret().err(), Some(EditError::UnknownView));
     assert_eq!(scene.insert(0, "x").err(), Some(EditError::UnknownView));

@@ -1,4 +1,5 @@
-use crate::support::{Cluster, Kinds, Scene, TestResult};
+use crate::support::{Kinds, TestResult, block, converged, source};
+use rouge_editor::testing::{Cluster, Peer};
 use rouge_editor::{
     Bias, BlockChange, BlockId, Edit, EditError, Filter, HistoryMode, Mark, Origin, Selection,
     SelectionRange, Transaction,
@@ -6,7 +7,7 @@ use rouge_editor::{
 
 #[test]
 fn merged_typing_undoes_as_one_group_until_the_group_is_sealed() -> TestResult {
-    let mut scene = Scene::source("").build()?;
+    let mut scene = Peer::builder(source("")).build()?;
     typed(&mut scene, "ab", HistoryMode::Merge)?;
     scene.editor.seal_history();
     typed(&mut scene, "cd", HistoryMode::Merge)?;
@@ -28,7 +29,7 @@ fn merged_typing_undoes_as_one_group_until_the_group_is_sealed() -> TestResult {
 
 #[test]
 fn merging_never_joins_another_views_entry_and_rollback_discards_redo() -> TestResult {
-    let mut scene = Scene::source("").build()?;
+    let mut scene = Peer::builder(source("")).build()?;
     let other = scene.editor.attach(Selection::caret(0))?;
     typed(&mut scene, "a", HistoryMode::Merge)?;
     scene.editor.edit(other, |tx| {
@@ -50,7 +51,9 @@ fn merging_never_joins_another_views_entry_and_rollback_discards_redo() -> TestR
 #[test]
 fn undo_only_reverts_this_replicas_changes() -> TestResult {
     let kinds = Kinds::new()?;
-    let mut cluster = Cluster::new(&kinds.document([kinds.paragraph("base")])?, 2)?;
+    let mut cluster = Cluster::builder(&kinds.document([kinds.paragraph("base")])?)
+        .forks(1)
+        .build()?;
     cluster.peers[0].insert(4, " mine")?;
     cluster.peers[1].insert(0, "theirs ")?;
     cluster.peers[1].edit(|tx| tx.add_mark(0..6, Mark::new(kinds.bold)))?;
@@ -62,14 +65,17 @@ fn undo_only_reverts_this_replicas_changes() -> TestResult {
     assert_eq!(cluster.peers[0].doc().marks(0..11).len(), 1);
     cluster.peers[0].redo();
     cluster.settle();
-    assert_eq!(cluster.converged().ok_or("diverged")?.len(), 1);
+    assert_eq!(converged(&cluster).ok_or("diverged")?.len(), 1);
     assert_eq!(cluster.peers[1].text(), "theirs base mine");
     Ok(())
 }
 
 #[test]
 fn filters_can_reject_extend_or_replace_a_transaction() -> TestResult {
-    let mut scene = Scene::source("ab").filter(Upper).filter(NoDigits).build()?;
+    let mut scene = Peer::builder(source("ab"))
+        .filter(Upper)
+        .filter(NoDigits)
+        .build()?;
     scene.insert(2, "c")?;
     assert_eq!(scene.text(), "abC");
     assert_eq!(scene.insert(0, "1").err(), Some(EditError::Rejected));
@@ -83,11 +89,11 @@ fn filters_can_reject_extend_or_replace_a_transaction() -> TestResult {
 fn updates_report_an_exact_patch_and_which_blocks_changed() -> TestResult {
     let kinds = Kinds::new()?;
     let doc = kinds.document([kinds.paragraph("one two"), kinds.paragraph("three")])?;
-    let mut scene = Scene::document(doc).build()?;
-    let (first, second) = (scene.block(0)?, scene.block(1)?);
+    let mut scene = Peer::builder(doc).build()?;
+    let (first, second) = (block(scene.doc(), 0)?, block(scene.doc(), 1)?);
 
     let split = scene.edit(|tx| tx.split(3).map(|_| ()))?;
-    let new = scene.block(1)?;
+    let new = block(scene.doc(), 1)?;
     let edit = Edit {
         old: 3..3,
         new: 3..4,
@@ -137,7 +143,7 @@ fn updates_report_an_exact_patch_and_which_blocks_changed() -> TestResult {
 #[test]
 fn stored_marks_style_the_next_typed_text_until_the_caret_moves() -> TestResult {
     let kinds = Kinds::new()?;
-    let mut scene = Scene::document(kinds.document([kinds.paragraph("ab")])?).build()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("ab")])?).build()?;
     scene.edit(|tx| {
         tx.set_stored_marks(vec![Mark::new(kinds.italic)]);
         Ok(())
@@ -161,7 +167,9 @@ fn stored_marks_style_the_next_typed_text_until_the_caret_moves() -> TestResult 
 #[test]
 fn selections_and_anchors_follow_remote_edits() -> TestResult {
     let kinds = Kinds::new()?;
-    let mut cluster = Cluster::new(&kinds.document([kinds.paragraph("hello world")])?, 2)?;
+    let mut cluster = Cluster::builder(&kinds.document([kinds.paragraph("hello world")])?)
+        .forks(1)
+        .build()?;
     let ranges = [SelectionRange::new(11, 6), SelectionRange::caret(0)];
     cluster.peers[0].edit(|tx| {
         tx.select(Selection::new(ranges, 0)?);
@@ -217,7 +225,7 @@ impl Filter for NoDigits {
     }
 }
 
-fn typed(scene: &mut Scene, text: &str, mode: HistoryMode) -> TestResult {
+fn typed(scene: &mut Peer, text: &str, mode: HistoryMode) -> TestResult {
     for c in text.chars() {
         let at = scene.caret()?;
         scene.edit(|tx| {
