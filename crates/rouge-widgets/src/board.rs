@@ -4,9 +4,9 @@ use crate::tokens::{HAIRLINE, Space};
 use crate::typography::UiStyles;
 use crate::util::{TestId, chrome};
 use rouge_core::{
-    BuildCx, Cursor, DelegateStyle, DragPhase, FocusHandle, IntoProp, Key, Point, Prop, Rect, Role,
-    Size, StyleDelta, Styled, View, component, div, each, focus_handle, modifiers, switch, text,
-    view,
+    BuildCx, Cursor, DelegateStyle, DragPhase, FocusHandle, IntoProp, Key, PaintRegion, Point,
+    Prop, Rect, Role, Size, StyleDelta, Styled, View, component, div, each, focus_handle,
+    modifiers, switch, text, view,
 };
 use rouge_reactive::{ReadSignal, Signal, effect, memo, signal};
 use rouge_webview::{WebPage, web_view};
@@ -18,6 +18,8 @@ pub struct Artboard {
     pub page: WebPage,
     focus: Option<FocusHandle>,
     awake: Option<ReadSignal<bool>>,
+    selected: bool,
+    region: Option<Signal<PaintRegion>>,
 }
 
 impl Artboard {
@@ -28,6 +30,8 @@ impl Artboard {
             page,
             focus: None,
             awake: None,
+            selected: false,
+            region: None,
         }
     }
 
@@ -38,6 +42,16 @@ impl Artboard {
 
     pub fn awake(mut self, awake: ReadSignal<bool>) -> Self {
         self.awake = Some(awake);
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn track_paint_region(mut self, region: Signal<PaintRegion>) -> Self {
+        self.region = Some(region);
         self
     }
 }
@@ -104,6 +118,8 @@ impl Camera {
 
 pub struct Board {
     artboards: Prop<Vec<Artboard>>,
+    camera: Option<Signal<Option<Camera>>>,
+    reveal: Option<Signal<Option<String>>>,
     test_id: Option<String>,
     style: StyleDelta,
 }
@@ -112,12 +128,26 @@ pub struct Board {
 pub fn board<T>(artboards: impl IntoProp<Vec<Artboard>, T>) -> Board {
     Board {
         artboards: artboards.into_prop(),
+        camera: None,
+        reveal: None,
         test_id: None,
         style: StyleDelta::default(),
     }
 }
 
 chrome!(Board);
+
+impl Board {
+    pub fn camera(mut self, camera: Signal<Option<Camera>>) -> Self {
+        self.camera = Some(camera);
+        self
+    }
+
+    pub fn reveal(mut self, reveal: Signal<Option<String>>) -> Self {
+        self.reveal = Some(reveal);
+        self
+    }
+}
 
 impl View for Board {
     fn build(self, cx: &mut BuildCx<'_>) {
@@ -131,24 +161,54 @@ impl View for Board {
                     .unwrap_or_default()
             })
         });
-        let fitted = signal(false);
-        let camera = signal(Camera::default());
+        let camera = self.camera.unwrap_or_else(|| signal(None));
         let viewport = signal(Rect::ZERO);
         let fit = move |world| {
             let size = viewport.get_untracked().size;
-            camera.set(Camera::fitting(world, size, MARGIN));
+            camera.set(Some(Camera::fitting(world, size, MARGIN)));
         };
         let fit_all = move || fit(bounds.get_untracked());
         effect(move || {
-            if !fitted.get() && !viewport.get().is_empty() && !bounds.get().is_empty() {
+            if camera.with(Option::is_none)
+                && !viewport.get().is_empty()
+                && !bounds.get().is_empty()
+            {
                 fit_all();
-                fitted.set(true);
             }
         });
-        let pan = move |delta| camera.update(|c| *c = c.panned(delta));
+        if let Some(reveal) = self.reveal {
+            effect(move || {
+                let Some(key) = reveal.get() else { return };
+                let size = viewport.get().size;
+                if size.width <= 0.0 || size.height <= 0.0 {
+                    return;
+                }
+                let frame = placed.with(|items| {
+                    items
+                        .iter()
+                        .find(|(a, _)| a.key == key)
+                        .map(|(_, frame)| *frame)
+                });
+                if let Some(frame) = frame {
+                    let current = camera.get_untracked().unwrap_or_default().to_screen(frame);
+                    let visible = Rect {
+                        origin: Point::ZERO,
+                        size,
+                    };
+                    if !visible.contains(current.origin)
+                        || current.max().x > size.width
+                        || current.max().y > size.height
+                    {
+                        fit(frame);
+                    }
+                    reveal.set(None);
+                }
+            });
+        }
+        let pan = move |delta| camera.update(|c| *c = Some(c.unwrap_or_default().panned(delta)));
         let zoom = move |factor, point| {
             let about = point - viewport.get_untracked().origin;
-            camera.update(|c| *c = c.zoomed(factor, about));
+            camera.update(|c| *c = Some(c.unwrap_or_default().zoomed(factor, about)));
         };
         let step = move |factor| zoom(factor, viewport.get_untracked().center());
         let held = modifiers();
@@ -182,7 +242,7 @@ impl View for Board {
                      }}>{cards}</div>
                 <div flex flex_none justify_end items_center gap=Space::X1 p=Space::X1 bg=Role::Chrome>
                     <icon_button icon=IconName::Minus label="Zoom out" on_click={move || step(1.0 / STEP)} test_id?=id.part("zoom-out")/>
-                    <text small secondary test_id?=id.part("zoom")>{move || format!("{:.0}%", camera.get().zoom * 100.0)}</text>
+                    <text small secondary test_id?=id.part("zoom")>{move || format!("{:.0}%", camera.get().unwrap_or_default().zoom * 100.0)}</text>
                     <icon_button icon=IconName::Plus label="Zoom in" on_click={move || step(STEP)} test_id?=id.part("zoom-in")/>
                     <icon_button icon=IconName::Maximize label="Fit everything" on_click=fit_all test_id?=id.part("fit")/>
                 </div>
@@ -194,7 +254,7 @@ impl View for Board {
 
 fn card(
     item: ReadSignal<(Artboard, Rect)>,
-    camera: Signal<Camera>,
+    camera: Signal<Option<Camera>>,
     fit: impl Fn(Rect) + 'static,
     id: Option<String>,
 ) -> impl View {
@@ -202,7 +262,14 @@ fn card(
         .with_untracked(|(a, _)| a.focus)
         .unwrap_or_else(focus_handle);
     let name = move || item.with(|(a, _)| a.name.clone());
-    let screen = memo(move || camera.get().to_screen(item.with(|(_, frame)| *frame)));
+    let region = item.with_untracked(|(a, _)| a.region);
+    let selected = move || item.with(|(a, _)| a.selected);
+    let screen = memo(move || {
+        camera
+            .get()
+            .unwrap_or_default()
+            .to_screen(item.with(|(_, frame)| *frame))
+    });
     let interactive =
         move || focus.is_focused() || item.with(|(a, _)| a.awake.is_some_and(|on| on.get()));
     let body = switch(
@@ -216,14 +283,14 @@ fn card(
     );
     view! {
         <div absolute left={move || screen.get().origin.x} top={move || screen.get().origin.y}
-             w={move || screen.get().size.width} h={move || screen.get().size.height} test_id?=id.clone()>
+             w={move || screen.get().size.width} h={move || screen.get().size.height} test_id?=id.clone() track_paint_region?=region>
             <div absolute left=0.0 right=0.0 top=-22.0 h=22.0
-                 on_activate={move || fit(item.with_untracked(|(_, frame)| *frame))}>
+                 on_activate={move || { fit(item.with_untracked(|(_, frame)| *frame)); focus.focus(); }}>
                 <text small muted truncate test_id?=id.part("label")>{name}</text>
             </div>
             <div absolute inset=0.0 overflow_hidden flex items_center justify_center bg=Role::Surface
-                 border=HAIRLINE border_color={move || if focus.is_focused() { Role::Accent } else { Role::BorderSubtle }}
-                 access_label=name track_focus=focus on_activate={move || focus.focus()}
+                 border=HAIRLINE border_color={move || if selected() || focus.is_focused() { Role::Accent } else { Role::BorderSubtle }}
+                 access_label=name is_selected=selected track_focus=focus on_activate={move || focus.focus()}
                  on_key_down={move |e| if e.key == Key::Escape { e.stop_propagation(); focus.blur(); }}>
                 {body}
             </div>
