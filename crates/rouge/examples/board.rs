@@ -12,10 +12,6 @@ fn main() -> Result<(), AppError> {
 }
 
 fn review() -> impl View {
-    let appearance = appearance();
-    let palette = move || UiPalette::for_dark(appearance.get() == Appearance::Dark);
-    let theme = Theme::provide(untrack(palette));
-    effect(move || theme.set(palette()));
     let pricing = || web_page(WebContent::html(include_str!("shared/artifact.html")));
     let artboards = vec![
         Artboard::new("monthly", "Monthly", pricing()),

@@ -18,10 +18,6 @@ use tokens::{
 };
 
 pub(crate) fn todo_app() -> impl View {
-    let appearance = appearance();
-    let palette = move || UiPalette::for_dark(appearance.get() == Appearance::Dark);
-    let theme = Theme::provide(untrack(palette));
-    effect(move || theme.set(palette()));
     let todos = Todos::new();
     let has_todos = move || !todos.items.is_empty();
     let touch = stored(Touch::Unused);

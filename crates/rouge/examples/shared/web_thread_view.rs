@@ -8,10 +8,6 @@ const SITE: &str = "https://example.com/";
 const COLUMN: f32 = 720.0;
 
 pub(crate) fn web_thread() -> impl View {
-    let appearance = appearance();
-    let palette = move || UiPalette::for_dark(appearance.get() == Appearance::Dark);
-    let theme = Theme::provide(untrack(palette));
-    effect(move || theme.set(palette()));
     let heard = signal(String::from("Nothing yet"));
     let pricing =
         web_page(WebContent::html(ARTIFACT)).on_message(move |message: String| heard.set(message));
