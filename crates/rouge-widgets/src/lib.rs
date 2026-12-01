@@ -88,6 +88,7 @@ pub use data_table::{
     Column, DataTable, IndexedRows, Sort, TableRows, column, data_table, table_rows,
 };
 pub use date_picker::{Date, DatePicker, date_picker};
+pub use effects::bundled_effects;
 pub use fab::{Fab, fab};
 pub use field::{Field, field};
 pub use fonts::{CODE_FONT, FontRole, Fonts, UI_FONT, bundled_fonts};

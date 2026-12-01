@@ -27,7 +27,7 @@ use rouge_core::{
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
 use rouge_reactive::set_tokio;
-use rouge_render::{Edges, Gpu, Point};
+use rouge_render::{Edges, Gpu, Point, Warmup};
 use std::borrow::Cow;
 use std::env::var;
 use std::mem::take;
@@ -65,6 +65,7 @@ pub(super) fn run(app: App, android: AndroidApp) -> Result<Exit, AppError> {
         pending: app.windows.into_iter().next(),
         menus: default_menus(app.menus),
         fonts: app.fonts,
+        warmup: app.warmup,
         profile,
         window: None,
         assist,
@@ -411,6 +412,7 @@ struct Host {
     pending: Option<(WindowOptions, RootFn)>,
     menus: Vec<Menu>,
     fonts: Vec<Cow<'static, [u8]>>,
+    warmup: Warmup,
     profile: ProfileSettings,
     window: Option<Window>,
     assist: Sender<Assist>,
@@ -479,7 +481,8 @@ impl Host {
                 Box::new(Display),
             ))
         };
-        let (gpu, surface) = block_on(connect(&mut self.gpu, instance, SurfaceWindow(native)))?;
+        let connecting = connect(&mut self.gpu, instance, SurfaceWindow(native), &self.warmup);
+        let (gpu, surface) = block_on(connecting)?;
         let compositor = match &self.compositor {
             Some(compositor) => compositor,
             None => {

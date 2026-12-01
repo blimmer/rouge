@@ -7,7 +7,7 @@ const SUBTLE: u32 = 0x9aa0b8;
 const EASE: Tween = Tween::ms(260.0).ease(Ease::cubic_bezier(0.2, 0.8, 0.2, 1.0));
 
 #[derive(Clone, Copy)]
-struct Ripple {
+pub(crate) struct Ripple {
     frequency: f32,
     strength: f32,
 }

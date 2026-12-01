@@ -1,9 +1,9 @@
 use crate::platform::{Current, Error as PlatformError, Options, Platform};
 #[cfg(not(target_arch = "wasm32"))]
 use rouge_core::ThreadError;
-use rouge_core::{AnyView, Decorations, Menu, View};
+use rouge_core::{AnyView, Decorations, Menu, ShaderEffect, View, Warmup};
 use rouge_render::{GpuError, Size};
-use rouge_widgets::bundled_fonts;
+use rouge_widgets::{bundled_effects, bundled_fonts};
 use std::borrow::Cow;
 use std::mem::take;
 use thiserror::Error;
@@ -107,6 +107,7 @@ pub struct App {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) icon: Option<Cow<'static, [u8]>>,
     pub(crate) fonts: Vec<Cow<'static, [u8]>>,
+    pub(crate) warmup: Warmup,
     #[cfg(feature = "tokio-rt")]
     pub(crate) tokio: Option<Handle>,
     pub(crate) platform: Options,
@@ -120,6 +121,7 @@ impl Default for App {
             #[cfg(not(target_arch = "wasm32"))]
             icon: None,
             fonts: bundled_fonts().map(Cow::Borrowed).collect(),
+            warmup: bundled_effects(Warmup::builtin()),
             #[cfg(feature = "tokio-rt")]
             tokio: None,
             platform: Options::default(),
@@ -149,6 +151,11 @@ impl App {
         fonts: impl IntoIterator<Item = T>,
     ) -> Self {
         self.fonts.extend(fonts.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn effect<T: ShaderEffect>(mut self) -> Self {
+        self.warmup = take(&mut self.warmup).effect::<T>();
         self
     }
 

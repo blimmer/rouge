@@ -1,3 +1,4 @@
+use crate::Warmup;
 use thiserror::Error;
 use wgpu::{
     Adapter, BlendState, Color as ClearColor, ColorTargetState, ColorWrites, CommandEncoder,
@@ -17,6 +18,7 @@ pub struct Gpu {
     pub adapter: Adapter,
     pub device: Device,
     pub queue: Queue,
+    pub(crate) warmup: Warmup,
 }
 
 #[derive(Debug, Error)]
@@ -62,7 +64,13 @@ impl Gpu {
             adapter,
             device,
             queue,
+            warmup: Warmup::default(),
         })
+    }
+
+    pub fn with_warmup(mut self, warmup: Warmup) -> Gpu {
+        self.warmup = warmup;
+        self
     }
 }
 

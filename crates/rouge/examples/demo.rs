@@ -8,7 +8,7 @@ use rouge::render::GpuError;
 use shared::camera::{Camera, CameraError};
 use shared::counter_view::counter;
 use shared::diff::{Patch, SAMPLE, diff_view};
-use shared::effects_view::effects_demo;
+use shared::effects_view::{Ripple, effects_demo};
 use shared::glass_view::glass;
 use shared::motion_view::motion_demo;
 use shared::settings_view::settings;
@@ -99,6 +99,7 @@ fn main() -> Result<(), DemoError> {
         .title(format!("Rouge {name}"))
         .size(demo.size.0, demo.size.1);
     Ok(App::new()
+        .effect::<Ripple>()
         .window(options, move || (demo.root)(input.as_deref()))
         .run()?)
 }

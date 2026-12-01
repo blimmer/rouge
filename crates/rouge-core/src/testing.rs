@@ -11,6 +11,7 @@ use accesskit_consumer::{NodeRef, Tree as AccessTree, TreeChangeHandler, common_
 use rouge_render::headless::{Image, headless_gpu};
 use rouge_render::{
     Color, Command, GpuError, Point, Rect, RenderMemory, RenderStats, Size, Surfaces, Target,
+    Warmup,
 };
 use rouge_theme::UiPalette;
 use std::borrow::Cow;
@@ -74,6 +75,7 @@ pub struct TestUiBuilder {
     clear: Color,
     interval: f64,
     input: InputKind,
+    warmup: Warmup,
 }
 
 impl Default for TestUiBuilder {
@@ -88,6 +90,7 @@ impl Default for TestUiBuilder {
             clear: Color::TRANSPARENT,
             interval: STEP,
             input: InputKind::default(),
+            warmup: Warmup::default(),
         }
     }
 }
@@ -141,6 +144,11 @@ impl TestUiBuilder {
         self
     }
 
+    pub fn warm(mut self, warmup: Warmup) -> Self {
+        self.warmup = warmup;
+        self
+    }
+
     pub fn build<T: View>(self, root: impl FnOnce() -> T) -> TestUi {
         self.build_with(|| (root(), ())).0
     }
@@ -168,6 +176,7 @@ impl TestUiBuilder {
             scale: self.scale,
             clear: self.clear,
             interval: self.interval,
+            warmup: self.warmup,
             actor: None,
             clock: 0.0,
             commands: Vec::new(),
@@ -184,6 +193,7 @@ pub struct TestUi {
     scale: f32,
     clear: Color,
     interval: f64,
+    warmup: Warmup,
     actor: Option<CompositorActor>,
     clock: f64,
     commands: Vec<WindowCommand>,
@@ -225,10 +235,11 @@ impl TestUi {
             visible: true,
         };
         if self.actor.is_none() {
-            let gpu = headless_gpu()?;
+            let gpu = headless_gpu()?.with_warmup(take(&mut self.warmup));
             let target = Target::offscreen(&gpu, config.width, config.height);
             let mut actor = CompositorActor::new(gpu.clone(), Surfaces::new(&gpu));
             actor.handle(Message::Open(WINDOW, target, config));
+            actor.finish_warmup();
             self.actor = Some(actor);
         }
         let actor = self.actor.as_mut().ok_or(TestError::Closed)?;

@@ -12,7 +12,7 @@ use rouge_core::{
     PointerButton, TouchPhase, Ui, WindowCommand, WindowId, mailbox,
 };
 use rouge_reactive::Runtime;
-use rouge_render::Gpu;
+use rouge_render::{Gpu, Warmup};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::mem::{forget, replace, take};
@@ -166,7 +166,11 @@ async fn mount_windows(app: App) -> Result<Vec<Rc<Host>>, (Option<String>, AppEr
     let mut hosts = Vec::with_capacity(app.windows.len());
     for (options, root) in app.windows {
         let canvas = options.canvas.clone();
-        let host = Host::mount(options, root, &menus, bar, backends, &app.fonts, &settings).await;
+        let (fonts, warmup) = (&app.fonts, &app.warmup);
+        let host = Host::mount(
+            options, root, &menus, bar, backends, fonts, warmup, &settings,
+        )
+        .await;
         hosts.push(host.map_err(|error| (canvas, error))?);
     }
     Ok(hosts)
@@ -299,6 +303,7 @@ impl Drop for Host {
 }
 
 impl Host {
+    #[allow(clippy::too_many_arguments)]
     async fn mount(
         options: WindowOptions,
         root: RootFn,
@@ -306,6 +311,7 @@ impl Host {
         bar: bool,
         backends: Backends,
         fonts: &[Cow<'static, [u8]>],
+        warmup: &Warmup,
         settings: &ProfileSettings,
     ) -> Result<Rc<Host>, AppError> {
         let window = web_sys::window().ok_or_else(|| missing("window"))?;
@@ -318,7 +324,7 @@ impl Host {
             descriptor.backends = backends;
             new_instance_with_webgpu_detection(descriptor).await
         };
-        let connected = connect(&mut shared, instance, target).await;
+        let connected = connect(&mut shared, instance, target, warmup).await;
         GPU.set(shared);
         let (gpu, surface) = connected?;
         let input = textarea(&document)?;

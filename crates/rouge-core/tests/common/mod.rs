@@ -4,7 +4,7 @@ use rouge_core::testing::LINEAR;
 use rouge_core::{
     Animation, Color, Commit, CompositorActor, CompositorEvent, Content, EffectSlot, LayerId,
     LayerProp, Layers, Message, MotionId, Nested, Point, Pose, Quad, Rect, ShaderEffect, Size,
-    SurfaceOp, SurfaceSource, SurfaceStatus, Timing, WindowConfig, WindowId,
+    SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig, WindowId,
 };
 use rouge_render::headless::{Image, headless_gpu};
 use rouge_render::{
@@ -48,6 +48,7 @@ pub(crate) struct StageBuilder {
     size: Size,
     clip: Option<Rect>,
     surface: Option<SurfaceSource>,
+    warmup: Warmup,
 }
 
 impl Default for StageBuilder {
@@ -59,6 +60,7 @@ impl Default for StageBuilder {
             size: Size::new(20.0, 20.0),
             clip: None,
             surface: None,
+            warmup: Warmup::default(),
         }
     }
 }
@@ -94,8 +96,13 @@ impl StageBuilder {
         self
     }
 
+    pub(crate) fn warm(mut self, warmup: Warmup) -> Self {
+        self.warmup = warmup;
+        self
+    }
+
     pub(crate) fn build(self) -> Result<Stage, GpuError> {
-        let gpu = headless_gpu()?;
+        let gpu = headless_gpu()?.with_warmup(self.warmup);
         let mut actor = CompositorActor::new(gpu.clone(), Surfaces::new(&gpu));
         actor.handle(Message::Open(
             WINDOW,

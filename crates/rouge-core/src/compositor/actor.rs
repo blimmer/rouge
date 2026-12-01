@@ -155,7 +155,7 @@ impl CompositorActor {
     pub fn handle(&mut self, message: Message) {
         match message {
             Message::Open(id, target, config) => {
-                let renderer = Renderer::new(&self.gpu.device, &self.gpu.queue, target.format());
+                let renderer = Renderer::new(&self.gpu, target.format());
                 self.windows.retain(|open| open.id != id);
                 self.windows.push(Window {
                     id,
@@ -253,18 +253,33 @@ impl CompositorActor {
                 .as_secs_f64()
         });
         let wanting = self.windows.iter().filter_map(|window| window.wake_at(now));
-        wanting.chain(maintain).reduce(f64::min)
+        let warming = self.windows.iter().any(|open| open.renderer.is_warming());
+        (wanting.chain(maintain).chain(warming.then_some(now))).reduce(f64::min)
     }
 
     pub fn frame(&mut self, now: f64) {
         self.latch();
+        let mut idle = true;
         for index in 0..self.windows.len() {
             let window = &self.windows[index];
             if window.wake_at(now).is_some_and(|at| at <= now) {
                 self.present(index, now);
+                idle = false;
             }
         }
+        if idle {
+            let _warm = trace_span!("warm").entered();
+            let mut renderers = self.windows.iter_mut().map(|open| &mut open.renderer);
+            renderers.any(Renderer::warm_next);
+        }
         self.finish();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn finish_warmup(&mut self) {
+        for window in &mut self.windows {
+            while window.renderer.warm_next() {}
+        }
     }
 
     pub fn draw(&mut self, window: WindowId, now: f64) {

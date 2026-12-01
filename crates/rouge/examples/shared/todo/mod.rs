@@ -1,5 +1,5 @@
 mod model;
-mod rings;
+pub(crate) mod rings;
 mod tokens;
 
 use model::{Filter, Todos};

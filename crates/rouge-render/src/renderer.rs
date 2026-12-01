@@ -1,13 +1,14 @@
 use crate::atlas::INITIAL_HEIGHT;
-use crate::effect::{EffectDraw, PASSTHROUGH_WGSL, Passthrough, SurfaceSample};
+use crate::effect::{EffectDraw, PASSTHROUGH_WGSL, Passthrough, SurfaceSample, same_source};
 use crate::gpu::{PipelineDesc, begin_pass, create_pipeline, create_texture};
 use crate::scene::{DrawList, DrawLists, Instance, ListKey};
 use crate::surface::{AlphaMode, BufferRef, Origin, SurfaceId, Surfaces};
 use crate::{
-    Affine, Atlas, AtlasUploads, Color, Corners, ImageData, ImageFormat, Inputs, Point, Rect,
+    Affine, Atlas, AtlasUploads, Color, Corners, Gpu, ImageData, ImageFormat, Inputs, Point, Rect,
 };
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use rustc_hash::{FxHashMap, FxHasher};
+use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::mem::take;
@@ -290,6 +291,7 @@ pub struct RenderStats {
     pub image_bytes_uploaded: u64,
     pub images: u32,
     pub surfaces: u32,
+    pub pipelines_created: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1173,6 +1175,7 @@ pub struct Renderer {
     fill: RenderPipeline,
     effect_layout: PipelineLayout,
     effects: Vec<(&'static str, RenderPipeline)>,
+    warming: VecDeque<&'static str>,
     instances: Instances,
     groups: FxHashMap<u64, GroupTarget>,
     backdrops: Vec<BackdropTarget>,
@@ -1189,7 +1192,8 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(device: &Device, queue: &Queue, format: TextureFormat) -> Self {
+    pub fn new(gpu: &Gpu, format: TextureFormat) -> Self {
+        let (device, queue) = (&gpu.device, &gpu.queue);
         let records_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("rouge records layout"),
             entries: &[BindGroupLayoutEntry {
@@ -1289,6 +1293,7 @@ impl Renderer {
             fullscreen: ["fs_blit", "fs_down", "fs_up"].map(fullscreen),
             effect_layout,
             effects: Vec::new(),
+            warming: gpu.warmup.shaders.iter().copied().collect(),
             instances: Instances::new(device),
             groups: FxHashMap::default(),
             backdrops: Vec::new(),
@@ -1417,10 +1422,34 @@ impl Renderer {
         self.queue.write_buffer(&self.records, 0, &records.bytes);
     }
 
-    fn effect_pipeline(&mut self, wgsl: &'static str) -> u32 {
-        if let Some(index) = self.effects.iter().position(|(key, _)| ptr::eq(*key, wgsl)) {
-            return index as u32;
+    pub fn warm_next(&mut self) -> bool {
+        while let Some(wgsl) = self.warming.pop_front() {
+            if self.find_effect(wgsl).is_none() {
+                self.build_effect(wgsl);
+                return true;
+            }
         }
+        false
+    }
+
+    pub fn is_warming(&self) -> bool {
+        !self.warming.is_empty()
+    }
+
+    fn find_effect(&self, wgsl: &str) -> Option<u32> {
+        let mut effects = self.effects.iter();
+        let index = effects.position(|(key, _)| same_source(key, wgsl))?;
+        Some(index as u32)
+    }
+
+    fn effect_pipeline(&mut self, wgsl: &'static str) -> u32 {
+        self.find_effect(wgsl).unwrap_or_else(|| {
+            self.stats.pipelines_created += 1;
+            self.build_effect(wgsl)
+        })
+    }
+
+    fn build_effect(&mut self, wgsl: &'static str) -> u32 {
         let source = format!("{EFFECT_WGSL}\n{wgsl}");
         let module = shader_module(&self.device, "rouge effect", &source);
         let pipeline = create_pipeline(

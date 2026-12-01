@@ -100,7 +100,7 @@ impl EffectInstance {
     pub fn same_shader(&self, other: &EffectInstance) -> bool {
         self.inputs == other.inputs
             && self.clock == other.clock
-            && (ptr::eq(self.wgsl, other.wgsl) || self.wgsl == other.wgsl)
+            && same_source(self.wgsl, other.wgsl)
     }
 
     pub fn inputs(&self) -> Inputs {
@@ -136,6 +136,33 @@ impl EffectInstance {
         uniforms.copy_from_slice(&self.values[HEADER..]);
         uniforms
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Warmup {
+    pub(crate) shaders: Vec<&'static str>,
+}
+
+impl Warmup {
+    pub fn builtin() -> Self {
+        Warmup::default()
+            .effect::<Passthrough>()
+            .effect::<Glass>()
+            .effect::<BackdropBlur>()
+            .effect::<ColorMatrix>()
+            .effect::<Mask>()
+            .effect::<BlendMode>()
+            .effect::<SurfaceSample>()
+    }
+
+    pub fn effect<T: ShaderEffect>(mut self) -> Self {
+        self.shaders.push(T::WGSL);
+        self
+    }
+}
+
+pub(crate) fn same_source(a: &str, b: &str) -> bool {
+    ptr::eq(a, b) || a == b
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

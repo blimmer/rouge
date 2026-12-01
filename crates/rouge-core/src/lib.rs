@@ -86,7 +86,7 @@ pub use rouge_macros::{component, view};
 pub use rouge_render::{
     Affine, BackdropBlur, BlendMode, Blur, Color, ColorMatrix, Corners, Edges, Glass, ImageData,
     ImageError, Inputs, Mask, Point, Quad, Rect, ShaderEffect, Size, SurfaceError, SurfaceProducer,
-    SurfaceSource, SurfaceStatus,
+    SurfaceSource, SurfaceStatus, Warmup,
 };
 pub use text::{SpanStyle, TextAlign, TextStats, TextStyle, TextWrap, Underline, WrapIndent};
 

@@ -6,7 +6,7 @@ use rouge_core::{
     AnyView, Appearance, Clipboard, CompositorActor, CompositorEvent, InputKind, Mailbox, Menu,
     Message, Ui, Wake, WindowCommand, WindowConfig, WindowId,
 };
-use rouge_render::{Gpu, Point, Size, Surfaces, Target};
+use rouge_render::{Gpu, Point, Size, Surfaces, Target, Warmup};
 use std::borrow::Cow;
 use std::sync::mpsc::Sender;
 #[cfg(target_os = "android")]
@@ -19,6 +19,7 @@ pub(crate) async fn connect(
     shared: &mut Option<(Instance, Gpu)>,
     instance: impl Future<Output = Instance>,
     target: impl Into<SurfaceTarget<'static>>,
+    warmup: &Warmup,
 ) -> Result<(Gpu, Surface<'static>), AppError> {
     let instance = match shared.as_ref() {
         Some((instance, _)) => instance.clone(),
@@ -30,6 +31,7 @@ pub(crate) async fn connect(
         Some(_) if cfg!(not(target_arch = "wasm32")) => return Err(AppError::UnsupportedSurface),
         _ => {
             let gpu = Gpu::new(instance.clone(), Some(&surface)).await?;
+            let gpu = gpu.with_warmup(warmup.clone());
             shared.get_or_insert((instance, gpu.clone()));
             gpu
         }

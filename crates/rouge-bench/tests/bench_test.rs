@@ -17,6 +17,15 @@ fn setup_frames_count_towards_nothing() -> TestResult {
 }
 
 #[test]
+fn glass_scenarios_build_no_pipelines_once_the_bundled_effects_are_warmed() -> TestResult {
+    for name in ["glass_panels", "glass_scroll"] {
+        let metrics = play(&Case::exact(name)?)?;
+        assert!(metrics["frames"] > 0.0, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn measured_frames_count_their_own_work() -> TestResult {
     let case = Case::exact("rows_create@1")?;
     let metrics = play(&case)?;

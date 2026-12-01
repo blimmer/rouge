@@ -1,6 +1,6 @@
 use crate::tokens::{MotionScale, Radius};
 use rouge_core::view;
-use rouge_core::{Color, Div, Inputs, Point, ShaderEffect, Styled, Theme, div};
+use rouge_core::{Color, Div, Inputs, Point, ShaderEffect, Styled, Theme, Warmup, div};
 
 pub(crate) const RIPPLE_SECONDS: f32 = 0.5;
 const SHIMMER_SECONDS: f32 = 1.6;
@@ -35,6 +35,10 @@ impl ShaderEffect for Shimmer {
         uniforms[1..3].copy_from_slice(&[SHIMMER_SECONDS, SHIMMER_SPAN]);
         uniforms[4..8].copy_from_slice(&self.glint.premultiplied());
     }
+}
+
+pub fn bundled_effects(warmup: Warmup) -> Warmup {
+    warmup.effect::<Ripple>().effect::<Shimmer>()
 }
 
 pub(crate) fn shimmering(block: Div) -> Div {

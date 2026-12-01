@@ -5,7 +5,8 @@ use crate::common::{
 use rouge_render::headless::{Image, assert_near};
 use rouge_render::{
     Affine, Color, Command, Corners, DrawList, DrawLists, Edges, EffectDraw, Glass, Glyph,
-    GpuError, Group, ImageData, ImageQuad, LayerDraw, ListKey, Point, Quad, Rect, Shadow,
+    GpuError, Group, ImageData, ImageQuad, Inputs, LayerDraw, ListKey, Point, Quad, Rect,
+    ShaderEffect, Shadow, Warmup,
 };
 use std::error::Error;
 use std::f32::consts::FRAC_PI_4;
@@ -1260,6 +1261,27 @@ fn alpha_images_are_masks_filled_with_the_tint_and_straight_alpha_is_premultipli
     );
     Ok(())
 }
+
+#[test]
+fn an_effect_pipeline_is_built_on_first_draw_unless_its_source_was_warmed() -> Result<(), GpuError>
+{
+    let glass = [LayerDraw {
+        backdrop: Some(EffectDraw::new(
+            &Glass::new(),
+            Rect::new(0.0, 0.0, 30.0, 30.0),
+        )),
+        ..LayerDraw::default()
+    }];
+    let mut cold = Canvas::new(64, 1.0, Color::WHITE)?;
+    assert_eq!(cold.frame(&glass).pipelines_created, 1);
+    assert_eq!(cold.frame(&glass).pipelines_created, 0, "and is reused");
+
+    let warmup = Warmup::default().effect::<GlassTwin>();
+    let mut warm = Canvas::warmed(64, 1.0, Color::WHITE, warmup)?;
+    assert_eq!(warm.frame(&glass).pipelines_created, 0);
+    Ok(())
+}
+
 fn checker() -> Result<ImageData, Box<dyn Error>> {
     let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
     Ok(ImageData::rgba8(2, 2, [red, blue, blue, red].concat())?)
@@ -1307,6 +1329,13 @@ fn moved(list: ListKey, x: f32, y: f32) -> LayerDraw {
 
 fn square(color: Color) -> DrawList {
     quads([Quad::new(Rect::new(10.0, 10.0, 20.0, 20.0), color)])
+}
+
+struct GlassTwin;
+
+impl ShaderEffect for GlassTwin {
+    const WGSL: &'static str = include_str!("../src/shaders/glass.wgsl");
+    const INPUTS: Inputs = Inputs::BACKDROP;
 }
 
 const INSTANCE_BYTES: u64 = 84;

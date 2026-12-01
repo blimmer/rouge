@@ -125,7 +125,7 @@ fn waves(todos: Todos, touch: Stored<Touch>, card: Signal<Rect>) -> impl View {
     }
 }
 
-struct Reading {
+pub(crate) struct Reading {
     floor: f32,
 }
 
@@ -138,7 +138,7 @@ impl ShaderEffect for Reading {
     }
 }
 
-struct Wave {
+pub(crate) struct Wave {
     origin: Point,
     paper: Color,
     ink: Color,

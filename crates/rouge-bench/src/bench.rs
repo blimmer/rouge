@@ -1,11 +1,11 @@
 use crate::error::BenchError;
 use crate::heap::total;
 use crate::scenarios::Case;
-use rouge::core::testing::{TestError, TestUi, TestUiBuilder};
+use rouge::core::testing::{TestUi, TestUiBuilder};
 use rouge::core::{FrameTiming, Wake};
 use rouge::prelude::*;
-use rouge::render::RenderStats;
-use rouge::widgets::bundled_fonts;
+use rouge::render::{RenderStats, Warmup};
+use rouge::widgets::{bundled_effects, bundled_fonts};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -40,10 +40,11 @@ impl Bench {
             .scale(2.0)
             .clear(Color::BLACK)
             .fonts(bundled_fonts())
+            .warm(bundled_effects(Warmup::builtin()))
             .build_with(root);
         ui.advance(FRAME);
         self.build_ms = elapsed(start);
-        ui.draw()?;
+        warmed(ui.draw()?)?;
         ui.wait()?;
         self.ui = Some(ui);
         Ok(value)
@@ -201,15 +202,22 @@ fn elapsed(start: Instant) -> f64 {
 fn measured_frame<T>(
     ui: &mut TestUi,
     act: impl FnOnce(&mut TestUi) -> T,
-) -> Result<(T, RenderStats), TestError> {
+) -> Result<(T, RenderStats), BenchError> {
     draw(ui, act)
 }
 
 fn draw<T>(
     ui: &mut TestUi,
     act: impl FnOnce(&mut TestUi) -> T,
-) -> Result<(T, RenderStats), TestError> {
+) -> Result<(T, RenderStats), BenchError> {
     let value = act(ui);
     ui.advance(FRAME);
-    Ok((value, ui.draw()?))
+    Ok((value, warmed(ui.draw()?)?))
+}
+
+fn warmed(stats: RenderStats) -> Result<RenderStats, BenchError> {
+    match stats.pipelines_created {
+        0 => Ok(stats),
+        count => Err(BenchError::PipelinesBuilt(count)),
+    }
 }

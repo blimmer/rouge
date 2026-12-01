@@ -18,7 +18,7 @@ pub use atlas::{Atlas, AtlasRect, AtlasUploads};
 pub use color::Color;
 pub use effect::{
     BackdropBlur, BlendMode, Blur, ColorMatrix, EffectDraw, EffectInstance, Glass, Inputs, Mask,
-    ShaderEffect,
+    ShaderEffect, Warmup,
 };
 pub use geometry::{Affine, Corners, Edges, Point, Rect, Size};
 pub use gpu::{Gpu, GpuError};

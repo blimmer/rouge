@@ -1,9 +1,9 @@
 #![allow(dead_code)]
 
-use rouge_render::headless::{Headless, Image};
+use rouge_render::headless::{Headless, Image, headless_gpu};
 use rouge_render::{
     Atlas, Color, Command, DrawList, DrawLists, EffectDraw, Glass, GpuError, LayerDraw, ListKey,
-    Quad, Rect, RenderMemory, RenderStats, Scene, Viewport,
+    Quad, Rect, RenderMemory, RenderStats, Scene, Viewport, Warmup,
 };
 use std::error::Error;
 
@@ -24,8 +24,18 @@ pub(crate) struct Canvas {
 
 impl Canvas {
     pub(crate) fn new(size: u32, scale: f32, clear: Color) -> Result<Self, GpuError> {
+        Self::warmed(size, scale, clear, Warmup::default())
+    }
+
+    pub(crate) fn warmed(
+        size: u32,
+        scale: f32,
+        clear: Color,
+        warmup: Warmup,
+    ) -> Result<Self, GpuError> {
+        let gpu = headless_gpu()?.with_warmup(warmup);
         Ok(Canvas {
-            headless: Headless::new(Viewport::new(size, size, scale))?,
+            headless: Headless::with_gpu(gpu, Viewport::new(size, size, scale)),
             atlas: Atlas::new(),
             clear,
             lists: DrawLists::new(),
