@@ -532,6 +532,7 @@ impl EditTransaction {
 type Synced = (Document, Range<usize>, (usize, usize));
 
 struct Hit {
+    leaf: ElementId,
     offset: usize,
     upstream: bool,
     word: (usize, usize),
@@ -648,6 +649,7 @@ impl Tree {
         let ends = |range: Range<usize>| (within(range.start), within(range.end));
         let caret = at(Granularity::Caret);
         Some(Hit {
+            leaf,
             offset: within(caret.focus()),
             upstream: caret.upstream(),
             word: ends(at(Granularity::Word).range()),
@@ -955,6 +957,9 @@ impl Tree {
         let idle = match &op {
             EditOp::Sync | EditOp::Reset(_) => true,
             EditOp::Select(next) => *next == (range.start - limit.start..range.end - limit.start),
+            EditOp::Compose { text, .. } if text.is_empty() => self
+                .scope(id)
+                .is_some_and(|scope| scope.composition.is_none()),
             _ => false,
         };
         if idle {
@@ -990,9 +995,7 @@ impl Tree {
             EditOp::Sync | EditOp::Reset(_) | EditOp::Paste => {}
             EditOp::Undo => travel = Some(Travel::Undo),
             EditOp::Redo => travel = Some(Travel::Redo),
-            EditOp::Compose { text, .. } if text.is_empty() => {
-                travel = composing.then_some(Travel::Cancel);
-            }
+            EditOp::Compose { text, .. } if text.is_empty() => travel = Some(Travel::Cancel),
             EditOp::SelectAll => next = Some((limit.start, limit.end)),
             EditOp::Select(range) => {
                 let at = |local: usize| clip(limit.start.saturating_add(local));
@@ -1029,7 +1032,7 @@ impl Tree {
                     } else {
                         hit.span(unit)
                     };
-                    let mut chain = self.chain(id).into_iter().rev();
+                    let mut chain = self.chain(hit.leaf).into_iter().rev();
                     let scroller = chain.find(|id| self.elements[*id].scroll().is_some());
                     let drag =
                         SelectionDrag::new(id, scroller, position, unit, Origin::Edit(origin));

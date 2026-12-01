@@ -960,6 +960,33 @@ fn a_no_wrap_document_line_reveals_its_caret_by_scrolling_the_container() -> Tes
 }
 
 #[test]
+fn an_empty_preedit_outside_a_composition_leaves_the_container_where_it_was_scrolled() -> TestResult
+{
+    let _rt = Runtime::new().enter();
+    let lines: Vec<String> = (0..30).map(|line| format!("line {line:02}")).collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let doc = BlockDoc::new(&lines)?;
+    let editor = doc.editor;
+    let mut ui = doc.build();
+    ui.click_on("block-0")?;
+    let text = source(editor);
+    ui.scroll(Point::new(0.0, -400.0));
+    ui.advance(0.0);
+    let scrolled = ui.rect_of("block-0")?;
+    assert!(scrolled.origin.y < -300.0, "{scrolled:?}");
+
+    ui.ime(ImeEvent::Preedit {
+        text: String::new(),
+        cursor: None,
+    });
+    ui.advance(0.0);
+
+    assert_eq!(ui.rect_of("block-0")?, scrolled);
+    assert_eq!(source(editor), text);
+    Ok(())
+}
+
+#[test]
 fn a_leaf_bound_to_a_block_signal_rebinds_in_place_when_it_changes() -> TestResult {
     let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["alpha", "beta"])?;

@@ -3,8 +3,8 @@
 use rouge_core::editor::{Document, EditError, Editor, ReplicaId, Selection, ViewId};
 use rouge_core::testing::{Member, RED, Room, TestResult, TestUi};
 use rouge_core::{
-    Align, Apply, Color, ImeEvent, Point, Rect, Styled, UiPalette, VirtualListHandle, div,
-    virtual_list_handle,
+    Align, Apply, Color, ImeEvent, Point, PointerButton, Rect, Styled, UiPalette,
+    VirtualListHandle, div, virtual_list_handle,
 };
 use rouge_reactive::{Runtime, Signal, signal};
 use rouge_syntax::{DocumentHighlights, FontStyle, SyntaxStyle, SyntaxTheme, analyze};
@@ -70,6 +70,47 @@ fn the_caret_row_takes_ime_and_typing_while_scrolled_away_and_typing_scrolls_bac
     assert!(handle.top_row().get() <= 2, "typing scrolls back");
     let caret = ui.text_cursor_area().ok_or("caret")?;
     assert!(viewport().contains(caret.origin), "{caret:?}");
+    Ok(())
+}
+
+#[test]
+fn the_wheel_scrolls_away_from_the_caret_while_the_ime_sends_empty_preedits() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let source = Source::lines(1_000)?;
+    let (mut ui, _) = source.build();
+    ui.click_on("code-line-10")?;
+    for _ in 0..10 {
+        ui.scroll(Point::new(0.0, -100.0));
+        ui.ime(ImeEvent::Preedit {
+            text: String::new(),
+            cursor: None,
+        });
+        ui.advance(0.0);
+    }
+    let top = source.handle.top_row().get();
+    assert!(top >= 40, "{top}");
+    Ok(())
+}
+
+#[test]
+fn dragging_a_selection_below_the_editor_keeps_scrolling_and_extending_it() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let source = Source::lines(1_000)?;
+    let (mut ui, editor) = source.build();
+    let from = ui.center_of("code-line-2")?;
+    ui.pointer_moved(from);
+    ui.pointer_down(PointerButton::Primary);
+    ui.pointer_moved(Point::new(from.x, HEIGHT - 40.0));
+    ui.pointer_moved(Point::new(from.x, HEIGHT + 30.0));
+    for _ in 0..60 {
+        ui.advance(1.0 / 60.0);
+    }
+    ui.pointer_up(PointerButton::Primary);
+    let top = source.handle.top_row().get();
+    let selection = editor.with(|model| model.selection(source.view).map(|it| it.primary()))?;
+    assert!(top > 10, "{top}");
+    assert!((line_start(editor, 2)?..line_start(editor, 3)?).contains(&selection.anchor));
+    assert!(selection.head > line_start(editor, top)?, "{selection:?}");
     Ok(())
 }
 
