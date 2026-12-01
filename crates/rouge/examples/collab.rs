@@ -266,15 +266,14 @@ fn toggle_mark(member: &Member, mark: MarkId) {
         let Ok(selection) = model.selection(view) else {
             return;
         };
-        let range = selection.primary();
-        let span = range.start()..range.end();
+        let span = selection.primary().range();
         if span.is_empty() {
             return;
         }
         let marks = model.document().marks(span.clone());
         let covered = marks
             .iter()
-            .any(|ranged| ranged.value.kind == mark && ranged.range == (0..span.len()));
+            .any(|ranged| ranged.value.kind == mark && ranged.range == span);
         let _ = model.edit(view, |tx| {
             if covered {
                 tx.remove_mark(span, mark)

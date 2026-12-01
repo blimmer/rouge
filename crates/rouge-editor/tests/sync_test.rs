@@ -1,8 +1,8 @@
 use crate::support::{Kinds, Rng, TestResult, converged, describe, outline};
 use rouge_editor::testing::{Cluster, Peer};
 use rouge_editor::{
-    Attrs, Bias, BlockId, Document, Editor, Mark, OpId, Place, ReplicaId, SyncBatch, Update,
-    Version,
+    Attrs, BlockId, Document, Editor, Mark, OpId, Patch, Place, Point, ReplicaId, SyncBatch,
+    Update, Version,
 };
 
 #[test]
@@ -54,7 +54,7 @@ fn splitting_a_marked_block_keeps_a_peers_typing_anchor_and_marks_in_the_tail() 
     let mut cluster = Cluster::builder(&kinds.document([paragraph])?)
         .forks(1)
         .build()?;
-    let inside = cluster.peers[1].doc().anchor_at(8, Bias::Left)?;
+    let inside = cluster.peers[1].doc().anchor_before(8);
 
     cluster.peers[0].edit(|tx| tx.split(5).map(|_| ()))?;
     cluster.peers[1].insert(11, "!")?;
@@ -129,14 +129,16 @@ fn edits_since_is_exact_across_deletes_undos_and_remote_edits() -> TestResult {
 
     let after = cluster.peers[0].doc();
     assert_eq!(after.text().to_string(), "> 012345six8");
-    let patch = after.edits_since(before.version());
+    let patch: Patch = after.edits_since(&before);
     let ranges: Vec<_> = patch
         .edits()
         .iter()
         .map(|edit| (edit.old.clone(), edit.new.clone()))
         .collect();
     assert_eq!(ranges, [(0..0, 0..2), (6..8, 8..11), (9..10, 12..12)]);
-    assert!(after.edits_since(after.version()).is_empty());
+    let points: Patch<Point> = after.edits_since(&before);
+    assert_eq!(points.edits()[1].new, Point::new(0, 8)..Point::new(0, 11));
+    assert!(after.edits_since::<usize>(after).is_empty());
     Ok(())
 }
 

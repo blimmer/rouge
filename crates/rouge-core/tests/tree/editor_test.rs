@@ -99,13 +99,13 @@ fn replacing_committed_text_is_atomic_and_one_undo_step() -> TestResult {
 }
 
 #[test]
-fn later_replacements_address_the_text_left_by_earlier_ones() {
+fn every_replacement_addresses_the_text_before_the_transaction() {
     let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("ab");
     ui.edit_text(
         EditTransaction::new()
             .replace(0..0, "xyz")
-            .replace(3..5, "!"),
+            .replace(0..2, "!"),
     );
     assert_eq!(value.get(), "xyz!");
 }

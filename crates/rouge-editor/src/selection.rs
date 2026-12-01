@@ -1,16 +1,45 @@
 use crate::EditError;
 use crate::document::Document;
-use crate::position::{Anchor, Bias};
+use crate::position::{Anchor, ToOffset};
 use serde::{Deserialize, Serialize};
+use std::hash::{Hash, Hasher};
+use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub enum SelectionGoal {
     #[default]
     None,
-    Column(usize),
+    HorizontalPosition(f32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+impl SelectionGoal {
+    pub fn horizontal_position(self) -> Option<f32> {
+        match self {
+            Self::None => None,
+            Self::HorizontalPosition(x) => Some(x),
+        }
+    }
+
+    fn key(self) -> Option<u32> {
+        self.horizontal_position().map(f32::to_bits)
+    }
+}
+
+impl PartialEq for SelectionGoal {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for SelectionGoal {}
+
+impl Hash for SelectionGoal {
+    fn hash<T: Hasher>(&self, state: &mut T) {
+        self.key().hash(state);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SelectionRange<T = usize> {
     pub anchor: T,
     pub head: T,
@@ -38,6 +67,14 @@ impl<T: Copy + PartialEq> SelectionRange<T> {
     pub fn is_caret(&self) -> bool {
         self.anchor == self.head
     }
+
+    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> SelectionRange<U> {
+        SelectionRange {
+            anchor: f(self.anchor),
+            head: f(self.head),
+            goal: self.goal,
+        }
+    }
 }
 
 impl SelectionRange<usize> {
@@ -47,6 +84,10 @@ impl SelectionRange<usize> {
 
     pub fn end(&self) -> usize {
         self.anchor.max(self.head)
+    }
+
+    pub fn range(&self) -> Range<usize> {
+        self.start()..self.end()
     }
 
     pub fn is_reversed(&self) -> bool {
@@ -98,18 +139,12 @@ impl<T: Copy + PartialEq> Selection<T> {
 
 impl Selection<usize> {
     pub fn to_anchors(&self, doc: &Document) -> Result<Selection<Anchor>, EditError> {
-        let anchor = |at| doc.anchor_at(at, Bias::Right);
-        let ranges = self
-            .ranges
-            .iter()
-            .map(|range| {
-                Ok(SelectionRange {
-                    anchor: anchor(range.anchor)?,
-                    head: anchor(range.head)?,
-                    goal: range.goal,
-                })
-            })
-            .collect::<Result<_, EditError>>()?;
+        let mut ranges = Vec::with_capacity(self.ranges.len());
+        for range in &self.ranges {
+            range.anchor.to_offset(doc)?;
+            range.head.to_offset(doc)?;
+            ranges.push(range.map(|at| doc.anchor_after(at)));
+        }
         Ok(Selection {
             ranges,
             primary: self.primary,
@@ -118,8 +153,8 @@ impl Selection<usize> {
 
     pub(crate) fn normalized(self, doc: &Document) -> Result<Self, EditError> {
         for range in &self.ranges {
-            doc.text().to_offset(range.anchor)?;
-            doc.text().to_offset(range.head)?;
+            range.anchor.to_offset(doc)?;
+            range.head.to_offset(doc)?;
         }
         let mut order: Vec<usize> = (0..self.ranges.len()).collect();
         order.sort_by_key(|&index| (self.ranges[index].start(), self.ranges[index].end()));
@@ -164,11 +199,7 @@ impl Selection<Anchor> {
         let ranges = self
             .ranges
             .iter()
-            .map(|range| SelectionRange {
-                anchor: doc.resolve(range.anchor),
-                head: doc.resolve(range.head),
-                goal: range.goal,
-            })
+            .map(|range| range.map(|anchor| doc.resolve(anchor)))
             .collect();
         Selection {
             ranges,

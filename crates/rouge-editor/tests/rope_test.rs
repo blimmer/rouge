@@ -4,34 +4,30 @@ use std::iter::once;
 use std::ops::Range;
 
 #[test]
-fn rope_handles_crlf_chunk_boundaries_and_nested_slices() -> TestResult {
+fn only_line_feeds_break_lines_across_chunk_boundaries_and_nested_slices() -> TestResult {
     let mut rope = Rope::from("0123456789abcde\r");
     rope.push_str("\nhello🦀\rworld\nlast");
     assert!(rope.eq_str("0123456789abcde\r\nhello🦀\rworld\nlast"));
-    assert_eq!(rope.line_count(), 4);
-    assert_eq!(rope.line_range(0)?, 0..15);
-    assert_eq!(rope.line_range(1)?, 17..26);
-    assert_eq!(rope.line_range(2)?, 27..32);
-    assert_eq!(rope.line_range(3)?, 33..37);
-    assert_eq!(rope.to_point(16), Err(EditError::InvalidPoint));
-    assert_eq!(rope.clip_offset(16, Bias::Left), 15);
-    assert_eq!(rope.clip_offset(16, Bias::Right), 17);
+    assert_eq!(rope.line_count(), 3);
+    assert_eq!(rope.line_range(0)?, 0..16);
+    assert_eq!(rope.line_range(1)?, 17..32);
+    assert_eq!(rope.line_range(2)?, 33..37);
+    assert_eq!(rope.offset_to_point(16)?, Point::new(0, 16));
+    assert_eq!(rope.clip_offset(16, Bias::Left), 16);
 
     let sub1 = rope.slice(10..30)?;
     assert_eq!(sub1.to_string(), "abcde\r\nhello🦀\rwor");
-    assert_eq!(sub1.line_count(), 3);
-    assert_eq!(sub1.line_range(0)?, 0..5);
-    assert_eq!(sub1.line_range(1)?, 7..16);
-    assert_eq!(sub1.line_range(2)?, 17..20);
+    assert_eq!(sub1.line_count(), 2);
+    assert_eq!(sub1.line_range(0)?, 0..6);
+    assert_eq!(sub1.line_range(1)?, 7..20);
 
     let sub2 = sub1.slice(5..18)?;
     assert_eq!(sub2.to_string(), "\r\nhello🦀\rw");
-    assert_eq!(sub2.line_count(), 3);
-    assert_eq!(sub2.line_range(0)?, 0..0);
-    assert_eq!(sub2.line_range(1)?, 2..11);
-    assert_eq!(sub2.line_range(2)?, 12..13);
-    assert_eq!(sub2.to_utf16_point(11)?, Utf16Point::new(1, 7));
-    assert_eq!(sub2.to_offset(Utf16Point::new(1, 7))?, 11);
+    assert_eq!(sub2.line_count(), 2);
+    assert_eq!(sub2.line_range(0)?, 0..1);
+    assert_eq!(sub2.line_range(1)?, 2..13);
+    assert_eq!(sub2.offset_to_utf16_point(11)?, Utf16Point::new(1, 7));
+    assert_eq!(sub2.utf16_point_to_offset(Utf16Point::new(1, 7))?, 11);
 
     Ok(())
 }
@@ -105,17 +101,20 @@ fn rope_matches_str_model_across_500_random_edits() -> TestResult {
 #[test]
 fn byte_point_and_utf16_positions_are_checked_accurately() -> TestResult {
     let text = Rope::from("a🦀\r\né\rb\n");
-    assert_eq!(text.line_count(), 4);
-    assert_eq!(text.longest_line(), (0, 5));
-    assert_eq!(text.line_range(3)?, 12..12);
-    assert_eq!(text.line_range(4), Err(EditError::InvalidPoint));
+    assert_eq!(text.line_count(), 3);
+    assert_eq!(text.longest_line(), (0, 6));
+    assert_eq!(text.line_range(2)?, 12..12);
+    assert_eq!(text.line_range(3), Err(EditError::InvalidPoint));
     assert_eq!(Rope::new().line_range(0)?, 0..0);
-    assert_eq!(text.to_utf16_point(6), Err(EditError::InvalidPoint));
-    assert_eq!(text.to_point(6), Err(EditError::InvalidPoint));
-    assert_eq!(text.to_utf16_point(2), Err(EditError::InvalidRange));
-    for (line, column) in [(0, 2), (0, 4), (1, 2), (3, 1), (4, 0), (0, usize::MAX)] {
+    assert_eq!(text.offset_to_utf16_point(6)?, Utf16Point::new(0, 4));
+    assert_eq!(text.offset_to_point(6)?, Point::new(0, 6));
+    assert_eq!(text.offset_to_utf16_point(2), Err(EditError::InvalidRange));
+    for (line, column) in [(0, 2), (0, 5), (1, 4), (2, 1), (3, 0), (0, usize::MAX)] {
         let point = Utf16Point { line, column };
-        assert_eq!(text.to_offset(point), Err(EditError::InvalidPoint));
+        assert_eq!(
+            text.utf16_point_to_offset(point),
+            Err(EditError::InvalidPoint)
+        );
     }
     assert!(text.slice(0..usize::MAX).is_err());
     assert!(text.slice(2..5).is_err());
@@ -135,10 +134,14 @@ fn slices_expose_line_metrics_relative_to_their_own_text() -> TestResult {
             let (slice, flat) = (rope.slice(start..end)?, Rope::from(sub));
             assert_eq!(slice.line_count(), flat.line_count(), "{start}..{end}");
             for offset in 0..=sub.len() {
-                let point = flat.to_utf16_point(offset);
-                assert_eq!(slice.to_utf16_point(offset), point, "{start}..{end}");
+                let point = flat.offset_to_utf16_point(offset);
+                assert_eq!(slice.offset_to_utf16_point(offset), point, "{start}..{end}");
                 if let Ok(point) = point {
-                    assert_eq!(slice.to_offset(point)?, offset, "{start}..{end}");
+                    assert_eq!(
+                        slice.utf16_point_to_offset(point)?,
+                        offset,
+                        "{start}..{end}"
+                    );
                 }
             }
         }
@@ -154,14 +157,14 @@ fn metrics_cover_a_multi_chunk_text() -> TestResult {
     assert_eq!(text.line_count(), 20_001);
     let middle = line.len() * 10_000;
     let point = Utf16Point::new(10_000, 3);
-    assert_eq!(text.to_offset(point)?, middle + 6);
-    assert_eq!(text.to_utf16_point(middle + 6)?, point);
-    assert_eq!(text.line_range(10_000)?, middle..middle + 6);
+    assert_eq!(text.utf16_point_to_offset(point)?, middle + 6);
+    assert_eq!(text.offset_to_utf16_point(middle + 6)?, point);
+    assert_eq!(text.line_range(10_000)?, middle..middle + 7);
     Ok(())
 }
 
 #[test]
-fn wide_chunks_crlf_append_and_failed_replace_preserve_invariants() -> TestResult {
+fn wide_chunks_append_and_failed_replace_preserve_invariants() -> TestResult {
     let prefix_128 = format!("{}\r", "a".repeat(127));
     let suffix_128 = format!(
         "\n{}🦀é{}\r\n{}",
@@ -179,24 +182,23 @@ fn wide_chunks_crlf_append_and_failed_replace_preserve_invariants() -> TestResul
     via_append.append(Rope::from(suffix_128.as_str()));
     verify_equivalence(&via_append, &expected)?;
 
-    assert_eq!(via_append.to_point(128), Err(EditError::InvalidPoint));
-    assert_eq!(via_append.clip_offset(128, Bias::Left), 127);
-    assert_eq!(via_append.clip_offset(128, Bias::Right), 129);
+    assert_eq!(via_append.offset_to_point(128)?, Point::new(0, 128));
+    assert_eq!(via_append.clip_offset(128, Bias::Left), 128);
     assert_eq!(
-        via_append.clip_offset(Utf16Point::new(1, 71), Bias::Left),
-        129 + 70
+        via_append.clip_utf16_point(Utf16Point::new(1, 71), Bias::Left),
+        Utf16Point::new(1, 70)
     );
     assert_eq!(
-        via_append.clip_offset(Utf16Point::new(1, 71), Bias::Right),
-        129 + 74
+        via_append.clip_utf16_point(Utf16Point::new(1, 71), Bias::Right),
+        Utf16Point::new(1, 72)
     );
     assert_eq!(
-        via_append.clip_offset(Point::new(1, 72), Bias::Left),
-        129 + 70
+        via_append.clip_point(Point::new(1, 72), Bias::Left),
+        Point::new(1, 70)
     );
     assert_eq!(
-        via_append.clip_offset(Point::new(1, 72), Bias::Right),
-        129 + 74
+        via_append.clip_point(Point::new(1, 72), Bias::Right),
+        Point::new(1, 74)
     );
 
     let snapshot = via_append.clone();
@@ -243,7 +245,7 @@ fn appending_ropes_of_very_different_sizes_keeps_text_in_order() -> TestResult {
     assert!(rope.eq_str(&format!("{model}{large}")));
     assert!(tiny.eq_str(&format!("start\n{model}")));
     assert_eq!(tiny.line_count(), model.matches('\n').count() + 2);
-    assert_eq!(tiny.to_offset(Point::new(1, 0))?, "start\n".len());
+    assert_eq!(tiny.point_to_offset(Point::new(1, 0))?, "start\n".len());
     Ok(())
 }
 
@@ -273,22 +275,11 @@ fn model_lines(text: &str) -> Vec<Range<usize>> {
     let mut start = 0;
     let mut idx = 0;
     while idx < raw.len() {
-        match raw[idx] {
-            b'\r' => {
-                lines.push(start..idx);
-                idx += 1;
-                if idx < raw.len() && raw[idx] == b'\n' {
-                    idx += 1;
-                }
-                start = idx;
-            }
-            b'\n' => {
-                lines.push(start..idx);
-                idx += 1;
-                start = idx;
-            }
-            _ => idx += 1,
+        if raw[idx] == b'\n' {
+            lines.push(start..idx);
+            start = idx + 1;
         }
+        idx += 1;
     }
     lines.push(start..raw.len());
     lines
@@ -314,20 +305,20 @@ fn verify_equivalence(rope: &Rope, model: &str) -> TestResult {
             let abs_byte = expected_range.start + rel_byte;
             let pt = Point::new(line_idx, rel_byte);
             let u16_pt = Utf16Point::new(line_idx, utf16_col);
-            assert_eq!(rope.to_point(abs_byte)?, pt);
-            assert_eq!(rope.to_offset(pt)?, abs_byte);
-            assert_eq!(rope.to_utf16_point(abs_byte)?, u16_pt);
-            assert_eq!(rope.to_offset(u16_pt)?, abs_byte);
+            assert_eq!(rope.offset_to_point(abs_byte)?, pt);
+            assert_eq!(rope.point_to_offset(pt)?, abs_byte);
+            assert_eq!(rope.offset_to_utf16_point(abs_byte)?, u16_pt);
+            assert_eq!(rope.utf16_point_to_offset(u16_pt)?, abs_byte);
             assert_eq!(rope.clip_offset(abs_byte, Bias::Left), abs_byte);
             assert_eq!(rope.clip_point(pt, Bias::Left), pt);
             utf16_col += ch.len_utf16();
         }
         let end_pt = Point::new(line_idx, expected_range.len());
         let end_u16 = Utf16Point::new(line_idx, utf16_col);
-        assert_eq!(rope.to_point(expected_range.end)?, end_pt);
-        assert_eq!(rope.to_offset(end_pt)?, expected_range.end);
-        assert_eq!(rope.to_utf16_point(expected_range.end)?, end_u16);
-        assert_eq!(rope.to_offset(end_u16)?, expected_range.end);
+        assert_eq!(rope.offset_to_point(expected_range.end)?, end_pt);
+        assert_eq!(rope.point_to_offset(end_pt)?, expected_range.end);
+        assert_eq!(rope.offset_to_utf16_point(expected_range.end)?, end_u16);
+        assert_eq!(rope.utf16_point_to_offset(end_u16)?, expected_range.end);
     }
     Ok(())
 }

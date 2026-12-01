@@ -1,6 +1,7 @@
 use super::edit::{CARET_WIDTH, EditScope, Leaf, Shown};
 use super::{ElementId, TextData, Tree};
 use crate::text::{Granularity, Movement, TextLayout, TextRect, boundary};
+use rouge_editor::SelectionRange;
 use rouge_render::{Point, Rect, Size};
 use std::ops::Range;
 
@@ -46,7 +47,7 @@ impl Default for InputHints {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EditTransaction {
     pub(crate) replacements: Vec<(Range<usize>, String)>,
-    pub(crate) selection: Option<(usize, usize)>,
+    pub(crate) selection: Option<SelectionRange>,
     pub(crate) marked: Option<Range<usize>>,
 }
 
@@ -80,7 +81,7 @@ impl EditTransaction {
     }
 
     pub fn select(mut self, anchor: usize, focus: usize) -> Self {
-        self.selection = Some((anchor, focus));
+        self.selection = Some(SelectionRange::new(anchor, focus));
         self
     }
 

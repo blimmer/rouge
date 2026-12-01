@@ -1,11 +1,22 @@
 use crate::support::{TestResult, converged};
 use rouge_editor::testing::Cluster;
 use rouge_editor::{
-    Bias, Document, EditError, Message, Mirror, Origin, PeerPresence, ReplicaId, Selection,
+    Document, EditError, LineEnding, Message, Mirror, Origin, PeerPresence, ReplicaId, Selection,
     SyncBatch, Update,
 };
 
 const MIRROR: ReplicaId = ReplicaId::new(100);
+
+#[test]
+fn windows_line_endings_on_disk_match_the_normalized_document() -> TestResult {
+    let mut disk = Disk::open("one\r\ntwo")?;
+    assert_eq!(disk.live().line_ending(), LineEnding::Windows);
+    assert!(disk.read("one\r\ntwo")?.is_empty());
+    disk.reload("one\r\nTWO")?;
+    disk.cluster.settle();
+    assert_eq!(disk.cluster.texts(), ["one\nTWO"; 3]);
+    Ok(())
+}
 
 #[test]
 fn reading_back_the_last_save_or_the_live_text_sends_nothing() -> TestResult {
@@ -45,7 +56,7 @@ fn a_reload_and_a_concurrent_edit_on_another_line_both_survive() -> TestResult {
 #[test]
 fn a_remote_cursor_on_an_unchanged_line_stays_on_its_text_after_a_reload() -> TestResult {
     let mut disk = Disk::open("alpha\nbeta\ngamma")?;
-    let caret = disk.cluster.peers[2].doc().anchor_at(13, Bias::Right)?;
+    let caret = disk.cluster.peers[2].doc().anchor_after(13);
     disk.cluster.peers[2].presence = Some(PeerPresence::new(Selection::caret(caret)));
     disk.cluster.settle();
 

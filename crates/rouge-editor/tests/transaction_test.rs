@@ -1,7 +1,7 @@
 use crate::support::{Kinds, Rng, TestResult, block, outline, source};
 use rouge_editor::testing::Peer;
 use rouge_editor::{
-    Atom, Attrs, Bias, BlockId, Document, EditError, HistoryMode, Node, Place, Point, Selection,
+    Atom, Attrs, BlockId, Document, EditError, HistoryMode, Node, Place, Point, Selection,
     Utf16Point,
 };
 
@@ -21,6 +21,62 @@ fn replacements_accept_offsets_points_and_utf16_points() -> TestResult {
         scene.edit(|tx| tx.replace(0..99, "")).err(),
         Some(EditError::InvalidRange)
     );
+    Ok(())
+}
+
+#[test]
+fn batched_edits_address_the_text_before_the_batch() -> TestResult {
+    let mut scene = Peer::builder(source("one two three")).build()?;
+    scene.edit(|tx| tx.edit([(8..13, "3"), (0..3, "1"), (4..4, "+")]))?;
+    assert_eq!(scene.text(), "1 +two 3");
+    assert_eq!(
+        scene.edit(|tx| tx.edit([(0..3, "x"), (2..5, "y")])).err(),
+        Some(EditError::InvalidRange)
+    );
+    assert_eq!(scene.text(), "1 +two 3");
+    Ok(())
+}
+
+#[test]
+fn anchors_address_text_that_earlier_steps_moved() -> TestResult {
+    let mut scene = Peer::builder(source("one two")).build()?;
+    let two = scene.doc().anchor_after(4);
+    scene.edit(|tx| {
+        tx.replace(0..0, ">> ")?;
+        tx.replace(two..two, "*")
+    })?;
+    assert_eq!(scene.text(), ">> one *two");
+    Ok(())
+}
+
+#[test]
+fn a_typed_line_break_splits_the_block_like_split_does() -> TestResult {
+    let kinds = Kinds::new()?;
+    let heading = Node::new(kinds.heading).text("Title");
+    let doc = kinds.document([heading, kinds.item("one")])?;
+    let mut scene = Peer::builder(doc).build()?;
+    scene.edit(|tx| tx.replace(5..5, "\nsub"))?;
+    scene.edit(|tx| tx.replace(13..13, "\ntwo\nthree"))?;
+    assert_eq!(
+        outline(scene.doc()),
+        [
+            "heading:Title",
+            "paragraph:sub",
+            "item:one",
+            "item:two",
+            "item:three"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn line_breaks_in_plain_text_need_no_block_metadata() -> TestResult {
+    let mut scene = Peer::builder(source("")).build()?;
+    let version = scene.doc().version().clone();
+    scene.edit(|tx| tx.replace(0..0, "a\r\nb\rc"))?;
+    assert_eq!(scene.text(), "a\nb\nc");
+    assert_eq!(scene.doc().ops_since(&version).len(), 1);
     Ok(())
 }
 
@@ -270,7 +326,7 @@ fn setting_text_keeps_blocks_anchors_and_the_selection_on_untouched_lines() -> T
     let doc = kinds.document([heading, kinds.paragraph("body"), kinds.item("last")])?;
     let mut scene = Peer::builder(doc).caret(13).build()?;
     let blocks = block_ids(scene.doc());
-    let anchor = scene.doc().anchor_at(2, Bias::Right)?;
+    let anchor = scene.doc().anchor_after(2);
 
     scene.edit(|tx| tx.set_text("Title\nnew body\nx\nlast\nz"))?;
     let added = block_ids(scene.doc());
@@ -282,7 +338,7 @@ fn setting_text_keeps_blocks_anchors_and_the_selection_on_untouched_lines() -> T
             "paragraph:new body",
             "paragraph:x",
             "item:last",
-            "paragraph:z"
+            "item:z"
         ]
     );
 

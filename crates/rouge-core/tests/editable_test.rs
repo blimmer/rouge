@@ -5,8 +5,8 @@ mod editor;
 
 use rouge_core::Wake;
 use rouge_core::editor::{
-    Attrs, Bias, Document, Edit, EditError, Editor, HistoryMode, KindSpec, Mark, MarkSpec, Node,
-    PeerPresence, ReplicaId, Schema, Selection, TextModel, ViewId,
+    Attrs, Document, Edit, EditError, Editor, HistoryMode, KindSpec, Mark, MarkSpec, Node, Patch,
+    PeerPresence, ReplicaId, Schema, Selection, SelectionGoal, TextModel, ViewId,
 };
 use rouge_core::testing::{
     BLUE, RED, TestResult, TestUi, TestUiBuilder, WHITE, assert_near, counter,
@@ -401,14 +401,15 @@ fn a_placeholder_paints_only_while_the_editor_is_empty() -> TestResult {
 fn an_editor_binding_turns_typing_into_transactions_observers_can_catch_up_on() -> TestResult {
     let _rt = Runtime::new().enter();
     let editor = signal(Editor::new(Document::source(ReplicaId::new(1), "let x")));
-    let before = editor.with(|model| model.version().clone());
+    let before = editor.with(|model| model.document().clone());
     let mut ui = bound(editor);
     ui.press("end");
     ui.type_text(" = 1");
     assert_eq!(source(editor), "let x = 1");
     let (patch, ops) = editor.with(|model| {
         let doc = model.document();
-        (doc.edits_since(&before), doc.ops_since(&before).len())
+        let patch: Patch = doc.edits_since(&before);
+        (patch, doc.ops_since(before.version()).len())
     });
     let typed = Edit {
         old: 5..5,
@@ -605,10 +606,7 @@ fn a_peers_caret_and_selection_paint_in_its_color_without_focus() -> TestResult 
 
     editor.try_update(|model| -> Result<(), EditError> {
         let doc = model.document();
-        let selection = Selection::range(
-            doc.anchor_at(2, Bias::Right)?,
-            doc.anchor_at(8, Bias::Left)?,
-        );
+        let selection = Selection::range(doc.anchor_after(2), doc.anchor_before(8));
         let red = Attrs::new().with("color", 0xff_00_00_i64);
         model.set_peer_presence(
             ReplicaId::new(2),
@@ -806,6 +804,23 @@ fn keyboard_navigation_and_selection_cross_block_boundaries() -> TestResult {
     ui.press("cmd-a");
     assert_eq!(doc.selection()?, (0, "alpha\nbeta\ngamma".len()));
     assert_eq!(ui.editor().ok_or("focused editor")?.id(), id);
+    Ok(())
+}
+
+#[test]
+fn the_vertical_goal_lives_on_the_views_selection_across_short_lines() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let doc = BlockDoc::new(&["alpha beta", "x", "alpha beta"])?;
+    let mut ui = doc.build();
+    ui.click_on("block-0")?;
+    ui.press("end");
+    ui.press("down");
+    assert_eq!(doc.selection()?, (12, 12));
+    assert!(doc.goal()?.horizontal_position().is_some());
+    ui.press("down");
+    assert_eq!(doc.selection()?, (23, 23));
+    ui.press("left");
+    assert_eq!(doc.goal()?, SelectionGoal::None);
     Ok(())
 }
 
@@ -1025,7 +1040,7 @@ fn page_keys_move_a_document_caret_a_viewport_at_a_time_onto_unmounted_lines() -
         let caret = move || {
             editor.with(|model| {
                 let head = model.selection(view).ok()?.primary().head;
-                Some(model.document().text().to_point(head).ok()?.line)
+                Some(model.document().offset_to_point(head).line)
             })
         };
         let row = move |index: usize| {
@@ -1146,6 +1161,11 @@ impl BlockDoc {
             let range = model.selection(self.view)?.primary();
             Ok((range.anchor, range.head))
         })
+    }
+
+    fn goal(self) -> Result<SelectionGoal, EditError> {
+        self.editor
+            .with(|model| Ok(model.selection(self.view)?.primary().goal))
     }
 }
 

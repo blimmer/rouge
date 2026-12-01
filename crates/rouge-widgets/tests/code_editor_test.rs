@@ -1,6 +1,8 @@
 #![cfg(feature = "syntax")]
 
-use rouge_core::editor::{Document, EditError, Editor, ReplicaId, Selection, ViewId};
+use rouge_core::editor::{
+    Document, EditError, Editor, ReplicaId, Selection, SelectionRange, ViewId,
+};
 use rouge_core::testing::{Member, RED, Room, TestResult, TestUi};
 use rouge_core::{
     Align, Apply, Color, ImeEvent, Point, PointerButton, Rect, Styled, UiPalette,
@@ -55,18 +57,18 @@ fn the_caret_row_takes_ime_and_typing_while_scrolled_away_and_typing_scrolls_bac
         cursor: Some((2, 2)),
     });
     ui.advance(0.0);
-    assert_eq!(line(editor, 2)?, "niline 2 of the file");
+    assert_eq!(line(editor, 2), "niline 2 of the file");
     assert_eq!(ui.editor().ok_or("editor")?.marked(), Some(0..2));
     ui.ime(ImeEvent::Commit("你".into()));
     ui.advance(0.0);
-    assert_eq!(line(editor, 2)?, "你line 2 of the file");
+    assert_eq!(line(editor, 2), "你line 2 of the file");
 
     handle.scroll_to_row(4_000, Align::Top);
     ui.advance(0.0);
     assert_eq!(handle.top_row().get(), 4_000);
     ui.type_text("!");
     ui.advance(0.0);
-    assert_eq!(line(editor, 2)?, "你!line 2 of the file");
+    assert_eq!(line(editor, 2), "你!line 2 of the file");
     assert!(handle.top_row().get() <= 2, "typing scrolls back");
     let caret = ui.text_cursor_area().ok_or("caret")?;
     assert!(viewport().contains(caret.origin), "{caret:?}");
@@ -109,8 +111,8 @@ fn dragging_a_selection_below_the_editor_keeps_scrolling_and_extending_it() -> T
     let top = source.handle.top_row().get();
     let selection = editor.with(|model| model.selection(source.view).map(|it| it.primary()))?;
     assert!(top > 10, "{top}");
-    assert!((line_start(editor, 2)?..line_start(editor, 3)?).contains(&selection.anchor));
-    assert!(selection.head > line_start(editor, top)?, "{selection:?}");
+    assert!((line_start(editor, 2)..line_start(editor, 3)).contains(&selection.anchor));
+    assert!(selection.head > line_start(editor, top), "{selection:?}");
     Ok(())
 }
 
@@ -122,11 +124,32 @@ fn tab_inserts_spaces_at_the_selection() -> TestResult {
     ui.click_on("code-line-4")?;
     ui.press("home");
     ui.press("tab");
-    assert_eq!(line(editor, 4)?, "  line 4 of the file");
+    assert_eq!(line(editor, 4), "  line 4 of the file");
     assert!(ui.has_focus(), "tab stays in the editor");
     ui.press("shift-end");
     ui.press("tab");
-    assert_eq!(line(editor, 4)?, "    ");
+    assert_eq!(line(editor, 4), "    ");
+    Ok(())
+}
+
+#[test]
+fn tab_indents_every_caret_as_one_undo_step() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let source = Source::text("one\ntwo\nthree")?.tab_size(2);
+    let (mut ui, editor) = source.build();
+    ui.click_on("code-line-0")?;
+    let carets = [SelectionRange::caret(0), SelectionRange::caret(4)];
+    let select = |model: &mut Editor| {
+        model.edit(source.view, |tx| {
+            tx.select(Selection::new(carets, 0)?);
+            Ok(())
+        })
+    };
+    editor.try_update(select).ok_or("editor")??;
+    ui.press("tab");
+    assert_eq!([line(editor, 0), line(editor, 1)], ["  one", "  two"]);
+    ui.press("cmd-z");
+    assert_eq!([line(editor, 0), line(editor, 1)], ["one", "two"]);
     Ok(())
 }
 
@@ -177,7 +200,7 @@ fn remote_members_rebind_rows_without_remounting_and_paint_their_cursor() -> Tes
     room.settle();
     ui.advance(0.0);
     let after = ui.stats() - before;
-    assert_eq!(line(editor, 505)?, "line 504 of the file");
+    assert_eq!(line(editor, 505), "line 504 of the file");
     assert_eq!(
         ui.text_of("code-line-505").as_deref(),
         Some("line 504 of the file506")
@@ -187,7 +210,7 @@ fn remote_members_rebind_rows_without_remounting_and_paint_their_cursor() -> Tes
 
     let row = ui.rect_of("code-line-503")?;
     assert!(!ui.render()?.any(row, |pixel| pixel == RED));
-    let offset = line_start(grace.editor(), 503)? + 4;
+    let offset = line_start(grace.editor(), 503) + 4;
     grace.editor().update(|model| {
         let _ = model.edit(grace.view(), |tx| {
             tx.select(Selection::caret(offset));
@@ -296,18 +319,15 @@ fn rows(ui: &TestUi, prefix: &str) -> usize {
     named.filter(|(name, _)| name.starts_with(prefix)).count()
 }
 
-fn line(editor: Signal<Editor>, index: usize) -> Result<String, EditError> {
+fn line(editor: Signal<Editor>, index: usize) -> String {
     editor.with_untracked(|model| {
-        let block = model.document().block_at(index);
-        Ok(block.ok_or(EditError::InvalidPoint)?.text().to_string())
+        let doc = model.document();
+        doc.text_for_range(doc.line_range(index)).collect()
     })
 }
 
-fn line_start(editor: Signal<Editor>, index: usize) -> Result<usize, EditError> {
-    editor.with_untracked(|model| {
-        let block = model.document().block_at(index);
-        Ok(block.ok_or(EditError::InvalidPoint)?.range().start)
-    })
+fn line_start(editor: Signal<Editor>, index: usize) -> usize {
+    editor.with_untracked(|model| model.document().line_range(index).start)
 }
 
 fn numbered(count: usize) -> String {

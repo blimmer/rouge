@@ -51,6 +51,8 @@ The structure and the formats are part of the text. They are not in a different 
 | `Selection` | One or more ranges. The ends are byte offsets (`Selection<usize>`) or anchors (`Selection<Anchor>`). |
 | `Anchor` | A position that stays with a specified byte. It moves when the text moves. |
 | `Rope` | The text. It converts between byte offsets, line and column points, and UTF-16 points. |
+| `ToOffset` | A position in a snapshot: a byte offset, a `Point`, a `Utf16Point`, or an `Anchor`. |
+| `LineEnding` | The line break of a file on disk. The document always uses `"\n"`. |
 | `Session` | Records the operations that one replica sent. It makes a `Message` for each new local change, and it answers other replicas that ask for operations. |
 | `Mirror` | Connects the document to a copy that knows only plain text, for example a file on disk. |
 
@@ -104,13 +106,23 @@ assert_eq!(editor.document().text().to_string(), "Title\nHello world");
 
 If the closure gives an error, the editor applies no changes.
 
+`tx.edit(edits)` applies many replacements as one step. Each range refers to the text before the step, so you do not have to move the later ranges yourself. The ranges must not overlap. `tx.replace(range, text)` is a step with one replacement.
+
+```rust
+use rouge_editor::{Document, Editor, ReplicaId, Selection};
+let mut editor = Editor::new(Document::source(ReplicaId::new(1), "one two"));
+let view = editor.attach(Selection::caret(0))?;
+editor.edit(view, |tx| tx.edit([(4..7, "2"), (0..3, "1")]))?;
+assert_eq!(editor.document().text().to_string(), "1 2");
+```
+
 The editor also applies the schema. It refuses a mark that the block kind does not permit. It refuses text in a block that cannot contain text. In each case, the error is `EditError::InvalidStructure`.
 
 For text without structure, use `Document::source(replica, "text")`. This function needs no schema and gives a document with one block.
 
 ### Structure is text
 
-When you divide a block, the transaction adds a line break. The schema gives the kind of the new block in `split_into`.
+When you divide a block, the transaction adds a line break. The schema gives the kind of the new block in `split_into`. A line break in the text of `tx.edit` or `tx.replace` divides the block in the same way.
 
 ```rust
 editor.edit(view, |tx| tx.split(3).map(|_| ()))?;
@@ -154,20 +166,34 @@ By default, each call to `Editor::edit` is one undo step. You can change this in
 
 The history records only the local edits of this editor. Thus an undo cannot remove the work of a remote person.
 
+`Update::transaction` gives the `TransactionId` of the undo step that holds the change. A merged change gives the identifier of the step that it joined. `Editor::rollback(id)` undoes that step and removes it from the history, but only if it is still the last step. Use it to cancel a composition from an input method.
+
 ## Positions that move with the text
 
-A byte offset is correct for only one snapshot. An `Anchor` identifies a byte by its identity. The `Bias` tells the anchor which side of the byte to stay on. You can convert an anchor to an offset in any later snapshot.
+A byte offset is correct for only one snapshot. An `Anchor` identifies a byte by its identity. `anchor_before` stays with the byte before the position, and `anchor_after` stays with the byte after it. You can convert an anchor to an offset in any later snapshot.
 
 ```rust
-use rouge_editor::{Bias, Document, Editor, ReplicaId, Selection};
+use rouge_editor::{Document, Editor, ReplicaId, Selection};
 
 let mut editor = Editor::new(Document::source(ReplicaId::new(1), "hello"));
 let view = editor.attach(Selection::caret(0))?;
 
-let end = editor.document().anchor_at(5, Bias::Left)?;
+let end = editor.document().anchor_before(5);
 editor.edit(view, |tx| tx.replace(0..0, ">> "))?;
 assert_eq!(editor.document().resolve(end), 8);
+editor.edit(view, |tx| tx.replace(end..end, "!"))?;
+assert_eq!(editor.document().text().to_string(), ">> hello!");
 ```
+
+An anchor is a `ToOffset`, as are a byte offset, a `Point`, and a `Utf16Point`. Each function that takes a position or a range takes any of these types. The `Document` functions that read the text do not give errors. They move a position to the nearest correct position:
+
+- `offset_to_point` and `offset_to_utf16_point` convert a position to a line and a column.
+- `clip_offset` converts a position to a byte offset on a character boundary.
+- `line_range` and `line_len` give the bytes of one line.
+- `text_for_range` gives the text of a range as chunks. `contains_str_at` compares the text at a position with a string.
+- `marks` and `atoms` give offsets in the document. `BlockRef::marks` and `BlockRef::atoms` give offsets in the block.
+
+`Document::edits_since(&before)` gives the changes after an earlier snapshot as a `Patch`. The type of the patch selects the unit of the ranges: `Patch<usize>` for bytes, `Patch<Point>` for lines and columns, or `Patch<Utf16Point>`.
 
 The editor keeps the selection of each view as anchors. `Editor::selection` gives the selection as offsets.
 
@@ -236,7 +262,7 @@ If the transport can lose messages, call `Session::resync` when the connection s
 
 A `Mirror` connects the document to a copy that knows only plain text, for example a file on disk. `Mirror::new(&doc, replica)` makes a mirror. It keeps a baseline, that is, the document as the external copy knows it, and it makes operations with its own `ReplicaId`. These are remote changes, so `undo` does not remove them.
 
-- `observe(&live, text)` compares the baseline with the external text, as `set_text` does, and gives a `SyncBatch`. Apply it with `Editor::apply_remote` and send it to the other replicas. If the text is the text that you wrote last, or the live text, the batch is empty.
+- `observe(&live, text)` compares the baseline with the external text, as `set_text` does, and gives a `SyncBatch`. It changes `"\r\n"` and `"\r"` to `"\n"` first. Apply it with `Editor::apply_remote` and send it to the other replicas. If the text is the text that you wrote last, or the live text, the batch is empty.
 - `checkpoint(&written)` makes the snapshot that you wrote the new baseline. It ignores a snapshot that does not contain all the operations of the mirror, so apply each batch from `observe` before you take the snapshot that you write.
 - `is_dirty(&live)` tells if the live text is different from the baseline.
 - Only one mirror can make operations with a given `ReplicaId`. Use a new `ReplicaId` for each connection, and never use a `ReplicaId` for two document histories, for example when a server starts again and makes a new document from the file.
@@ -251,6 +277,18 @@ editor.apply_remote(disk.observe(editor.document(), "one\nTWO")?);
 assert_eq!(editor.document().text().to_string(), "ONE\nTWO");
 disk.checkpoint(editor.document());
 assert!(!disk.is_dirty(editor.document()));
+```
+
+## Line endings
+
+The document uses only `"\n"` as a line break. `Document::source`, `Node::text`, `tx.edit`, and `Mirror::observe` change `"\r\n"` and `"\r"` to `"\n"`. `Document::source` records the line ending of the text in `Document::line_ending`. To write the file, use `doc.line_ending().apply(&text)`.
+
+```rust
+use rouge_editor::{Document, LineEnding, ReplicaId};
+let doc = Document::source(ReplicaId::new(1), "one\r\ntwo");
+assert_eq!(doc.text().to_string(), "one\ntwo");
+assert_eq!(doc.line_ending(), LineEnding::Windows);
+assert_eq!(doc.line_ending().apply("one\ntwo"), "one\r\ntwo");
 ```
 
 ## Internal design: the sum tree and the rope
@@ -317,9 +355,9 @@ let mut rope = Rope::from("let x = 1;\nlet 🦀 = 2;\n");
 assert_eq!(rope.len_bytes(), 25);
 assert_eq!(rope.line_count(), 3);
 
-assert_eq!(rope.to_point(15)?, Point::new(1, 4));
-assert_eq!(rope.to_offset(Point::new(1, 4))?, 15);
-assert_eq!(rope.to_utf16_point(19)?, Utf16Point::new(1, 6));
+assert_eq!(rope.offset_to_point(15)?, Point::new(1, 4));
+assert_eq!(rope.point_to_offset(Point::new(1, 4))?, 15);
+assert_eq!(rope.offset_to_utf16_point(19)?, Utf16Point::new(1, 6));
 assert_eq!(rope.line_range(1)?, 11..24);
 
 assert_eq!(rope.clip_offset(17, Bias::Left), 15);
@@ -345,10 +383,10 @@ The text CRDT keeps a `SumTree` of fragments in document sequence. It also keeps
 
 A fragment records the insert operation that made it. It also records if it is visible. The summary of a fragment counts the visible bytes and the deleted bytes independently.
 
-- `anchor_at` searches the fragment tree by visible offset. The result is the insert operation that owns the byte.
+- `anchor_before` and `anchor_after` search the fragment tree by visible offset. The result is the insert operation that owns the byte.
 - `resolve` does the opposite. A `TreeMap` converts the identity of a byte to the position of its fragment in document sequence. A search for that position gives the current offset of the byte.
 
-The summary of a fragment also contains the newest version below the node. Thus `Document::edits_since(&version)` does not go into a subtree that has no changes after that version.
+The summary of a fragment also contains the newest version below the node. Thus `Document::edits_since(&before)` does not go into a subtree that has no changes after that version.
 
 ## Why the design is correct
 

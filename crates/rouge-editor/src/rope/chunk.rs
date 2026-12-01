@@ -37,7 +37,7 @@ impl Chunk {
             if byte >= 240 {
                 four_byte |= bit;
             }
-            if byte == b'\n' || (byte == b'\r' && raw.get(idx + 1) != Some(&b'\n')) {
+            if byte == b'\n' {
                 line_breaks |= bit;
             }
         }
@@ -75,38 +75,14 @@ impl Chunk {
             return;
         }
         let base = self.text.len();
-        if base > 0 && self.ends_with_cr() && slice.starts_with_lf() {
-            self.line_breaks &= !(1u128 << (base - 1));
-        }
         self.chars |= slice.chars << base;
         self.chars_utf16 |= slice.chars_utf16 << base;
         self.line_breaks |= slice.line_breaks << base;
         self.text.push_str(slice.text);
     }
 
-    pub(super) fn pop_trailing_cr(&mut self) {
-        let idx = self.text.len() - 1;
-        let mask = prefix_mask(idx);
-        self.text.pop();
-        self.chars &= mask;
-        self.chars_utf16 &= mask;
-        self.line_breaks &= mask;
-    }
-
-    pub(super) fn ends_with_cr(&self) -> bool {
-        self.text.as_bytes().last() == Some(&b'\r')
-    }
-
-    pub(super) fn starts_with_lf(&self) -> bool {
-        self.text.as_bytes().first() == Some(&b'\n')
-    }
-
     pub(super) fn is_char_boundary(&self, byte: usize) -> bool {
         self.as_slice().is_char_boundary(byte)
-    }
-
-    pub(super) fn is_mid_crlf(&self, byte: usize) -> bool {
-        self.as_slice().is_mid_crlf(byte)
     }
 
     pub(super) fn utf16_in_range(&self, range: Range<usize>) -> usize {
@@ -145,14 +121,7 @@ impl Chunk {
         if after == 0 {
             (self.len(), false)
         } else {
-            let term = after.trailing_zeros() as usize;
-            let raw = self.text.as_bytes();
-            let end = if raw[term] == b'\n' && term > line_start && raw[term - 1] == b'\r' {
-                term - 1
-            } else {
-                term
-            };
-            (end, true)
+            (after.trailing_zeros() as usize, true)
         }
     }
 
@@ -183,10 +152,6 @@ impl<'a> ChunkSlice<'a> {
         self.text
     }
 
-    pub(super) fn starts_with_lf(&self) -> bool {
-        self.text.as_bytes().first() == Some(&b'\n')
-    }
-
     pub(super) fn to_chunk(self) -> Chunk {
         let mut text = ArrayString::new();
         text.push_str(self.text);
@@ -207,15 +172,11 @@ impl<'a> ChunkSlice<'a> {
         }
         let mask = prefix_mask(mid);
         let (left_text, right_text) = self.text.split_at(mid);
-        let mut left_breaks = self.line_breaks & mask;
-        if left_text.as_bytes().last() == Some(&b'\r') {
-            left_breaks |= 1u128 << (mid - 1);
-        }
         let left = Self {
             text: left_text,
             chars: self.chars & mask,
             chars_utf16: self.chars_utf16 & mask,
-            line_breaks: left_breaks,
+            line_breaks: self.line_breaks & mask,
         };
         let right = Self {
             text: right_text,
@@ -232,25 +193,16 @@ impl<'a> ChunkSlice<'a> {
         }
         let text = &self.text[range.clone()];
         let mask = range_mask(range.start, range.end);
-        let mut line_breaks = (self.line_breaks & mask) >> range.start;
-        if text.as_bytes().last() == Some(&b'\r') {
-            line_breaks |= 1u128 << (text.len() - 1);
-        }
         Self {
             text,
             chars: (self.chars & mask) >> range.start,
             chars_utf16: (self.chars_utf16 & mask) >> range.start,
-            line_breaks,
+            line_breaks: (self.line_breaks & mask) >> range.start,
         }
     }
 
     pub(super) fn is_char_boundary(&self, byte: usize) -> bool {
         byte == self.len() || (byte < self.len() && ((self.chars >> byte) & 1) == 1)
-    }
-
-    pub(super) fn is_mid_crlf(&self, byte: usize) -> bool {
-        let raw = self.text.as_bytes();
-        byte > 0 && byte < raw.len() && raw[byte - 1] == b'\r' && raw[byte] == b'\n'
     }
 
     pub(super) fn len_utf16(&self) -> usize {
@@ -293,12 +245,6 @@ impl<'a> ChunkSlice<'a> {
 
     pub(super) fn clip_byte(&self, byte: usize, bias: Bias) -> usize {
         let clamped = byte.min(self.len());
-        if self.is_mid_crlf(clamped) {
-            return match bias {
-                Bias::Left => clamped - 1,
-                Bias::Right => clamped + 1,
-            };
-        }
         if self.is_char_boundary(clamped) {
             return clamped;
         }

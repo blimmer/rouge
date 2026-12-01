@@ -1,6 +1,7 @@
 use crate::EditError;
 use crate::document::Document;
 use crate::id::ReplicaId;
+use crate::line_ending::LineEnding;
 use crate::sync::SyncBatch;
 use crate::transaction::Transaction;
 
@@ -19,13 +20,14 @@ impl Mirror {
     }
 
     pub fn observe(&mut self, live: &Document, text: &str) -> Result<SyncBatch, EditError> {
-        if live.text().eq_str(text) && self.holds_own_ops(live) {
+        let text = LineEnding::normalize(text);
+        if live.text().eq_str(&text) && self.holds_own_ops(live) {
             self.baseline = live.fork(self.replica);
             return Ok(SyncBatch::default());
         }
         let since = self.baseline.version().clone();
         let mut transaction = Transaction::new(self.baseline.clone());
-        transaction.set_text(text)?;
+        transaction.set_text(&text)?;
         self.baseline = transaction.into_document();
         Ok(self.baseline.ops_since(&since))
     }

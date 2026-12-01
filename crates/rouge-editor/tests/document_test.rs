@@ -1,7 +1,8 @@
 use crate::support::{Kinds, TestResult, block, outline};
 use rouge_editor::testing::Peer;
 use rouge_editor::{
-    Atom, Attrs, BlockId, Document, EditError, Mark, Node, Point, ReplicaId, Utf16Point,
+    Atom, Attrs, Bias, BlockId, Document, EditError, LineEnding, Mark, Node, Point, ReplicaId,
+    Utf16Point,
 };
 
 #[test]
@@ -34,7 +35,7 @@ fn blocks_are_the_lines_of_one_text_with_kinds_attrs_and_depth() -> TestResult {
     assert_eq!(doc.block(nested.id())?.index(), 2);
     assert_eq!(nested.range(), 10..16);
     assert_eq!(doc.block_containing(12)?.id(), nested.id());
-    assert_eq!(doc.text().to_offset(Point::new(2, 3))?, 13);
+    assert_eq!(doc.clip_offset(Point::new(2, 3), Bias::Left), 13);
     Ok(())
 }
 
@@ -42,12 +43,50 @@ fn blocks_are_the_lines_of_one_text_with_kinds_attrs_and_depth() -> TestResult {
 fn a_source_document_is_plain_lines_with_no_block_metadata() -> TestResult {
     let doc = Document::source(ReplicaId::new(1), "fn main() {\r\n    🦀\r\n}");
     assert_eq!(outline(&doc), ["code:fn main() {", "code:    🦀", "code:}"]);
-    assert_eq!(doc.text().to_utf16_point(21)?, Utf16Point::new(1, 6));
+    assert_eq!(doc.text().to_string(), "fn main() {\n    🦀\n}");
+    assert_eq!(doc.line_ending(), LineEnding::Windows);
+    assert_eq!(doc.offset_to_utf16_point(20), Utf16Point::new(1, 6));
     assert_eq!(
         doc.ops_since(&Document::source(ReplicaId::new(2), "").version().clone())
             .len(),
         1
     );
+    Ok(())
+}
+
+#[test]
+fn snapshot_conversions_clip_and_accept_offsets_points_and_anchors() -> TestResult {
+    let mut scene = Peer::builder(Document::source(ReplicaId::new(1), "a🦀\nsecond")).build()?;
+    let doc = scene.doc();
+    assert_eq!(doc.offset_to_point(2), Point::new(0, 1));
+    assert_eq!(doc.offset_to_point(99), Point::new(1, 6));
+    assert_eq!(doc.offset_to_utf16_point(5), Utf16Point::new(0, 3));
+    assert_eq!(doc.clip_offset(Point::new(0, 99), Bias::Left), 5);
+    assert_eq!((doc.line_range(1), doc.line_range(9)), (6..12, 6..12));
+    assert_eq!(doc.line_len(0), 5);
+    assert!(doc.contains_str_at(Point::new(1, 0), "sec"));
+    assert!(!doc.contains_str_at(10, "ndx"));
+
+    let second = doc.anchor_after(6);
+    scene.insert(0, ">")?;
+    let doc = scene.doc();
+    assert_eq!(doc.offset_to_point(second), Point::new(1, 0));
+    let text: String = doc
+        .text_for_range(second..doc.anchor_before(Point::new(1, 3)))
+        .collect();
+    assert_eq!(text, "sec");
+    Ok(())
+}
+
+#[test]
+fn document_marks_and_atoms_are_absolute_and_block_ones_are_local() -> TestResult {
+    let kinds = Kinds::new()?;
+    let doc = kinds.document([kinds.paragraph("one"), kinds.paragraph("some bold")])?;
+    let mut scene = Peer::builder(doc).build()?;
+    scene.edit(|tx| tx.add_mark(9..13, Mark::new(kinds.bold)))?;
+    assert_eq!(scene.doc().marks(4..13)[0].range, 9..13);
+    let block = scene.doc().block_at(1).ok_or("block")?;
+    assert_eq!(block.marks()[0].range, 5..9);
     Ok(())
 }
 

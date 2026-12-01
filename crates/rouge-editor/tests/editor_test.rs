@@ -1,8 +1,8 @@
 use crate::support::{Kinds, TestResult, block, converged, source};
 use rouge_editor::testing::{Cluster, Peer};
 use rouge_editor::{
-    Bias, BlockChange, BlockId, Edit, EditError, Filter, HistoryMode, Mark, Origin, Selection,
-    SelectionRange, Transaction,
+    BlockChange, BlockId, Edit, EditError, Filter, HistoryMode, Mark, Origin, Selection,
+    SelectionRange, Transaction, TransactionId,
 };
 
 #[test]
@@ -28,10 +28,38 @@ fn merged_typing_undoes_as_one_group_until_the_group_is_sealed() -> TestResult {
 }
 
 #[test]
+fn transactions_keep_their_id_through_merges_undo_and_redo() -> TestResult {
+    let mut scene = Peer::builder(source("")).build()?;
+    let first = typed_once(&mut scene, "a", HistoryMode::Separate)?;
+    let merged = typed_once(&mut scene, "b", HistoryMode::Merge)?;
+    let second = typed_once(&mut scene, "c", HistoryMode::Separate)?;
+    assert!(first.is_some());
+    assert_eq!(merged, first);
+    assert_ne!(second, first);
+    assert_eq!(typed_once(&mut scene, "d", HistoryMode::Skip)?, None);
+    assert_eq!(scene.undo().and_then(|update| update.transaction()), second);
+    assert_eq!(scene.redo().and_then(|update| update.transaction()), second);
+    Ok(())
+}
+
+#[test]
+fn rollback_only_undoes_the_named_transaction_while_it_is_the_latest() -> TestResult {
+    let mut scene = Peer::builder(source("")).build()?;
+    let first = typed_once(&mut scene, "a", HistoryMode::Separate)?.ok_or("recorded")?;
+    typed(&mut scene, "b", HistoryMode::Separate)?;
+    assert!(scene.editor.rollback(first).is_none());
+    assert_eq!(scene.text(), "ab");
+    scene.undo();
+    assert!(scene.editor.rollback(first).is_some());
+    assert_eq!(scene.text(), "");
+    Ok(())
+}
+
+#[test]
 fn merging_never_joins_another_views_entry_and_rollback_discards_redo() -> TestResult {
     let mut scene = Peer::builder(source("")).build()?;
     let other = scene.editor.attach(Selection::caret(0))?;
-    typed(&mut scene, "a", HistoryMode::Merge)?;
+    let first = typed_once(&mut scene, "a", HistoryMode::Merge)?.ok_or("recorded")?;
     scene.editor.edit(other, |tx| {
         tx.history(HistoryMode::Merge);
         tx.replace(1..1, "b")
@@ -39,7 +67,7 @@ fn merging_never_joins_another_views_entry_and_rollback_discards_redo() -> TestR
     scene.undo();
     assert_eq!(scene.text(), "a");
 
-    scene.editor.rollback(scene.view);
+    scene.editor.rollback(first);
     assert_eq!(scene.text(), "");
     assert!(scene.redo().is_some(), "the first undo is still redoable");
     scene.editor.clear_history();
@@ -175,8 +203,8 @@ fn selections_and_anchors_follow_remote_edits() -> TestResult {
         tx.select(Selection::new(ranges, 0)?);
         Ok(())
     })?;
-    let left = cluster.peers[0].doc().anchor_at(5, Bias::Left)?;
-    let right = cluster.peers[0].doc().anchor_at(5, Bias::Right)?;
+    let left = cluster.peers[0].doc().anchor_before(5);
+    let right = cluster.peers[0].doc().anchor_after(5);
 
     cluster.peers[1].insert(5, ",")?;
     cluster.peers[1].insert(0, ">> ")?;
@@ -236,4 +264,19 @@ fn typed(scene: &mut Peer, text: &str, mode: HistoryMode) -> TestResult {
         })?;
     }
     Ok(())
+}
+
+fn typed_once(
+    scene: &mut Peer,
+    text: &str,
+    mode: HistoryMode,
+) -> Result<Option<TransactionId>, EditError> {
+    let at = scene.caret()?;
+    let update = scene.edit(|tx| {
+        tx.history(mode);
+        tx.replace(at..at, text)?;
+        tx.select(Selection::caret(at + text.len()));
+        Ok(())
+    })?;
+    Ok(update.transaction())
 }

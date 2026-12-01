@@ -2,10 +2,10 @@ use crate::EditError;
 use crate::attrs::{AttrValue, Attrs};
 use crate::document::{DEPTH, Document, KIND};
 use crate::id::{AtomId, BlockId, ByteId, OpId};
+use crate::line_ending::LineEnding;
 use crate::marks::{ATOM_STR, Atom, Mark};
 use crate::node::{Fragment, Node, Place};
-use crate::position::Anchor;
-use crate::rope::ToOffset;
+use crate::position::{Anchor, ToOffset};
 use crate::schema::{KindId, KindSpec, MarkId, TextModel};
 use crate::selection::Selection;
 use crate::sync::{Change, Op};
@@ -89,55 +89,51 @@ impl Transaction {
         self.history = history;
     }
 
-    pub fn replace<T: ToOffset>(&mut self, range: Range<T>, text: &str) -> Result<(), EditError> {
-        let rope = self.doc.text();
-        let (start, end) = (rope.to_offset(range.start)?, rope.to_offset(range.end)?);
-        if start > end {
+    pub fn edit<T: ToOffset, S: AsRef<str>>(
+        &mut self,
+        edits: impl IntoIterator<Item = (Range<T>, S)>,
+    ) -> Result<(), EditError> {
+        let mut resolved = Vec::new();
+        for (range, text) in edits {
+            let (start, end) = (
+                range.start.to_offset(&self.doc)?,
+                range.end.to_offset(&self.doc)?,
+            );
+            if start > end {
+                return Err(EditError::InvalidRange);
+            }
+            resolved.push((start..end, text));
+        }
+        resolved.sort_by_key(|(range, _)| (range.start, range.end));
+        if resolved
+            .windows(2)
+            .any(|pair| pair[1].0.start < pair[0].0.end)
+        {
             return Err(EditError::InvalidRange);
         }
-        let start_block = self.doc.block_containing(start)?;
-        let end_block = self.doc.block_containing(end)?;
-        let textless = self.doc.schema().text_model(start_block.kind())? == TextModel::None;
-        let reshape = if textless && !text.is_empty() && !text.starts_with(['\n', '\r']) {
-            if start < end
-                && start_block.index() < end_block.index()
-                && self.doc.schema().text_model(end_block.kind())? == TextModel::Text
-            {
-                Some((start_block.id(), self.shape_of(end_block.id())))
-            } else {
-                return Err(EditError::InvalidStructure);
-            }
-        } else {
-            None
-        };
-        if start < end {
-            let spans = self.doc.crdt().spans_in(start..end);
-            self.run(Change::SetVisible {
-                spans,
-                visible: false,
-            });
-        }
-        if let Some((target, shape)) = reshape {
-            self.shape(target.0, &shape);
-        }
-        if !text.is_empty() {
-            self.insert(start, text);
-            self.inserted.push(start..start + text.len());
+        let (mut added, mut removed) = (0, 0);
+        for (range, text) in resolved {
+            let text = LineEnding::normalize(text.as_ref());
+            let start = range.start + added - removed;
+            self.replace_one(start, start + range.len(), &text)?;
+            (added, removed) = (added + text.len(), removed + range.len());
         }
         Ok(())
+    }
+
+    pub fn replace<T: ToOffset>(&mut self, range: Range<T>, text: &str) -> Result<(), EditError> {
+        self.edit([(range, text)])
     }
 
     pub fn set_text(&mut self, text: &str) -> Result<(), EditError> {
+        let text = LineEnding::normalize(text);
         let old = self.doc.text().to_string();
-        for hunk in line_diff(&old, text) {
-            let start = hunk.new.start;
-            self.replace(start..start + hunk.old.len(), &text[hunk.new])?;
-        }
-        Ok(())
+        let hunks = line_diff(&old, &text);
+        self.edit(hunks.into_iter().map(|hunk| (hunk.old, &text[hunk.new])))
     }
 
     pub fn insert_atom(&mut self, at: impl ToOffset, atom: Atom) -> Result<AtomId, EditError> {
-        let at = self.doc.text().to_offset(at)?;
+        let at = at.to_offset(&self.doc)?;
         let schema = self.doc.schema().clone();
         let spec = schema.atom(atom.kind).ok_or(EditError::InvalidStructure)?;
         schema.check_atom_attrs(atom.kind, &atom.attrs)?;
@@ -163,14 +159,8 @@ impl Transaction {
     }
 
     pub fn split(&mut self, at: impl ToOffset) -> Result<BlockId, EditError> {
-        let at = self.doc.text().to_offset(at)?;
-        let block = self.doc.block_containing(at)?;
-        let kind = self.doc.schema().split_target(block.kind());
-        let attrs = if kind == block.kind() {
-            block.attrs()
-        } else {
-            self.doc.schema().default_attrs(kind)
-        };
+        let at = at.to_offset(&self.doc)?;
+        let Shape { kind, attrs, .. } = self.split_shape(at)?;
         self.split_as(at, kind, attrs)
     }
 
@@ -180,7 +170,7 @@ impl Transaction {
         kind: KindId,
         attrs: Attrs,
     ) -> Result<BlockId, EditError> {
-        let at = self.doc.text().to_offset(at)?;
+        let at = at.to_offset(&self.doc)?;
         let depth = self.doc.block_containing(at)?.depth();
         self.check(kind, &attrs, true)?;
         let byte = ByteId::new(self.insert(at, "\n"), 0);
@@ -288,8 +278,8 @@ impl Transaction {
         range: Range<T>,
         fragment: &Fragment,
     ) -> Result<(), EditError> {
-        let at = self.doc.text().to_offset(range.start)?;
-        let end = self.doc.text().to_offset(range.end)?;
+        let at = range.start.to_offset(&self.doc)?;
+        let end = range.end.to_offset(&self.doc)?;
         self.replace(at..end, "")?;
         let depth = self.doc.block_containing(at)?.depth();
         let mut nodes = fragment.nodes.clone();
@@ -309,6 +299,72 @@ impl Transaction {
                 let _ = self.add_mark(range.clone(), mark.clone());
             }
         }
+    }
+
+    fn replace_one(&mut self, start: usize, end: usize, text: &str) -> Result<(), EditError> {
+        let start_block = self.doc.block_containing(start)?;
+        let end_block = self.doc.block_containing(end)?;
+        let textless = self.doc.schema().text_model(start_block.kind())? == TextModel::None;
+        let reshape = if textless && !text.is_empty() && !text.starts_with('\n') {
+            if start < end
+                && start_block.index() < end_block.index()
+                && self.doc.schema().text_model(end_block.kind())? == TextModel::Text
+            {
+                Some((start_block.id(), self.shape_of(end_block.id())))
+            } else {
+                return Err(EditError::InvalidStructure);
+            }
+        } else {
+            None
+        };
+        if start < end {
+            let spans = self.doc.crdt().spans_in(start..end);
+            self.run(Change::SetVisible {
+                spans,
+                visible: false,
+            });
+        }
+        if let Some((target, shape)) = reshape {
+            self.shape(target.0, &shape);
+        }
+        if text.is_empty() {
+            return Ok(());
+        }
+        let shape = if text.contains('\n') {
+            Some(self.split_shape(start)?).filter(|shape| !self.is_plain(shape))
+        } else {
+            None
+        };
+        if let Some(shape) = &shape {
+            self.check(shape.kind, &shape.attrs, true)?;
+        }
+        let op = self.insert(start, text);
+        if let Some(shape) = shape {
+            for (at, _) in text.match_indices('\n') {
+                self.shape(ByteId::new(op, at as u32), &shape);
+            }
+        }
+        self.inserted.push(start..start + text.len());
+        Ok(())
+    }
+
+    fn split_shape(&self, at: usize) -> Result<Shape, EditError> {
+        let block = self.doc.block_containing(at)?;
+        let kind = self.doc.schema().split_target(block.kind());
+        let attrs = if kind == block.kind() {
+            block.attrs()
+        } else {
+            self.doc.schema().default_attrs(kind)
+        };
+        Ok(Shape {
+            kind,
+            attrs,
+            depth: block.depth(),
+        })
+    }
+
+    fn is_plain(&self, shape: &Shape) -> bool {
+        shape.kind == self.doc.schema().default_kind() && shape.attrs.is_empty() && shape.depth == 0
     }
 
     fn run(&mut self, change: Change) -> OpId {
@@ -347,8 +403,10 @@ impl Transaction {
         kind: MarkId,
         attrs: Option<Attrs>,
     ) -> Result<(), EditError> {
-        let rope = self.doc.text();
-        let (start, end) = (rope.to_offset(range.start)?, rope.to_offset(range.end)?);
+        let (start, end) = (
+            range.start.to_offset(&self.doc)?,
+            range.end.to_offset(&self.doc)?,
+        );
         if start > end {
             return Err(EditError::InvalidRange);
         }

@@ -1,4 +1,4 @@
-use rouge_core::editor::{Document, Editor};
+use rouge_core::editor::{Document, Editor, Patch};
 use rouge_core::{Color, SpanStyle, Underline, WrapIndent};
 use rouge_reactive::{ReadSignal, Signal, effect, signal};
 use rouge_syntax::{
@@ -33,9 +33,9 @@ pub fn document_highlights(
             _ if next.text().len_bytes() > MAX_SOURCE_BYTES => None,
             None => stream.append(&next.text().to_string()).ok(),
             Some(before) => {
-                let patch = next.edits_since(before.version());
+                let patch: Patch = next.edits_since(before);
                 let edits = patch.edits().iter().map(|edit| {
-                    let text: String = next.text().chunks_in(edit.new.clone()).collect();
+                    let text: String = next.text_for_range(edit.new.clone()).collect();
                     (edit.old.clone(), text)
                 });
                 stream.edit(edits).ok()

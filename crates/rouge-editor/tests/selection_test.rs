@@ -5,7 +5,7 @@ use rouge_editor::{EditError, Selection, SelectionGoal, SelectionRange};
 #[test]
 fn overlapping_ranges_merge_and_keep_the_primary_direction_and_goal() -> TestResult {
     let mut scene = Peer::builder(source("0123456789")).build()?;
-    let reversed = SelectionRange::new(6, 3).with_goal(SelectionGoal::Column(4));
+    let reversed = SelectionRange::new(6, 3).with_goal(SelectionGoal::HorizontalPosition(4.0));
     let ranges = [
         SelectionRange::new(8, 9),
         SelectionRange::new(0, 4),
@@ -17,11 +17,11 @@ fn overlapping_ranges_merge_and_keep_the_primary_direction_and_goal() -> TestRes
         Ok(())
     })?;
     let selection = scene.editor.selection(scene.view)?;
-    let merged = SelectionRange::new(6, 0).with_goal(SelectionGoal::Column(4));
+    let merged = SelectionRange::new(6, 0).with_goal(SelectionGoal::HorizontalPosition(4.0));
     assert_eq!(selection.ranges(), [merged, SelectionRange::new(8, 9)]);
     assert_eq!(selection.primary(), merged);
     assert!(merged.is_reversed());
-    assert_eq!((merged.start(), merged.end()), (0, 6));
+    assert_eq!(merged.range(), 0..6);
     Ok(())
 }
 
@@ -50,4 +50,12 @@ fn detached_views_are_unknown() -> TestResult {
     assert_eq!(scene.insert(0, "x").err(), Some(EditError::UnknownView));
     assert!(scene.undo().is_none());
     Ok(())
+}
+
+#[test]
+fn ranges_map_their_ends_and_expose_an_ordered_range() {
+    let range = SelectionRange::new(5, 2).with_goal(SelectionGoal::HorizontalPosition(1.5));
+    assert_eq!(range.range(), 2..5);
+    let doubled = range.map(|at| at * 2);
+    assert_eq!(doubled, SelectionRange::new(10, 4).with_goal(range.goal));
 }

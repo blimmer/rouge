@@ -1,7 +1,9 @@
 use crate::attrs::{AttrValue, Attrs};
 use crate::id::BlockId;
+use crate::line_ending::LineEnding;
 use crate::marks::{ATOM_STR, Atom, Mark, Ranged};
 use crate::schema::KindId;
+use std::borrow::Cow;
 use std::mem::take;
 use std::ops::Range;
 use std::sync::Arc;
@@ -39,7 +41,11 @@ impl Node {
     }
 
     pub fn text(mut self, text: impl Into<String>) -> Self {
-        self.text = text.into();
+        let text = text.into();
+        self.text = match LineEnding::normalize(&text) {
+            Cow::Borrowed(_) => text,
+            Cow::Owned(normalized) => normalized,
+        };
         self
     }
 

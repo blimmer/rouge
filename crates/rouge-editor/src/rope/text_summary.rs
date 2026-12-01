@@ -21,7 +21,6 @@ impl TextSummary {
         if bytes == 0 {
             return Self::default();
         }
-        let raw = chunk.text.as_bytes();
         let chars = chunk.chars.count_ones() as usize;
         let utf16 = chunk.chars_utf16.count_ones() as usize;
         let line_count = chunk.line_breaks.count_ones() as usize;
@@ -48,12 +47,7 @@ impl TextSummary {
 
         while bits != 0 {
             let term = bits.trailing_zeros() as usize;
-            let content_end = if raw[term] == b'\n' && term > line_start && raw[term - 1] == b'\r' {
-                term - 1
-            } else {
-                term
-            };
-            let line_len = content_end - line_start;
+            let line_len = term - line_start;
             if row == 0 {
                 first_line_bytes = line_len;
             }

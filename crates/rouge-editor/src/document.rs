@@ -1,10 +1,11 @@
 use crate::EditError;
 use crate::attrs::{AttrValue, Attrs};
 use crate::id::{AtomId, BlockId, ByteId, OpId, ReplicaId, Version};
+use crate::line_ending::LineEnding;
 use crate::marks::{ATOM_CHAR, Atom, Mark, MarkOp, Ranged, project};
 use crate::node::{Fragment, Node};
-use crate::position::{Anchor, Bias, Edit, Patch};
-use crate::rope::{Rope, ToOffset};
+use crate::position::{Anchor, Bias, Edit, Patch, Point, ToOffset, Utf16Point};
+use crate::rope::{Chunks, Rope, TextDimension};
 use crate::schema::{KindId, MarkId, Schema, TextModel};
 use crate::sync::{Change, Op, Span, SyncBatch};
 use crate::text_crdt::TextCrdt;
@@ -37,6 +38,7 @@ pub struct Document {
     lamport: u64,
     version: Version,
     token: Arc<()>,
+    line_ending: LineEnding,
     text: TextCrdt,
     attrs: TreeMap<(ByteId, Arc<str>), Lww>,
     marks: Arc<Vec<(OpId, MarkOp)>>,
@@ -57,10 +59,11 @@ impl Document {
 
     pub fn source(replica: ReplicaId, text: &str) -> Self {
         let mut doc = Self::empty(replica, Schema::source());
+        doc.line_ending = LineEnding::detect(text);
         if !text.is_empty() {
             let op = doc.stamp(Change::Insert {
                 origin: None,
-                text: text.into(),
+                text: LineEnding::normalize(text).into(),
             });
             doc.apply(op);
         }
@@ -74,6 +77,7 @@ impl Document {
             lamport: 0,
             version: Version::new(),
             token: Arc::new(()),
+            line_ending: LineEnding::default(),
             text: TextCrdt::default(),
             attrs: TreeMap::default(),
             marks: Arc::default(),
@@ -106,8 +110,42 @@ impl Document {
         Arc::ptr_eq(&self.token, &other.token)
     }
 
+    pub fn line_ending(&self) -> LineEnding {
+        self.line_ending
+    }
+
     pub fn text(&self) -> &Rope {
         self.text.rope()
+    }
+
+    pub fn text_for_range<T: ToOffset>(&self, range: Range<T>) -> Chunks<'_> {
+        self.text().chunks_in(self.clip_range(&range))
+    }
+
+    pub fn contains_str_at(&self, at: impl ToOffset, needle: &str) -> bool {
+        let at = at.clip_offset(self, Bias::Left);
+        self.text().eq_str_in(at..at + needle.len(), needle)
+    }
+
+    pub fn clip_offset(&self, at: impl ToOffset, bias: Bias) -> usize {
+        at.clip_offset(self, bias)
+    }
+
+    pub fn offset_to_point(&self, at: impl ToOffset) -> Point {
+        self.text().points_at(at.clip_offset(self, Bias::Left)).0
+    }
+
+    pub fn offset_to_utf16_point(&self, at: impl ToOffset) -> Utf16Point {
+        self.text().points_at(at.clip_offset(self, Bias::Left)).1
+    }
+
+    pub fn line_range(&self, row: usize) -> Range<usize> {
+        let row = row.min(self.text().line_count() - 1);
+        self.text().line_range(row).unwrap_or_default()
+    }
+
+    pub fn line_len(&self, row: usize) -> usize {
+        self.line_range(row).len()
     }
 
     pub fn block_count(&self) -> usize {
@@ -142,19 +180,25 @@ impl Document {
                 .and_then(|(offset, visible)| visible.then_some(offset + 1))
         };
         start
-            .and_then(|start| self.text().to_point(start).ok())
+            .and_then(|start| self.text().offset_to_point(start).ok())
             .filter(|point| point.column == 0)
             .and_then(|point| self.block_at(point.line))
             .ok_or(EditError::UnknownBlock(id))
     }
 
-    pub fn block_containing(&self, offset: usize) -> Result<BlockRef<'_>, EditError> {
-        self.block_at(self.line_of(offset))
+    pub fn block_containing(&self, at: impl ToOffset) -> Result<BlockRef<'_>, EditError> {
+        self.block_at(self.line_of(at.to_offset(self)?))
             .ok_or(EditError::InvalidRange)
     }
 
-    pub fn anchor_at(&self, at: impl ToOffset, bias: Bias) -> Result<Anchor, EditError> {
-        Ok(self.text.anchor_at(self.text().to_offset(at)?, bias))
+    pub fn anchor_before(&self, at: impl ToOffset) -> Anchor {
+        self.text
+            .anchor_at(at.clip_offset(self, Bias::Left), Bias::Left)
+    }
+
+    pub fn anchor_after(&self, at: impl ToOffset) -> Anchor {
+        self.text
+            .anchor_at(at.clip_offset(self, Bias::Left), Bias::Right)
     }
 
     pub fn resolve(&self, anchor: Anchor) -> usize {
@@ -164,7 +208,8 @@ impl Document {
         })
     }
 
-    pub fn marks(&self, range: Range<usize>) -> Vec<Ranged<Mark>> {
+    pub fn marks<T: ToOffset>(&self, range: Range<T>) -> Vec<Ranged<Mark>> {
+        let range = self.clip_range(&range);
         let mut out: Vec<Ranged<Mark>> = Vec::new();
         for span in self.project(&range) {
             let clip = span.range.start.max(range.start)..span.range.end.min(range.end);
@@ -179,7 +224,7 @@ impl Document {
                 }
                 let next = self.block_at(block.index + 1);
                 let stop = clip.end.min(next.map_or(clip.end, |next| next.start));
-                let piece = clip.start.max(block.start) - range.start..stop - range.start;
+                let piece = clip.start.max(block.start)..stop;
                 match out[first..].last_mut() {
                     Some(last) if last.range.end == piece.start => last.range.end = piece.end,
                     _ => out.push(Ranged::new(piece, span.value.clone())),
@@ -189,7 +234,8 @@ impl Document {
         out
     }
 
-    pub fn atoms(&self, range: Range<usize>) -> Vec<(usize, Atom)> {
+    pub fn atoms<T: ToOffset>(&self, range: Range<T>) -> Vec<(usize, Atom)> {
+        let range = self.clip_range(&range);
         let mut out = Vec::new();
         let mut at = range.start;
         for chunk in self.text().chunks_in(range.clone()) {
@@ -202,18 +248,15 @@ impl Document {
                         attrs: self.attrs_of(byte),
                     })
                 });
-                out.extend(atom.map(|atom| (at + index - range.start, atom)));
+                out.extend(atom.map(|atom| (at + index, atom)));
             }
             at += chunk.len();
         }
         out
     }
 
-    pub fn slice(&self, range: Range<usize>) -> Result<Fragment, EditError> {
-        let (start, end) = (
-            self.text().to_offset(range.start)?,
-            self.text().to_offset(range.end)?,
-        );
+    pub fn slice<T: ToOffset>(&self, range: Range<T>) -> Result<Fragment, EditError> {
+        let (start, end) = (range.start.to_offset(self)?, range.end.to_offset(self)?);
         if start > end {
             return Err(EditError::InvalidRange);
         }
@@ -224,8 +267,8 @@ impl Document {
                 kind: block.kind(),
                 attrs: block.attrs(),
                 text: self.text().slice(part.clone())?.to_string(),
-                marks: self.marks(part.clone()),
-                atoms: self.atoms(part),
+                marks: local_marks(self.marks(part.clone()), part.start),
+                atoms: local_atoms(self.atoms(part.clone()), part.start),
                 depth: block.depth(),
                 children: Vec::new(),
             });
@@ -237,8 +280,14 @@ impl Document {
         Ok(Fragment { nodes })
     }
 
-    pub fn edits_since(&self, since: &Version) -> Patch {
-        Patch::new(self.text.edits_since(since))
+    pub fn edits_since<T: TextDimension>(&self, since: &Document) -> Patch<T> {
+        let (old, new) = (since.text(), self.text());
+        let edits = self.text.edits_since(since.version()).into_iter();
+        let edits = edits.map(|edit| Edit {
+            old: T::from_offset(old, edit.old.start)..T::from_offset(old, edit.old.end),
+            new: T::from_offset(new, edit.new.start)..T::from_offset(new, edit.new.end),
+        });
+        Patch::new(edits.collect())
     }
 
     pub fn ops_since(&self, since: &Version) -> SyncBatch {
@@ -263,7 +312,12 @@ impl Document {
     }
 
     pub(crate) fn line_of(&self, offset: usize) -> usize {
-        self.text().clip_point(offset, Bias::Left).line
+        self.offset_to_point(offset).line
+    }
+
+    fn clip_range<T: ToOffset>(&self, range: &Range<T>) -> Range<usize> {
+        let start = range.start.clip_offset(self, Bias::Left);
+        start..range.end.clip_offset(self, Bias::Right).max(start)
     }
 
     pub(crate) fn raw(&self, target: ByteId, name: &Arc<str>) -> Option<&AttrValue> {
@@ -540,10 +594,27 @@ impl BlockRef<'_> {
     }
 
     pub fn marks(&self) -> Vec<Ranged<Mark>> {
-        self.doc.marks(self.range())
+        local_marks(self.doc.marks(self.range()), self.start)
     }
 
     pub fn atoms(&self) -> Vec<(usize, Atom)> {
-        self.doc.atoms(self.range())
+        local_atoms(self.doc.atoms(self.range()), self.start)
     }
+}
+
+fn local_marks(marks: Vec<Ranged<Mark>>, start: usize) -> Vec<Ranged<Mark>> {
+    let local = |ranged: Ranged<Mark>| {
+        Ranged::new(
+            ranged.range.start - start..ranged.range.end - start,
+            ranged.value,
+        )
+    };
+    marks.into_iter().map(local).collect()
+}
+
+fn local_atoms(atoms: Vec<(usize, Atom)>, start: usize) -> Vec<(usize, Atom)> {
+    atoms
+        .into_iter()
+        .map(|(at, atom)| (at - start, atom))
+        .collect()
 }

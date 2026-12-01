@@ -1,3 +1,4 @@
+use crate::EditError;
 use crate::document::Document;
 use crate::id::{BlockId, ByteId};
 use serde::{Deserialize, Serialize};
@@ -124,25 +125,91 @@ impl Sub for Utf16Point {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Edit {
-    pub old: Range<usize>,
-    pub new: Range<usize>,
+pub struct Edit<T = usize> {
+    pub old: Range<T>,
+    pub new: Range<T>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Patch(Arc<[Edit]>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Patch<T = usize>(Arc<[Edit<T>]>);
 
-impl Patch {
-    pub(crate) fn new(edits: Vec<Edit>) -> Self {
+impl<T> Default for Patch<T> {
+    fn default() -> Self {
+        Self(Arc::new([]))
+    }
+}
+
+impl<T> Patch<T> {
+    pub(crate) fn new(edits: Vec<Edit<T>>) -> Self {
         Self(edits.into())
     }
 
-    pub fn edits(&self) -> &[Edit] {
+    pub fn edits(&self) -> &[Edit<T>] {
         &self.0
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+pub trait ToOffset {
+    fn to_offset(&self, doc: &Document) -> Result<usize, EditError>;
+
+    fn clip_offset(&self, doc: &Document, bias: Bias) -> usize;
+}
+
+impl<T: ToOffset> ToOffset for &T {
+    fn to_offset(&self, doc: &Document) -> Result<usize, EditError> {
+        (*self).to_offset(doc)
+    }
+
+    fn clip_offset(&self, doc: &Document, bias: Bias) -> usize {
+        (*self).clip_offset(doc, bias)
+    }
+}
+
+impl ToOffset for usize {
+    fn to_offset(&self, doc: &Document) -> Result<usize, EditError> {
+        if doc.text().is_char_boundary(*self) {
+            Ok(*self)
+        } else {
+            Err(EditError::InvalidRange)
+        }
+    }
+
+    fn clip_offset(&self, doc: &Document, bias: Bias) -> usize {
+        doc.text().clip_offset(*self, bias)
+    }
+}
+
+impl ToOffset for Point {
+    fn to_offset(&self, doc: &Document) -> Result<usize, EditError> {
+        doc.text().point_to_offset(*self)
+    }
+
+    fn clip_offset(&self, doc: &Document, bias: Bias) -> usize {
+        doc.text().clip_point_offset(*self, bias)
+    }
+}
+
+impl ToOffset for Utf16Point {
+    fn to_offset(&self, doc: &Document) -> Result<usize, EditError> {
+        doc.text().utf16_point_to_offset(*self)
+    }
+
+    fn clip_offset(&self, doc: &Document, bias: Bias) -> usize {
+        doc.text().clip_utf16_point_offset(*self, bias)
+    }
+}
+
+impl ToOffset for Anchor {
+    fn to_offset(&self, doc: &Document) -> Result<usize, EditError> {
+        Ok(doc.resolve(*self))
+    }
+
+    fn clip_offset(&self, doc: &Document, _bias: Bias) -> usize {
+        doc.resolve(*self)
     }
 }
 

@@ -2,7 +2,7 @@ use crate::EditError;
 use crate::document::{Document, Readiness};
 use crate::id::{BlockId, ReplicaId, Version};
 use crate::marks::Mark;
-use crate::position::{Anchor, BlockChange, Patch};
+use crate::position::{Anchor, BlockChange, Patch, Point};
 use crate::selection::Selection;
 use crate::sync::{Change, Op, PeerPresence, SyncBatch};
 use crate::transaction::{HistoryMode, Transaction};
@@ -14,6 +14,9 @@ const BULK: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewId(u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TransactionId(u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -35,6 +38,7 @@ pub struct Update {
     changes: Arc<[BlockChange]>,
     view: Option<ViewId>,
     origin: Origin,
+    transaction: Option<TransactionId>,
 }
 
 impl Update {
@@ -45,7 +49,8 @@ impl Update {
         view: Option<ViewId>,
         origin: Origin,
     ) -> Self {
-        let patch = document.edits_since(before.version());
+        let patch = document.edits_since(&before);
+        let rows: Patch<Point> = document.edits_since(&before);
         let mut changes: Vec<BlockChange> = Vec::new();
         let mut push = |change| {
             if !changes.contains(&change) {
@@ -53,19 +58,18 @@ impl Update {
             }
         };
         let id = |doc: &Document, line| doc.block_at(line).map(|block| block.id());
-        for edit in patch.edits() {
-            let line = document.line_of(edit.new.start);
+        for edit in rows.edits() {
+            let line = edit.new.start.line;
             let Some(block) = id(&document, line) else {
                 continue;
             };
             push(BlockChange::Text { block });
-            let old = before.line_of(edit.old.start)..before.line_of(edit.old.end);
+            let old = edit.old.start.line..edit.old.end.line;
             for from in old.filter_map(|line| id(&before, line + 1)) {
                 push(BlockChange::Joined { into: block, from });
             }
-            for new in
-                (line..document.line_of(edit.new.end)).filter_map(|line| id(&document, line + 1))
-            {
+            let new = line..edit.new.end.line;
+            for new in new.filter_map(|line| id(&document, line + 1)) {
                 push(BlockChange::Split { block, new });
             }
         }
@@ -98,6 +102,7 @@ impl Update {
             changes: changes.into(),
             view,
             origin,
+            transaction: None,
         }
     }
 
@@ -124,6 +129,10 @@ impl Update {
     pub fn origin(&self) -> Origin {
         self.origin
     }
+
+    pub fn transaction(&self) -> Option<TransactionId> {
+        self.transaction
+    }
 }
 
 #[derive(Clone)]
@@ -141,6 +150,7 @@ struct Recorded {
 
 #[derive(Clone, Debug)]
 struct Entry {
+    id: TransactionId,
     changes: Vec<Change>,
     origin: ViewId,
     views: Vec<Recorded>,
@@ -151,25 +161,44 @@ struct History {
     undo: Vec<Entry>,
     redo: Vec<Entry>,
     sealed: bool,
+    next: u64,
 }
 
 impl History {
-    fn record(&mut self, mut entry: Entry, merge: bool) {
+    fn record(
+        &mut self,
+        changes: Vec<Change>,
+        origin: ViewId,
+        views: Vec<Recorded>,
+        merge: bool,
+    ) -> TransactionId {
         self.redo.clear();
+        let sealed = take(&mut self.sealed);
         match self.undo.last_mut() {
-            Some(last) if merge && !self.sealed && last.origin == entry.origin => {
-                entry.changes.append(&mut last.changes);
-                last.changes = entry.changes;
-                for state in entry.views {
+            Some(last) if merge && !sealed && last.origin == origin => {
+                let mut changes = changes;
+                changes.append(&mut last.changes);
+                last.changes = changes;
+                for state in views {
                     match last.views.iter_mut().find(|own| own.view == state.view) {
                         Some(own) => own.expect = state.expect,
                         None => last.views.push(state),
                     }
                 }
+                last.id
             }
-            _ => self.undo.push(entry),
+            _ => {
+                self.next += 1;
+                let id = TransactionId(self.next);
+                self.undo.push(Entry {
+                    id,
+                    changes,
+                    origin,
+                    views,
+                });
+                id
+            }
         }
-        self.sealed = false;
     }
 
     fn stack(&mut self, origin: Origin) -> &mut Vec<Entry> {
@@ -300,15 +329,13 @@ impl Editor {
             });
         }
         let changes: Vec<Change> = inverse.into_iter().rev().flatten().collect();
-        if history != HistoryMode::Skip && !changes.is_empty() {
-            let entry = Entry {
-                changes,
-                origin: view,
-                views,
-            };
-            self.history.record(entry, history == HistoryMode::Merge);
-        }
-        Ok(self.commit(next, &ops, Some(view), Origin::Local))
+        let transaction = (history != HistoryMode::Skip && !changes.is_empty()).then(|| {
+            let merge = history == HistoryMode::Merge;
+            self.history.record(changes, view, views, merge)
+        });
+        let mut update = self.commit(next, &ops, Some(view), Origin::Local);
+        update.transaction = transaction;
+        Ok(update)
     }
 
     pub fn undo(&mut self, view: ViewId) -> Option<Update> {
@@ -319,7 +346,9 @@ impl Editor {
         self.travel(view, Origin::Redo)
     }
 
-    pub fn rollback(&mut self, view: ViewId) -> Option<Update> {
+    pub fn rollback(&mut self, transaction: TransactionId) -> Option<Update> {
+        let last = self.history.undo.last();
+        let view = last.filter(|entry| entry.id == transaction)?.origin;
         let update = self.travel(view, Origin::Undo)?;
         self.history.redo.pop();
         Some(update)
@@ -330,7 +359,10 @@ impl Editor {
     }
 
     pub fn clear_history(&mut self) {
-        self.history = History::default();
+        self.history = History {
+            next: self.history.next,
+            ..History::default()
+        };
     }
 
     pub fn apply_remote(&mut self, batch: SyncBatch) -> Update {
@@ -413,12 +445,15 @@ impl Editor {
         let changes: Vec<Change> = inverse.into_iter().rev().flatten().collect();
         if !changes.is_empty() {
             self.history.stack(opposite).push(Entry {
+                id: entry.id,
                 changes,
                 origin: entry.origin,
                 views,
             });
         }
-        Some(self.commit(next, &ops, Some(view), direction))
+        let mut update = self.commit(next, &ops, Some(view), direction);
+        update.transaction = Some(entry.id);
+        Some(update)
     }
 
     fn commit(

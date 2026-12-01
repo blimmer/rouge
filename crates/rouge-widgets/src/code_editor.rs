@@ -2,7 +2,7 @@ use crate::syntax::syntax_spans;
 use crate::tokens::{HAIRLINE, Space, UNIT};
 use crate::typography::{CODE, UiStyles};
 use crate::util::{Name, TestId, chrome, field_name, labelled};
-use rouge_core::editor::{BlockId, Editor, Selection, ViewId};
+use rouge_core::editor::{BlockId, Editor, ViewId};
 use rouge_core::{
     Apply, BuildCx, DelegateStyle, Div, EditableDocument, IntoProp, Key, KeyEvent, Modifiers, Prop,
     Role, ScrollLinked, StyleDelta, Styled, Theme, View, VirtualListHandle, component, div,
@@ -93,7 +93,7 @@ impl View for CodeEditor {
         let caret = memo(move || {
             editor.with(|model| {
                 let head = model.selection(view).ok()?.primary().head;
-                Some(model.document().text().to_point(head).ok()?.line)
+                Some(model.document().offset_to_point(head).line)
             })
         });
         let syntax = self.syntax;
@@ -234,15 +234,13 @@ fn indent(editor: Signal<Editor>, view: ViewId, columns: u8, event: &KeyEvent) -
     }
     let spaces = " ".repeat(usize::from(columns));
     let edited = editor.try_update(|model| {
-        let range = model.selection(view).ok()?.primary();
-        let (start, end) = (range.start(), range.end());
-        let caret = start + spaces.len();
-        let edit = model.edit(view, |tx| {
-            tx.replace(start..end, &spaces)?;
-            tx.select(Selection::caret(caret));
-            Ok(())
-        });
-        edit.ok()
+        let selection = model.selection(view).ok()?;
+        let ranges = selection
+            .ranges()
+            .iter()
+            .map(|range| (range.range(), &spaces));
+        let edits: Vec<_> = ranges.collect();
+        model.edit(view, |tx| tx.edit(edits)).ok()
     });
     edited.flatten().is_some()
 }

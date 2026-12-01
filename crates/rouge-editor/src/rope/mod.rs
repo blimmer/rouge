@@ -95,10 +95,8 @@ impl Rope {
             self.chunks.append(other.chunks);
             return;
         };
-        let crlf_bridge = l_last.ends_with_cr() && r_first.starts_with_lf();
-        let need_merge = crlf_bridge
-            || l_last.len() < MIN_CHUNK_BYTES
-            || l_last.len() + r_first.len() <= MAX_CHUNK_BYTES;
+        let need_merge =
+            l_last.len() < MIN_CHUNK_BYTES || l_last.len() + r_first.len() <= MAX_CHUNK_BYTES;
         if !need_merge {
             self.chunks.append(other.chunks);
             return;
@@ -116,39 +114,17 @@ impl Rope {
         if slice.is_empty() {
             return;
         }
-        if let Some(last) = self.chunks.last() {
-            let crlf_bridge = last.ends_with_cr() && slice.starts_with_lf();
-            if crlf_bridge && last.len() == MAX_CHUNK_BYTES {
-                self.chunks.update_last(Chunk::pop_trailing_cr);
-                let mut first = Chunk::new("\r");
-                if slice.len() < MAX_CHUNK_BYTES {
-                    first.append(slice);
-                    self.chunks.push(first);
-                } else {
-                    let mid = advance_split(slice.as_str(), MIN_CHUNK_BYTES);
-                    let (left, right) = slice.split_at(mid);
-                    first.append(left);
-                    self.chunks.push(first);
-                    self.chunks.push(right.to_chunk());
-                }
-                return;
-            }
-            if crlf_bridge
-                || last.len() < MIN_CHUNK_BYTES
-                || last.len() + slice.len() <= MAX_CHUNK_BYTES
-            {
-                let take = if last.len() + slice.len() <= MAX_CHUNK_BYTES {
-                    slice.len()
-                } else {
-                    let target = MIN_CHUNK_BYTES
-                        .saturating_sub(last.len())
-                        .max(usize::from(crlf_bridge));
-                    advance_split(slice.as_str(), target)
-                };
-                let (head, tail) = slice.split_at(take);
-                self.chunks.update_last(|chunk| chunk.append(head));
-                slice = tail;
-            }
+        if let Some(last) = self.chunks.last()
+            && (last.len() < MIN_CHUNK_BYTES || last.len() + slice.len() <= MAX_CHUNK_BYTES)
+        {
+            let take = if last.len() + slice.len() <= MAX_CHUNK_BYTES {
+                slice.len()
+            } else {
+                advance_split(slice.as_str(), MIN_CHUNK_BYTES.saturating_sub(last.len()))
+            };
+            let (head, tail) = slice.split_at(take);
+            self.chunks.update_last(|chunk| chunk.append(head));
+            slice = tail;
         }
         if !slice.is_empty() {
             self.chunks.push(slice.to_chunk());
@@ -204,30 +180,63 @@ impl Rope {
         Chunks { cursor, start, end }
     }
 
-    pub fn to_offset(&self, pos: impl ToOffset) -> Result<usize, EditError> {
-        pos.to_offset(self)
+    pub fn offset_to_point(&self, offset: usize) -> Result<Point, EditError> {
+        Ok(self.locate(offset)?.0)
     }
 
-    pub fn to_point(&self, pos: impl ToOffset) -> Result<Point, EditError> {
-        Ok(self.locate(pos.to_offset(self)?)?.0)
+    pub fn offset_to_utf16_point(&self, offset: usize) -> Result<Utf16Point, EditError> {
+        Ok(self.locate(offset)?.1)
     }
 
-    pub fn to_utf16_point(&self, pos: impl ToOffset) -> Result<Utf16Point, EditError> {
-        Ok(self.locate(pos.to_offset(self)?)?.1)
+    pub fn point_to_offset(&self, point: Point) -> Result<usize, EditError> {
+        self.seek_point(point, |line, needed| {
+            (needed <= line.len() && line.is_char_boundary(needed)).then_some(needed)
+        })
+        .ok_or(EditError::InvalidPoint)
     }
 
-    pub fn clip_offset(&self, pos: impl ToOffset, bias: Bias) -> usize {
-        pos.clip_offset(self, bias)
+    pub fn utf16_point_to_offset(&self, point: Utf16Point) -> Result<usize, EditError> {
+        self.seek_point(point, |line, needed| line.utf16_to_byte(needed))
+            .ok_or(EditError::InvalidPoint)
     }
 
-    pub fn clip_point(&self, pos: impl ToOffset, bias: Bias) -> Point {
-        self.locate(pos.clip_offset(self, bias))
-            .map_or_default(|(point, _)| point)
+    pub fn clip_offset(&self, offset: usize, bias: Bias) -> usize {
+        if offset == 0 {
+            return 0;
+        }
+        if offset >= self.len_bytes() {
+            return self.len_bytes();
+        }
+        let (chunk_start, item) = self.chunks.find::<usize, _>(&offset, Bias::Right);
+        let Some(chunk) = item else {
+            return self.len_bytes();
+        };
+        chunk_start + chunk.clip_byte(offset - chunk_start, bias)
     }
 
-    pub fn clip_utf16_point(&self, pos: impl ToOffset, bias: Bias) -> Utf16Point {
-        self.locate(pos.clip_offset(self, bias))
-            .map_or_default(|(_, point)| point)
+    pub fn clip_point(&self, point: Point, bias: Bias) -> Point {
+        self.points_at(self.clip_point_offset(point, bias)).0
+    }
+
+    pub fn clip_utf16_point(&self, point: Utf16Point, bias: Bias) -> Utf16Point {
+        self.points_at(self.clip_utf16_point_offset(point, bias)).1
+    }
+
+    pub(crate) fn clip_point_offset(&self, point: Point, bias: Bias) -> usize {
+        self.seek_point(point, |line, needed| {
+            Some(line.clip_byte(needed.min(line.len()), bias))
+        })
+        .unwrap_or(self.len_bytes())
+    }
+
+    pub(crate) fn clip_utf16_point_offset(&self, point: Utf16Point, bias: Bias) -> usize {
+        self.seek_point(point, |line, needed| Some(line.clip_utf16(needed, bias)))
+            .unwrap_or(self.len_bytes())
+    }
+
+    pub(crate) fn points_at(&self, offset: usize) -> (Point, Utf16Point) {
+        self.locate(self.clip_offset(offset, Bias::Left))
+            .unwrap_or_default()
     }
 
     pub fn line_range(&self, line: usize) -> Result<Range<usize>, EditError> {
@@ -282,9 +291,6 @@ impl Rope {
         if !chunk.is_char_boundary(local) {
             return Err(EditError::InvalidRange);
         }
-        if chunk.is_mid_crlf(local) {
-            return Err(EditError::InvalidPoint);
-        }
         let (delta_point, delta_utf16) = chunk.offset_to_points(local);
         Ok((point + delta_point, utf16 + delta_utf16))
     }
@@ -306,20 +312,6 @@ impl Rope {
         let (line_end, _) = chunk.line_end_excluding_break(line_start);
         resolve(chunk.slice(line_start..line_end), overshoot.column())
             .map(|local| base + line_start + local)
-    }
-
-    fn clip_byte_offset(&self, byte: usize, bias: Bias) -> usize {
-        if byte == 0 {
-            return 0;
-        }
-        if byte >= self.len_bytes() {
-            return self.len_bytes();
-        }
-        let (chunk_start, item) = self.chunks.find::<usize, _>(&byte, Bias::Right);
-        let Some(chunk) = item else {
-            return self.len_bytes();
-        };
-        chunk_start + chunk.clip_byte(byte - chunk_start, bias)
     }
 }
 
@@ -465,51 +457,25 @@ impl Coordinate for Utf16Point {
     }
 }
 
-pub trait ToOffset {
-    fn to_offset(&self, rope: &Rope) -> Result<usize, EditError>;
-
-    fn clip_offset(&self, rope: &Rope, bias: Bias) -> usize;
+pub trait TextDimension: Copy + Ord {
+    fn from_offset(text: &Rope, offset: usize) -> Self;
 }
 
-impl ToOffset for usize {
-    fn to_offset(&self, rope: &Rope) -> Result<usize, EditError> {
-        if rope.is_char_boundary(*self) {
-            Ok(*self)
-        } else {
-            Err(EditError::InvalidRange)
-        }
-    }
-
-    fn clip_offset(&self, rope: &Rope, bias: Bias) -> usize {
-        rope.clip_byte_offset(*self, bias)
+impl TextDimension for usize {
+    fn from_offset(text: &Rope, offset: usize) -> Self {
+        text.clip_offset(offset, Bias::Left)
     }
 }
 
-impl ToOffset for Point {
-    fn to_offset(&self, rope: &Rope) -> Result<usize, EditError> {
-        rope.seek_point(*self, |line, needed| {
-            (needed <= line.len() && line.is_char_boundary(needed)).then_some(needed)
-        })
-        .ok_or(EditError::InvalidPoint)
-    }
-
-    fn clip_offset(&self, rope: &Rope, bias: Bias) -> usize {
-        rope.seek_point(*self, |line, needed| {
-            Some(line.clip_byte(needed.min(line.len()), bias))
-        })
-        .unwrap_or(rope.len_bytes())
+impl TextDimension for Point {
+    fn from_offset(text: &Rope, offset: usize) -> Self {
+        text.points_at(offset).0
     }
 }
 
-impl ToOffset for Utf16Point {
-    fn to_offset(&self, rope: &Rope) -> Result<usize, EditError> {
-        rope.seek_point(*self, |line, needed| line.utf16_to_byte(needed))
-            .ok_or(EditError::InvalidPoint)
-    }
-
-    fn clip_offset(&self, rope: &Rope, bias: Bias) -> usize {
-        rope.seek_point(*self, |line, needed| Some(line.clip_utf16(needed, bias)))
-            .unwrap_or(rope.len_bytes())
+impl TextDimension for Utf16Point {
+    fn from_offset(text: &Rope, offset: usize) -> Self {
+        text.points_at(offset).1
     }
 }
 
@@ -627,7 +593,6 @@ fn choose_chunk_split(text: &str) -> usize {
     if text.len() <= MAX_CHUNK_BYTES {
         return text.len();
     }
-    let raw = text.as_bytes();
     let target = if text.len() <= MAX_CHUNK_BYTES + MIN_CHUNK_BYTES {
         text.len() / 2
     } else {
@@ -637,24 +602,14 @@ fn choose_chunk_split(text: &str) -> usize {
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    if end > 0 && end < raw.len() && raw[end - 1] == b'\r' && raw[end] == b'\n' {
-        end -= 1;
-    }
     if end == 0 {
-        if raw.len() >= 2 && raw[0] == b'\r' && raw[1] == b'\n' {
-            return 2;
-        }
         return text.chars().next().map_or(text.len(), char::len_utf8);
     }
     end
 }
 
 fn advance_split(text: &str, mut offset: usize) -> usize {
-    let raw = text.as_bytes();
-    while offset < raw.len() && !text.is_char_boundary(offset) {
-        offset += 1;
-    }
-    if offset > 0 && offset < raw.len() && raw[offset - 1] == b'\r' && raw[offset] == b'\n' {
+    while offset < text.len() && !text.is_char_boundary(offset) {
         offset += 1;
     }
     offset

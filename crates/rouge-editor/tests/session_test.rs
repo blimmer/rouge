@@ -1,7 +1,7 @@
 use crate::support::{Kinds, TestResult, converged, source};
 use rouge_editor::testing::{Cluster, Peer};
 use rouge_editor::{
-    Attrs, Bias, Document, EditError, Mark, Message, PeerPresence, ReplicaId, Selection, Version,
+    Attrs, Document, EditError, Mark, Message, PeerPresence, ReplicaId, Selection, Version,
 };
 
 #[test]
@@ -39,7 +39,7 @@ fn concurrent_edits_converge_whichever_peer_hears_first() -> TestResult {
 fn presence_is_sent_only_when_it_changes_and_resolves_on_the_peer() -> TestResult {
     let (mut ada, mut grace) = pair("hello")?;
 
-    let caret = ada.doc().anchor_at(2, Bias::Right)?;
+    let caret = ada.doc().anchor_after(2);
     let metadata = Attrs::new().with("name", "Ada");
     ada.presence = Some(PeerPresence::new(Selection::caret(caret)).with_metadata(metadata));
     let messages = ada.outgoing();
@@ -177,7 +177,7 @@ fn a_resync_from_either_side_repairs_lost_messages_and_connections() -> TestResu
 #[test]
 fn a_sync_makes_a_peer_with_nothing_new_send_only_its_cursor_again() -> TestResult {
     let (mut ada, mut grace) = pair("hello")?;
-    let caret = ada.doc().anchor_at(1, Bias::Right)?;
+    let caret = ada.doc().anchor_after(1);
     ada.presence = Some(PeerPresence::new(Selection::caret(caret)));
     grace.receive_all(ada.outgoing());
     grace.session.resync();
