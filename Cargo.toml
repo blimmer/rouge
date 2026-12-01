@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "crates/rouge-framer/tests/fixtures/mobile"]
 
 [workspace.package]
-version = "0.8.2"
+version = "0.8.3"
 edition = "2024"
 license = "MIT"
 rust-version = "1.100"
@@ -11,15 +11,15 @@ repository = "https://github.com/jcarver989/rouge"
 readme = "README.md"
 
 [workspace.dependencies]
-rouge-reactive = { path = "crates/rouge-reactive", version = "0.8.2" }
+rouge-reactive = { path = "crates/rouge-reactive", version = "0.8.3" }
 slotmap = "1"
 rustc-hash = "2"
 indexmap = "2"
 tracing = "0.1"
-rouge-render = { path = "crates/rouge-render", version = "0.8.2" }
-rouge-core = { path = "crates/rouge-core", version = "0.8.2" }
-rouge-editor = { path = "crates/rouge-editor", version = "0.8.2" }
-rouge-macros = { path = "crates/rouge-macros", version = "0.8.2" }
+rouge-render = { path = "crates/rouge-render", version = "0.8.3" }
+rouge-core = { path = "crates/rouge-core", version = "0.8.3" }
+rouge-editor = { path = "crates/rouge-editor", version = "0.8.3" }
+rouge-macros = { path = "crates/rouge-macros", version = "0.8.3" }
 wgpu = "30"
 winit = "0.30"
 taffy = { version = "0.15", default-features = false, features = ["std", "flexbox", "flexbox_balance", "grid", "block_layout", "float_layout", "calc", "content_size"] }
@@ -30,11 +30,11 @@ thiserror = "2"
 tokio = { version = "1", features = ["sync"] }
 zeno = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-rouge-widgets = { path = "crates/rouge-widgets", version = "0.8.2" }
-rouge-theme = { path = "crates/rouge-theme", version = "0.8.2" }
-rouge-syntax = { path = "crates/rouge-syntax", version = "0.8.2" }
-rouge-markdown = { path = "crates/rouge-markdown", version = "0.8.2" }
-rouge-webview = { path = "crates/rouge-webview", version = "0.8.2" }
+rouge-widgets = { path = "crates/rouge-widgets", version = "0.8.3" }
+rouge-theme = { path = "crates/rouge-theme", version = "0.8.3" }
+rouge-syntax = { path = "crates/rouge-syntax", version = "0.8.3" }
+rouge-markdown = { path = "crates/rouge-markdown", version = "0.8.3" }
+rouge-webview = { path = "crates/rouge-webview", version = "0.8.3" }
 nucleo-matcher = "0.3"
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
