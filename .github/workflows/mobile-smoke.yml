@@ -54,9 +54,9 @@ jobs:
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           cmdline-tools-version: "16111833"
-      - uses: cargo-bins/cargo-binstall@851112458b5f28a29e5bc14a690c3f283d9dcc6f
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
-          version: "1.26.2"
+          tool: cargo-binstall@1.29.0
       - run: mkdir -p .framer && cargo run --locked -p rouge-framer --example mobile_smoke
       - run: cargo run --locked -p rouge-framer --example mobile_smoke -- setup android
       - run: cargo run --locked -p rouge-framer --example mobile_smoke -- build android

@@ -21,7 +21,7 @@ fn only_generates_enabled_targets() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!workflow.contains("secrets."));
     let steps = [
         "sudo apt-get update && sudo apt-get install -y binaryen brotli",
-        "cargo-bins/cargo-binstall@",
+        "taiki-e/install-action@",
         "run: cargo rouge build web",
         "run: cargo rouge stage web",
         "actions/upload-pages-artifact@",
