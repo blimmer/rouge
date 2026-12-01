@@ -56,7 +56,7 @@ jobs:
           cmdline-tools-version: "16111833"
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
-          tool: cargo-binstall@1.29.0
+          tool: cargo-binstall
       - run: mkdir -p .framer && cargo run --locked -p rouge-framer --example mobile_smoke
       - run: cargo run --locked -p rouge-framer --example mobile_smoke -- setup android
       - run: cargo run --locked -p rouge-framer --example mobile_smoke -- build android
