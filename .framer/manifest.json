@@ -57,7 +57,8 @@
         "workspace.git_tag_name",
         "workspace.pr_branch_prefix",
         "workspace.pr_name",
-        "workspace.dependencies_update"
+        "workspace.dependencies_update",
+        "workspace.semver_check"
       ]
     },
     "rust-toolchain.toml": {

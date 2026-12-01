@@ -52,6 +52,7 @@ fn main() -> ExitCode {
                 Release::new().release_plz(
                     ReleasePlz::new()
                         .publish_to_crates_io()
+                        .set("semver_check", true)
                         .setup(install_system_libraries()),
                 ),
             )
