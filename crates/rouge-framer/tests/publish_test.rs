@@ -297,31 +297,56 @@ fn platform_options_change_the_generated_workflow() -> Result<(), Box<dyn std::e
 }
 
 #[test]
-fn desktop_platforms_release_when_their_tag_is_pushed() -> Result<(), Box<dyn std::error::Error>> {
+fn desktop_platforms_build_downloads_for_dist_releases() -> Result<(), Box<dyn std::error::Error>> {
     let fs = render_preset(
         RougePublish::new(APP_ID)
             .icon("assets/icon.png")
             .ios(TestFlight::new("12345"))
-            .macos(Macos::new(GitHubReleases).release_on_tag("app-desktop-v")),
+            .macos(
+                Macos::new(GitHubReleases)
+                    .setup(Step::run("echo setup").name("Custom setup"))
+                    .release_with_dist("app-desktop-v"),
+            ),
     )?;
     let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
-    assert!(workflow.contains("  push:\n    tags: [app-desktop-v*]\n"));
-    assert!(workflow.contains("ROUGE_CHANNEL: ${{ inputs.channel || 'production' }}"));
-    let macos = workflow_job(workflow, "macos")?;
-    for expected in [
-        "inputs.target == 'macos')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/app-desktop-v'))",
-        "format('rouge-macos-{0}', inputs.channel || 'production')",
-    ] {
-        assert!(macos.contains(expected), "missing {expected} in {macos}");
-    }
-    let ios = workflow_job(workflow, "ios")?;
-    assert!(!ios.contains("refs/tags/"));
-    assert!(ios.contains("format('rouge-ios-{0}', inputs.channel)"));
-
-    let fs = render_preset(RougePublish::new(APP_ID).macos(GitHubReleases))?;
-    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
     assert!(!workflow.contains("push:"));
+    assert!(!workflow.contains("refs/tags/"));
     assert!(workflow.contains("ROUGE_CHANNEL: ${{ inputs.channel }}\n"));
+    assert!(workflow_job(workflow, "macos")?.contains("cargo rouge publish macos"));
+
+    let dist = fs
+        .get(DIST_WORKFLOW)
+        .ok_or_else(|| missing(DIST_WORKFLOW))?;
+    for expected in [
+        "on:\n  workflow_call:\n    inputs:\n      plan:\n        required: true\n        type: string\n",
+        "ROUGE_CHANNEL: production\n",
+        "permissions:\n  contents: read\n",
+    ] {
+        assert!(dist.contains(expected), "missing {expected} in {dist}");
+    }
+    let job = workflow_job(dist, "macos")?;
+    assert!(job.starts_with("    if: ${{ startsWith(github.ref, 'refs/tags/app-desktop-v') }}\n"));
+    assert!(job.contains("    environment: rouge-macos-production\n"));
+    assert!(!job.contains("inputs.channel"));
+    assert!(!job.contains("contents: write"));
+    let steps = [
+        "name: Custom setup",
+        "name: Install cargo-binstall",
+        "run: cargo rouge setup macos",
+        "APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}",
+        "run: cargo rouge build macos",
+        "run: cargo rouge stage macos",
+        "name: artifacts-rouge-macos",
+        "path: .rouge/out/macos/dist/*",
+    ];
+    let mut remaining = job;
+    for step in steps {
+        (_, remaining) = remaining.split_once(step).ok_or_else(|| missing(step))?;
+    }
+
+    let fs = render_preset(RougePublish::new(APP_ID).desktop(GitHubReleases))?;
+    assert!(fs.get(DIST_WORKFLOW).is_none());
+    assert!(fs.get(".github/workflows/rouge-linux-dist.yml").is_none());
     Ok(())
 }
 
@@ -385,7 +410,7 @@ fn rejects_platform_options_rouge_cannot_build() {
             "reverse-DNS app ID",
         ),
         (
-            RougePublish::new(APP_ID).linux(Linux::new(GitHubReleases).release_on_tag("v*")),
+            RougePublish::new(APP_ID).linux(Linux::new(GitHubReleases).release_with_dist("v*")),
             "release tag prefix",
         ),
         (
@@ -529,6 +554,7 @@ fn generates_a_gradle_project_that_builds_the_rust_library()
 
 const APP_ID: &str = "com.example.app";
 const WORKFLOW: &str = ".github/workflows/rouge-publish.yml";
+const DIST_WORKFLOW: &str = ".github/workflows/rouge-macos-dist.yml";
 
 fn all_targets() -> RougePublish {
     RougePublish::new(APP_ID)

@@ -6,12 +6,13 @@ use crate::platform::{GitHubReleases, Platform, apple, os_version};
 use crate::secrets::{self, APPLE};
 use crate::workflow::{self, Ci, PUBLISHING, ci_options};
 use crate::{RougePublish, Target};
-use framer::github::Job;
+use framer::github::{Job, Step};
 use serde_json::json;
 use std::path::Path;
 use xshell::cmd;
 
 const TRIPLE: &str = "aarch64-apple-darwin";
+const RUNNER: &str = "macos-26";
 
 #[derive(Clone, Debug)]
 pub struct Macos {
@@ -42,6 +43,13 @@ impl Macos {
         self.category = Some(category.into());
         self
     }
+
+    fn signing_setup(&self) -> [Step; 2] {
+        [
+            workflow::binstall(),
+            workflow::rouge("Install signing tool", "setup", self.target()),
+        ]
+    }
 }
 
 impl From<GitHubReleases> for Macos {
@@ -67,14 +75,16 @@ impl Platform for Macos {
         desktop::job(
             self.target(),
             &self.ci,
-            "macos-26",
-            [
-                workflow::binstall().condition(PUBLISHING),
-                workflow::rouge("Install signing tool", "setup", self.target())
-                    .condition(PUBLISHING),
-            ],
+            RUNNER,
+            self.signing_setup().map(|step| step.condition(PUBLISHING)),
             APPLE,
         )
+    }
+
+    fn dist_job(&self) -> Option<Job> {
+        self.desktop.dist_tag.as_ref().map(|_| {
+            desktop::dist_job(self.target(), &self.ci, RUNNER, self.signing_setup(), APPLE)
+        })
     }
 
     fn validate(&self, _config: &RougePublish) -> Result<(), String> {
@@ -122,8 +132,12 @@ impl Platform for Macos {
         Ok(())
     }
 
+    fn stage(&self, build: &Build) -> Result<()> {
+        desktop::stage(build, &self.desktop, &package_name(build))
+    }
+
     fn publish(&self, build: &Build) -> Result<()> {
-        desktop::publish(build, &self.desktop, &package_name(build))
+        desktop::publish(build, &package_name(build))
     }
 }
 

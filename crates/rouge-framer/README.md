@@ -53,7 +53,16 @@ RougePublish::new("com.example.myapp")
     .macos(Macos::new(GitHubReleases).package("myapp-desktop").id("com.example.myapp.desktop"))
 ```
 
-To publish a desktop app whenever a release tag is pushed, such as the `myapp-desktop-v1.2.0` tags release-plz creates, add `.release_on_tag("myapp-desktop-v")`. The workflow then also runs on pushes of matching tags and adds the platform's download to that tag's GitHub release, waiting for another workflow to create it. Releases published by hand are tagged `<package>-<platform>-v<version>`. Tags pushed with the workflow's default `GITHUB_TOKEN` don't trigger workflows, so push them with a GitHub App or personal access token.
+Releases published by hand from the workflow are tagged `<package>-<platform>-v<version>`.
+
+To ship a desktop download in the GitHub release [dist](https://opensource.axo.dev/cargo-dist/) creates for a tag, such as the `myapp-desktop-v1.2.0` tags release-plz pushes, add `.release_with_dist("myapp-desktop-v")` and list the generated workflow in dist's config:
+
+```toml
+[dist]
+local-artifacts-jobs = ["./rouge-macos-dist"]
+```
+
+`rouge-<platform>-dist.yml` builds and signs the production package only for tags with that prefix, checks the tag matches the package version, and hands the package and its checksum to dist, which publishes them with its own artifacts in one release. Its job runs in the `rouge-<platform>-production` environment, so keep the signing secrets there.
 
 The macOS download is a disk image holding `<name>.app` next to a link to `/Applications`. The app is signed with the hardened runtime, then the disk image is signed, notarized and stapled. Publishing needs a Developer ID Application certificate exported as a `.p12` (`APPLE_CERTIFICATE_BASE64`, base64-encoded, and `APPLE_CERTIFICATE_PASSWORD`) and an App Store Connect API key for notarization (`APPLE_API_KEY`, `APPLE_KEY_ID`, `APPLE_ISSUER_ID`).
 

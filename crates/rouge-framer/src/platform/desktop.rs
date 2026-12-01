@@ -5,8 +5,6 @@ use crate::{Channel, ICON_PATH, Target, app_id, icon_path};
 use framer::github::{Job, Step};
 use serde_json::json;
 use std::env;
-use std::thread;
-use std::time::{Duration, Instant};
 use xshell::cmd;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,7 +16,7 @@ pub(crate) struct Desktop {
     pub(crate) icon: Option<String>,
     pub(crate) package: Option<String>,
     pub(crate) binary: Option<String>,
-    pub(crate) release_tag: Option<String>,
+    pub(crate) dist_tag: Option<String>,
 }
 
 impl Desktop {
@@ -35,7 +33,7 @@ impl Desktop {
         {
             return Err(ICON_PATH.into());
         }
-        match &self.release_tag {
+        match &self.dist_tag {
             Some(prefix)
                 if prefix.is_empty()
                     || !prefix
@@ -74,8 +72,8 @@ macro_rules! desktop_options {
                 self
             }
 
-            pub fn release_on_tag(mut self, prefix: impl Into<String>) -> Self {
-                self.desktop.release_tag = Some(prefix.into());
+            pub fn release_with_dist(mut self, tag_prefix: impl Into<String>) -> Self {
+                self.desktop.dist_tag = Some(tag_prefix.into());
                 self
             }
         }
@@ -107,6 +105,7 @@ pub(crate) fn job(
 }
 
 const RECEIPT: &str = ".release.json";
+const DIST: &str = "dist";
 
 fn receipt(build: &Build, head: &str, checksum: &str) -> String {
     json!({
@@ -128,14 +127,72 @@ pub(crate) fn record(build: &Build, package: &str) -> Result<()> {
     Ok(sh.write_file(RECEIPT, receipt(build, &head, &checksum))?)
 }
 
-pub(crate) fn publish(build: &Build, desktop: &Desktop, package: &str) -> Result<()> {
+pub(crate) fn dist_job(
+    target: Target,
+    ci: &Ci,
+    runner: &str,
+    setup: impl IntoIterator<Item = Step>,
+    secrets: &[&str],
+) -> Job {
+    let build = workflow::rouge(&format!("Package {target}"), "build", target);
+    let job = ci.job(target, runner, 60, workflow::checkout());
+    setup
+        .into_iter()
+        .fold(job, Job::step)
+        .step(workflow::secrets(build, secrets))
+        .step(workflow::rouge("Stage download for dist", "stage", target))
+        .step(workflow::dist_artifact(target))
+}
+
+pub(crate) fn stage(build: &Build, desktop: &Desktop, package: &str) -> Result<()> {
+    let Some(prefix) = &desktop.dist_tag else {
+        return invalid(format!(
+            "{} downloads are staged only for dist; add .release_with_dist(...)",
+            build.target
+        ));
+    };
+    let expected = format!("{prefix}{}", build.app.version);
+    let tag = match (env::var("GITHUB_REF_TYPE"), env::var("GITHUB_REF_NAME")) {
+        (Ok(kind), Ok(tag)) if kind == "tag" => tag,
+        _ => return invalid(format!("Stage from the dist workflow for tag {expected}")),
+    };
+    ensure(
+        tag == expected,
+        format!("Tag {tag} does not match the package version; expected {expected}"),
+    )?;
+    let checksum = verify(build, package)?;
+    let sh = &build.sh;
+    let _out = sh.push_dir(&build.out);
+    sh.remove_path(DIST)?;
+    sh.create_dir(DIST)?;
+    sh.copy_file(package, DIST)?;
+    sh.write_file(format!("{DIST}/{package}.sha256"), format!("{checksum}\n"))?;
+    Ok(())
+}
+
+pub(crate) fn publish(build: &Build, package: &str) -> Result<()> {
+    let checksum = verify(build, package)?;
     let (sh, platform) = (&build.sh, build.target);
-    let pushed = pushed_tag(build, desktop)?;
+    let head = cmd!(sh, "git rev-parse HEAD").read()?;
+    let _out = sh.push_dir(&build.out);
+    let checksums = format!("{package}.sha256");
+    sh.write_file(&checksums, format!("{checksum}\n"))?;
+    let (tag, flags) = own_tag(build)?;
+    let link = cmd!(
+        sh,
+        "gh release create {tag} --title {tag} --generate-notes --target {head} {flags...} -- {package} {checksums}"
+    )
+    .read()?;
+    build.summarize(&format!("[Download the {platform} app]({link})"))
+}
+
+fn verify(build: &Build, package: &str) -> Result<String> {
+    let (sh, platform) = (&build.sh, build.target);
     let head = cmd!(sh, "git rev-parse HEAD").read()?;
     let _out = sh.push_dir(&build.out);
     let rebuild = || {
         format!(
-            "Run cargo rouge build {platform} --channel {} for this release before publishing",
+            "Run cargo rouge build {platform} --channel {} for this release first",
             build.channel
         )
     };
@@ -145,44 +202,7 @@ pub(crate) fn publish(build: &Build, desktop: &Desktop, package: &str) -> Result
     ensure(sh.path_exists(package), rebuild())?;
     let checksum = cmd!(sh, "shasum -a 256 -- {package}").read()?;
     ensure(recorded == receipt(build, &head, &checksum), rebuild())?;
-    let checksums = format!("{package}.sha256");
-    sh.write_file(&checksums, format!("{checksum}\n"))?;
-    let link = if let Some(tag) = pushed {
-        let link = release_link(build, &tag)?;
-        cmd!(
-            sh,
-            "gh release upload {tag} --clobber -- {package} {checksums}"
-        )
-        .run()?;
-        link
-    } else {
-        let (tag, flags) = own_tag(build)?;
-        cmd!(
-            sh,
-            "gh release create {tag} --title {tag} --generate-notes --target {head} {flags...} -- {package} {checksums}"
-        )
-        .read()?
-    };
-    build.summarize(&format!("[Download the {platform} app]({link})"))
-}
-
-fn pushed_tag(build: &Build, desktop: &Desktop) -> Result<Option<String>> {
-    let (Some(prefix), Ok(kind), Ok(tag)) = (
-        &desktop.release_tag,
-        env::var("GITHUB_REF_TYPE"),
-        env::var("GITHUB_REF_NAME"),
-    ) else {
-        return Ok(None);
-    };
-    if kind != "tag" || build.channel != Channel::Production || !tag.starts_with(prefix.as_str()) {
-        return Ok(None);
-    }
-    let expected = format!("{prefix}{}", build.app.version);
-    ensure(
-        tag == expected,
-        format!("Tag {tag} does not match the package version; expected {expected}"),
-    )?;
-    Ok(Some(tag))
+    Ok(checksum)
 }
 
 fn own_tag(build: &Build) -> Result<(String, Vec<&'static str>)> {
@@ -201,25 +221,3 @@ fn own_tag(build: &Build) -> Result<(String, Vec<&'static str>)> {
         vec!["--prerelease", "--latest=false"],
     ))
 }
-
-fn release_link(build: &Build, tag: &str) -> Result<String> {
-    let sh = &build.sh;
-    let deadline = Instant::now() + RELEASE_PATIENCE;
-    loop {
-        if let Ok(link) = cmd!(sh, "gh release view {tag} --json url --jq .url")
-            .quiet()
-            .ignore_stderr()
-            .read()
-        {
-            return Ok(link);
-        }
-        ensure(
-            Instant::now() < deadline,
-            format!("No GitHub release for {tag} appeared; check the workflow that creates it"),
-        )?;
-        thread::sleep(RELEASE_POLL);
-    }
-}
-
-const RELEASE_PATIENCE: Duration = Duration::from_mins(40);
-const RELEASE_POLL: Duration = Duration::from_secs(20);

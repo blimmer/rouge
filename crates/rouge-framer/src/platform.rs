@@ -29,6 +29,10 @@ pub(crate) trait Platform {
         None
     }
 
+    fn dist_job(&self) -> Option<Job> {
+        None
+    }
+
     fn desktop(&self) -> Option<&Desktop> {
         None
     }

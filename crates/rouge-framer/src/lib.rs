@@ -252,6 +252,9 @@ impl Component for RougePublish {
             ".github/workflows/rouge-publish.yml",
             workflow::render(self),
         )?;
+        for (path, contents) in self.platforms().filter_map(workflow::render_dist) {
+            output.managed(path, contents)?;
+        }
         if self.ios.is_some() {
             let mut task = Table::new();
             task.insert(

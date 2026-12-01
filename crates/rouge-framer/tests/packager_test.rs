@@ -1,12 +1,10 @@
 #![cfg(unix)]
 
 use framer::{DiskFs, Mode, Project};
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use rouge_framer::Linux;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use rouge_framer::Macos;
 use rouge_framer::{
-    Action, Channel, GitHubPages, GitHubReleases, Packager, PlayInternal, PublishError,
+    Action, Channel, GitHubPages, GitHubReleases, Linux, Packager, PlayInternal, PublishError,
     RougePublish, Target, TestFlight, Web,
 };
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -177,48 +175,45 @@ touch "$8""#,
 }
 
 #[test]
-fn desktop_releases_for_a_pushed_tag_join_that_tags_release() -> Result {
-    in_app(
-        "desktop_releases_for_a_pushed_tag_join_that_tags_release",
-        |sh| {
-            cmd!(sh, "git init --quiet").run()?;
-            commit(sh)?;
-            tool(
-                sh,
-                "gh",
-                r#"case "$1 $2" in
-'release view') [ "$3" = app-v1.0.0 ] && echo https://github.com/owner/app/releases/tag/app-v1.0.0 ;;
-'release upload') printf '%s\n' "$@" > "$ROUGE_TEST_APP/upload" ;;
-*) exit 1 ;;
-esac"#,
-            )?;
+fn desktop_stages_its_verified_download_for_dist() -> Result {
+    in_app("desktop_stages_its_verified_download_for_dist", |sh| {
+        cmd!(sh, "git init --quiet").run()?;
+        commit(sh)?;
+        tool(sh, "gh", "exit 1")?;
+        let release = |linux: Linux| {
+            Packager::new(RougePublish::new(APP_ID).linux(linux), ".").channel(Channel::Production)
+        };
+        assert!(matches!(
+            release(Linux::new(GitHubReleases)).run(Action::Stage, Target::Linux),
+            Err(PublishError::Invalid(message)) if message.contains("release_with_dist")
+        ));
 
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-            {
-                let release = |prefix: &str| {
-                    Packager::new(
-                        RougePublish::new(APP_ID)
-                            .linux(Linux::new(GitHubReleases).release_on_tag(prefix)),
-                        ".",
-                    )
-                    .channel(Channel::Production)
-                };
-                release("app-v").run(Action::Build, Target::Linux)?;
-                release("app-v").run(Action::Publish, Target::Linux)?;
-                assert_eq!(
-                    sh.read_file("upload")?,
-                    "release\nupload\napp-v1.0.0\n--clobber\n--\napp-1.0.0-linux-x86_64.tar.gz\napp-1.0.0-linux-x86_64.tar.gz.sha256\n"
-                );
-                sh.remove_path("upload")?;
-                assert!(matches!(
-                    release("app-").run(Action::Publish, Target::Linux),
-                    Err(PublishError::Invalid(message)) if message.contains("app-1.0.0")
-                ));
-            }
-            assert!(!sh.path_exists("upload"));
-            Ok(())
-        },
-    )
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            let dist = |prefix: &str| release(Linux::new(GitHubReleases).release_with_dist(prefix));
+            let archive = "app-1.0.0-linux-x86_64.tar.gz";
+            assert!(matches!(
+                dist("app-v").run(Action::Stage, Target::Linux),
+                Err(PublishError::Invalid(_))
+            ));
+            dist("app-v").run(Action::Build, Target::Linux)?;
+            dist("app-v").run(Action::Stage, Target::Linux)?;
+            assert_eq!(
+                fs::read(format!(".rouge/out/linux/dist/{archive}"))?,
+                fs::read(format!(".rouge/out/linux/{archive}"))?
+            );
+            assert!(
+                sh.read_file(format!(".rouge/out/linux/dist/{archive}.sha256"))?
+                    .ends_with(&format!("  {archive}\n"))
+            );
+            assert_eq!(sh.read_dir(".rouge/out/linux/dist")?.len(), 2);
+            assert!(matches!(
+                dist("app-").run(Action::Stage, Target::Linux),
+                Err(PublishError::Invalid(message)) if message.contains("app-1.0.0")
+            ));
+        }
+        Ok(())
+    })
 }
 
 #[test]

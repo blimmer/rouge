@@ -9,6 +9,7 @@ use std::path::Path;
 use xshell::cmd;
 
 const TRIPLE: &str = "x86_64-unknown-linux-gnu";
+const RUNNER: &str = "ubuntu-24.04";
 #[derive(Clone, Debug)]
 pub struct Linux {
     apt_packages: Vec<String>,
@@ -29,6 +30,13 @@ impl Linux {
         self.apt_packages
             .extend(packages.into_iter().map(Into::into));
         self
+    }
+
+    fn install(&self) -> Step {
+        Step::run(format!(
+            "sudo apt-get update && sudo apt-get install -y {}",
+            self.apt_packages.join(" ")
+        ))
     }
 }
 
@@ -51,17 +59,14 @@ impl Platform for Linux {
     }
 
     fn job(&self, _config: &RougePublish) -> Job {
-        let install = format!(
-            "sudo apt-get update && sudo apt-get install -y {}",
-            self.apt_packages.join(" ")
-        );
-        desktop::job(
-            self.target(),
-            &self.ci,
-            "ubuntu-24.04",
-            [Step::run(install)],
-            &[],
-        )
+        desktop::job(self.target(), &self.ci, RUNNER, [self.install()], &[])
+    }
+
+    fn dist_job(&self) -> Option<Job> {
+        self.desktop
+            .dist_tag
+            .as_ref()
+            .map(|_| desktop::dist_job(self.target(), &self.ci, RUNNER, [self.install()], &[]))
     }
 
     fn validate(&self, _config: &RougePublish) -> Result<(), String> {
@@ -98,13 +103,17 @@ impl Platform for Linux {
         Ok(())
     }
 
-    fn publish(&self, build: &Build) -> Result<()> {
-        desktop::publish(
-            build,
-            &self.desktop,
-            &format!("{}.tar.gz", archive_stem(build)),
-        )
+    fn stage(&self, build: &Build) -> Result<()> {
+        desktop::stage(build, &self.desktop, &archive_name(build))
     }
+
+    fn publish(&self, build: &Build) -> Result<()> {
+        desktop::publish(build, &archive_name(build))
+    }
+}
+
+fn archive_name(build: &Build) -> String {
+    format!("{}.tar.gz", archive_stem(build))
 }
 
 fn archive_stem(build: &Build) -> String {

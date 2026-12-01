@@ -1,3 +1,4 @@
+use crate::platform::Platform;
 use crate::{RougePublish, Target};
 use framer::github::{Job, Step, Triggers, Workflow};
 use framer::yaml::Yaml;
@@ -109,21 +110,20 @@ pub(crate) fn preview_secrets(step: Step, names: &[&str]) -> Step {
     })
 }
 
+pub(crate) fn dist_artifact(target: Target) -> Step {
+    Step::uses(ARTIFACT)
+        .name("Hand download to dist")
+        .with("name", format!("artifacts-rouge-{target}"))
+        .with("path", format!(".rouge/out/{target}/dist/*"))
+        .with("if-no-files-found", "error")
+}
+
 pub(crate) fn render(config: &RougePublish) -> String {
     let mut targets = vec!["all".to_owned()];
-    let tags: Vec<&str> = config
-        .platforms()
-        .filter_map(|platform| platform.desktop()?.release_tag.as_deref())
-        .collect();
-    let channel = if tags.is_empty() {
-        "${{ inputs.channel }}"
-    } else {
-        "${{ inputs.channel || 'production' }}"
-    };
     let mut workflow = Workflow::new("rouge-publish", "Publish Rouge app")
         .on(Triggers::new().workflow_dispatch())
         .concurrency("rouge-app-publish", false)
-        .env("ROUGE_CHANNEL", channel)
+        .env("ROUGE_CHANNEL", "${{ inputs.channel }}")
         .env(
             "ROUGE_BUILD_NUMBER",
             "${{ inputs.build_number || github.run_number }}",
@@ -143,22 +143,7 @@ pub(crate) fn render(config: &RougePublish) -> String {
             ""
         };
         workflow = workflow.job(platform.job(config));
-        let release_tag = platform
-            .desktop()
-            .and_then(|desktop| desktop.release_tag.as_deref());
-        jobs.push(match release_tag {
-            Some(prefix) => (
-                name.clone(),
-                format!(
-                    "${{{{ ({branch}) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/{prefix}')) }}}}"
-                ),
-                format!(
-                    "${{{{ inputs.channel == 'check' && 'rouge-package-check' || format('rouge-{name}-{{0}}', inputs.channel || 'production') }}}}"
-                )
-                .into(),
-            ),
-            None => (name.clone(), condition(channels), platform.environment()),
-        });
+        jobs.push((name.clone(), condition(channels), platform.environment()));
         if let Some(preview) = platform.preview_job(config) {
             jobs.push((
                 preview.id().to_owned(),
@@ -170,24 +155,53 @@ pub(crate) fn render(config: &RougePublish) -> String {
         targets.push(name);
     }
     let mut document = workflow.to_yaml();
-    if let Some(Yaml::Map(on)) = child(&mut document, "on") {
-        if let Some((_, dispatch)) = on.iter_mut().find(|(key, _)| key == "workflow_dispatch") {
-            *dispatch = Yaml::map().with("inputs", inputs(targets));
-        }
-        if !tags.is_empty() {
-            let patterns: Vec<String> = tags.iter().map(|prefix| format!("{prefix}*")).collect();
-            on.push(("push".into(), Yaml::map().with("tags", patterns)));
-        }
+    if let Some(Yaml::Map(on)) = child(&mut document, "on")
+        && let Some((_, dispatch)) = on.iter_mut().find(|(key, _)| key == "workflow_dispatch")
+    {
+        *dispatch = Yaml::map().with("inputs", inputs(targets));
     }
     for (id, run_if, environment) in jobs {
-        if let Some(Yaml::Map(entries)) =
-            child(&mut document, "jobs").and_then(|jobs| child(jobs, &id))
-        {
-            entries.insert(0, ("if".into(), run_if.into()));
-            entries.insert(entries.len() - 1, ("environment".into(), environment));
-        }
+        place(&mut document, &id, run_if.into(), environment);
     }
     document.to_yaml_string()
+}
+
+pub(crate) fn render_dist(platform: &dyn Platform) -> Option<(String, String)> {
+    let prefix = platform.desktop()?.dist_tag.as_deref()?;
+    let job = platform.dist_job()?;
+    let (target, id) = (platform.target(), job.id().to_owned());
+    let file = format!("rouge-{target}-dist");
+    let mut document = Workflow::new(&file, format!("Build Rouge {target} download for dist"))
+        .on(Triggers::new().workflow_dispatch())
+        .env("ROUGE_CHANNEL", "production")
+        .env("ROUGE_BUILD_NUMBER", "${{ github.run_number }}")
+        .permission("contents", "read")
+        .job(job)
+        .to_yaml();
+    if let Some(on) = child(&mut document, "on") {
+        let plan = Yaml::map().with("required", true).with("type", "string");
+        *on = Yaml::map().with(
+            "workflow_call",
+            Yaml::map().with("inputs", Yaml::map().with("plan", plan)),
+        );
+    }
+    place(
+        &mut document,
+        &id,
+        format!("${{{{ startsWith(github.ref, 'refs/tags/{prefix}') }}}}").into(),
+        format!("rouge-{target}-production").into(),
+    );
+    Some((
+        format!(".github/workflows/{file}.yml"),
+        document.to_yaml_string(),
+    ))
+}
+
+fn place(document: &mut Yaml, id: &str, run_if: Yaml, environment: Yaml) {
+    if let Some(Yaml::Map(entries)) = child(document, "jobs").and_then(|jobs| child(jobs, id)) {
+        entries.insert(0, ("if".into(), run_if));
+        entries.insert(entries.len() - 1, ("environment".into(), environment));
+    }
 }
 
 fn inputs(targets: Vec<String>) -> Yaml {
