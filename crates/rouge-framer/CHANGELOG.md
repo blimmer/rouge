@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0](https://github.com/jcarver989/rouge/compare/rouge-framer-v0.8.3...rouge-framer-v0.9.0) - 2026-12-01
+
+### Added
+
+- *(rouge-framer)* [**breaking**] Integrate desktop releases with cargo-dist
+
+### Fixed
+
+- *(rouge-framer)* Let install-action's pinned manifest choose the cargo-binstall version
+- *(rouge-framer)* Install cargo-binstall with taiki-e/install-action
+
+### Other
+
+- *(rouge-framer)* Install prebuilt tool binaries with cargo-binstall
+
 ## [0.8.2](https://github.com/jcarver989/rouge/compare/rouge-framer-v0.8.1...rouge-framer-v0.8.2) - 2026-11-30
 
 ### Fixed
