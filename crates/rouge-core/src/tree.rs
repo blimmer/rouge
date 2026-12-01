@@ -305,6 +305,7 @@ pub struct FrameStats {
     pub layouts: u64,
     pub paints: u64,
     pub layer_paints: u64,
+    pub atlas_repacks: u64,
     pub relayouts: u64,
     pub layout_computations: u64,
     pub bounds_visited: u64,
@@ -328,6 +329,7 @@ impl Sub for FrameStats {
             layouts: self.layouts - earlier.layouts,
             paints: self.paints - earlier.paints,
             layer_paints: self.layer_paints - earlier.layer_paints,
+            atlas_repacks: self.atlas_repacks - earlier.atlas_repacks,
             relayouts: self.relayouts - earlier.relayouts,
             layout_computations: self.layout_computations - earlier.layout_computations,
             bounds_visited: self.bounds_visited - earlier.bounds_visited,
@@ -550,13 +552,17 @@ impl Tree {
     }
 
     pub(crate) fn invalidate_paint(&mut self) {
+        self.dirty_layers();
+        self.mark(Dirty::Paint);
+    }
+
+    fn dirty_layers(&mut self) {
         for element in self.elements.values_mut() {
             for layer in element.layers.iter_mut().flatten() {
                 layer.dirty = true;
             }
         }
         self.pieces.clear();
-        self.mark(Dirty::Paint);
     }
 
     pub(crate) fn create_element(&mut self, mut spec: ElementSpec) -> ElementId {

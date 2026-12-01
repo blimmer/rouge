@@ -146,12 +146,18 @@ impl Shadow {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Glyph {
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pixels {
+    Atlas(AtlasRect),
+    Image(ImageData),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sprite {
     pub origin: Point,
     pub clip: Rect,
     pub color: Color,
-    pub mask: AtlasRect,
+    pub pixels: Pixels,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -178,13 +184,36 @@ impl ImageQuad {
 }
 
 #[derive(Clone, PartialEq)]
+pub(crate) enum BatchTexture {
+    Atlas(ImageFormat),
+    Image(ImageData),
+}
+
+#[derive(Clone, PartialEq)]
 pub(crate) struct Batch {
-    pub image: Option<ImageData>,
+    pub texture: Option<BatchTexture>,
     pub instances: Range<u32>,
 }
 
+fn batch(batches: &mut Vec<Batch>, texture: Option<&BatchTexture>, instances: Range<u32>) {
+    match batches.last_mut() {
+        Some(last)
+            if texture.is_none() || last.texture.is_none() || last.texture.as_ref() == texture =>
+        {
+            last.instances.end = instances.end;
+            if last.texture.is_none() {
+                last.texture = texture.cloned();
+            }
+        }
+        _ => batches.push(Batch {
+            texture: texture.cloned(),
+            instances,
+        }),
+    }
+}
+
 const SHADOW: u32 = 1;
-const GLYPH: u32 = 2;
+const SPRITE: u32 = 2;
 const IMAGE: u32 = 3;
 const LAYER_FILL: u32 = 4;
 const LAYER_RADII: u32 = 8;
@@ -213,6 +242,23 @@ impl Instance {
         6 => Uint32,
     ];
     pub(crate) const SIZE: u64 = size_of::<Instance>() as u64;
+}
+
+fn alpha_mask(format: ImageFormat) -> u32 {
+    match format {
+        ImageFormat::Alpha8 => ALPHA_MASK,
+        ImageFormat::Rgba8 => 0,
+    }
+}
+
+fn tint(format: ImageFormat, color: Color) -> Color {
+    match format {
+        ImageFormat::Alpha8 => color,
+        ImageFormat::Rgba8 => Color {
+            a: color.a,
+            ..Color::WHITE
+        },
+    }
 }
 
 fn unorm(color: Color) -> [u16; 4] {
@@ -328,19 +374,9 @@ impl DrawList {
             });
             geometry.instances.extend(moved);
         }
-        for batch in other.batches() {
-            let instances = base + batch.instances.start..base + batch.instances.end;
-            match geometry
-                .batches
-                .last_mut()
-                .filter(|last| last.image == batch.image)
-            {
-                Some(last) => last.instances.end = instances.end,
-                None => geometry.batches.push(Batch {
-                    image: batch.image.clone(),
-                    instances,
-                }),
-            }
+        for other in other.batches() {
+            let instances = base + other.instances.start..base + other.instances.end;
+            batch(&mut geometry.batches, other.texture.as_ref(), instances);
         }
         let extent = extent.translate(offset);
         self.extent = Some(self.extent.map_or(extent, |known| known.union(&extent)));
@@ -391,29 +427,41 @@ impl DrawList {
         );
     }
 
-    pub fn push_glyph(&mut self, glyph: Glyph) {
-        if glyph.color.a <= 0.0 {
+    pub fn push_sprite(&mut self, sprite: Sprite) {
+        let Sprite {
+            origin,
+            clip,
+            color,
+            pixels,
+        } = sprite;
+        if color.a <= 0.0 {
             return;
         }
-        let mask = glyph.mask;
+        let (texture, format, source) = match pixels {
+            Pixels::Atlas(rect) => (
+                BatchTexture::Atlas(rect.format),
+                rect.format,
+                [rect.x, rect.y, rect.width, rect.height],
+            ),
+            Pixels::Image(image) => {
+                let (format, source) = (image.format(), [0, 0, image.width(), image.height()]);
+                (BatchTexture::Image(image), format, source)
+            }
+        };
+        let source = source.map(|texel| texel as f32);
         let reach = Rect {
-            origin: glyph.origin,
-            size: Size::new(mask.width as f32, mask.height as f32),
+            origin,
+            size: Size::new(source[2], source[3]),
         };
         self.push(
-            None,
-            reach.inflate(1.0).intersect(&glyph.clip),
+            Some(texture),
+            reach.inflate(1.0).intersect(&clip),
             Instance {
-                bounds: [glyph.origin.x, glyph.origin.y, 0.0, 0.0],
-                clip: glyph.clip.to_array(),
-                params: [
-                    mask.x as f32,
-                    mask.y as f32,
-                    mask.width as f32,
-                    mask.height as f32,
-                ],
-                color: unorm(glyph.color),
-                flags: GLYPH,
+                bounds: [origin.x, origin.y, 0.0, 0.0],
+                clip: clip.to_array(),
+                params: source,
+                color: unorm(tint(format, color)),
+                flags: SPRITE | alpha_mask(format),
                 ..Default::default()
             },
         );
@@ -431,13 +479,9 @@ impl DrawList {
         if bounds.is_empty() || clip.intersect(&bounds).is_empty() || tint.a <= 0.0 {
             return;
         }
-        let mask = if image.format() == ImageFormat::Alpha8 {
-            ALPHA_MASK
-        } else {
-            0
-        };
+        let mask = alpha_mask(image.format());
         self.push(
-            Some(image),
+            Some(BatchTexture::Image(image)),
             bounds.inflate(1.0).intersect(&clip),
             Instance {
                 bounds: bounds.to_array(),
@@ -451,20 +495,10 @@ impl DrawList {
         );
     }
 
-    fn push(&mut self, image: Option<ImageData>, reach: Rect, instance: Instance) {
+    fn push(&mut self, texture: Option<BatchTexture>, reach: Rect, instance: Instance) {
         let geometry = Arc::make_mut(&mut self.geometry);
         let index = geometry.instances.len() as u32;
-        match geometry
-            .batches
-            .last_mut()
-            .filter(|batch| batch.image == image)
-        {
-            Some(batch) => batch.instances.end = index + 1,
-            None => geometry.batches.push(Batch {
-                image,
-                instances: index..index + 1,
-            }),
-        }
+        batch(&mut geometry.batches, texture.as_ref(), index..index + 1);
         geometry.instances.push(instance);
         self.extent = Some(self.extent.map_or(reach, |extent| extent.union(&reach)));
         self.revision += 1;

@@ -128,6 +128,44 @@ fn content_hidden_during_a_theme_change_repaints_when_shown() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn every_glyph_renders_after_the_atlas_fills_up() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let first = signal(200u32);
+    let build = move || glyph_sheets(first);
+    let mut ui = build();
+    ui.render()?;
+    first.set(200 + SHEET_SIZES);
+    ui.advance(0.0);
+    let shown = ui.render()?.pixels;
+    assert!(ui.stats().atlas_repacks > 0, "the atlas filled up");
+    assert!(
+        shown.as_chunks::<4>().0.contains(&RED),
+        "the text painted after the atlas filled is drawn"
+    );
+    assert!(shown == build().render()?.pixels);
+    Ok(())
+}
+
+#[test]
+fn large_glyphs_draw_as_images_outside_the_atlas() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let size = signal(400.0);
+    let mut ui = TestUiBuilder::default().size(400.0, 500.0).build(move || {
+        div()
+            .size_full()
+            .child(text("H").text_size(move || size.get()).color(Color::RED))
+    });
+    let large = ui.draw()?;
+    assert_eq!(large.images, 1, "the glyph is drawn as an image");
+    assert!(ui.render()?.pixels.as_chunks::<4>().0.contains(&RED));
+    size.set(100.0);
+    ui.advance(0.0);
+    assert_eq!(ui.draw()?.images, 0, "a small glyph comes from the atlas");
+    assert!(ui.render()?.pixels.as_chunks::<4>().0.contains(&RED));
+    Ok(())
+}
+
 fn table(ids: Signal<Vec<u32>>, hot: Signal<bool>, width: Signal<f32>, rows: Rows) -> TestUi {
     TestUiBuilder::default()
         .size(96.0, 270.0)
@@ -199,4 +237,31 @@ fn grid(ids: Signal<Vec<u32>>, tall: Signal<u32>, wrapped: bool) -> TestUi {
                 scroll().size_full().child(each)
             }
         })
+}
+
+const SHEET_GLYPHS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const SHEET_SIZES: u32 = 12;
+
+fn glyph_sheets(first: Signal<u32>) -> TestUi {
+    TestUiBuilder::default().size(300.0, 300.0).build(move || {
+        let sheets = each(
+            move || {
+                let first = first.get();
+                (first..first + SHEET_SIZES).collect::<Vec<_>>()
+            },
+            |size| *size,
+            |size: ReadSignal<u32>| text(SHEET_GLYPHS).text_size(size.get_untracked() as f32),
+        );
+        div()
+            .size_full()
+            .child(div().relative().top(10_000.0).child(sheets))
+            .child(
+                text("probe")
+                    .absolute()
+                    .top(0.0)
+                    .left(0.0)
+                    .text_size(move || (first.get() + SHEET_SIZES) as f32)
+                    .color(Color::RED),
+            )
+    })
 }

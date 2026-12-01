@@ -1,10 +1,11 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::text::{
-    Granularity, Movement, SUBPIXEL_BUCKETS, SpanStyle, TextLayout, TextStyle, TextSystem,
-    TextWrap, WrapIndent, byte_offset, utf16_offset,
+    GlyphImage, Granularity, Movement, SUBPIXEL_BUCKETS, SpanStyle, TextLayout, TextStyle,
+    TextSystem, TextWrap, WrapIndent, byte_offset, utf16_offset,
 };
 use rouge_core::{
-    Canvas, Color, Point, Styled, TextAlign, TextRun, canvas, div, editable, rich_text, text,
+    Canvas, Color, ImageFormat, Point, Styled, TextAlign, TextRun, canvas, div, editable,
+    rich_text, text,
 };
 use rouge_reactive::{Runtime, Signal, signal};
 
@@ -95,11 +96,14 @@ fn glyphs_rasterize_to_coverage_masks() {
         );
         assert!(key.subpixel < SUBPIXEL_BUCKETS);
         assert!(y > 0, "baseline is below the top of the line");
-        if let Some(image) = text.rasterize(&glyph, &key) {
+        if let Some(GlyphImage { image, .. }) = text.rasterize(&glyph, &key) {
             images += 1;
-            assert_eq!(image.data.len(), (image.width * image.height) as usize);
-            assert!(image.data.iter().any(|a| *a > 200), "has solid coverage");
-            assert!(image.height <= 40 && image.width <= 40);
+            assert_eq!(image.format(), ImageFormat::Alpha8);
+            assert!(
+                image.pixels().iter().any(|a| *a > 200),
+                "has solid coverage"
+            );
+            assert!(image.height() <= 40 && image.width() <= 40);
         }
     });
     assert_eq!(glyphs, 8);

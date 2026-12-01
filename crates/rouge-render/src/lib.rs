@@ -14,7 +14,7 @@ mod target;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod testing;
 
-pub use atlas::{Atlas, AtlasRect, AtlasUploads};
+pub use atlas::{Atlas, AtlasError, AtlasRect, AtlasUploads, AtlasWrite};
 pub use color::Color;
 pub use effect::{
     BackdropBlur, BlendMode, Blur, ColorMatrix, EffectDraw, EffectInstance, Glass, Inputs, Mask,
@@ -27,7 +27,7 @@ pub use renderer::{
     Command, Group, LayerDraw, RenderMemory, RenderStats, Renderer, Scene, SurfaceDraw, Viewport,
     device_rect,
 };
-pub use scene::{DrawList, DrawLists, Glyph, ImageQuad, ListKey, Quad, Shadow};
+pub use scene::{DrawList, DrawLists, ImageQuad, ListKey, Pixels, Quad, Shadow, Sprite};
 pub use surface::{
     AlphaMode, BufferDesc, BufferRef, Frame, Origin, SharedBuffer, Sharing, SurfaceConfig,
     SurfaceCx, SurfaceError, SurfaceEvent, SurfaceId, SurfaceProducer, SurfaceSource, SurfaceStats,

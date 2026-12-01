@@ -4,9 +4,9 @@ use crate::common::{
 };
 use rouge_render::headless::{Image, assert_near};
 use rouge_render::{
-    Affine, Color, Command, Corners, DrawList, DrawLists, Edges, EffectDraw, Glass, Glyph,
-    GpuError, Group, ImageData, ImageQuad, Inputs, LayerDraw, ListKey, Point, Quad, Rect,
-    ShaderEffect, Shadow, Warmup,
+    Affine, Atlas, Color, Command, Corners, DrawList, DrawLists, Edges, EffectDraw, Glass,
+    GpuError, Group, ImageData, ImageQuad, Inputs, LayerDraw, ListKey, Pixels, Point, Quad, Rect,
+    ShaderEffect, Shadow, Sprite, Warmup,
 };
 use std::error::Error;
 use std::f32::consts::FRAC_PI_4;
@@ -282,20 +282,18 @@ fn shadow_is_soft_and_falls_off_with_distance() -> Result<(), GpuError> {
 }
 
 #[test]
-fn glyph_masks_are_tinted_and_pixel_exact() -> Result<(), Box<dyn Error>> {
+fn alpha_sprites_are_tinted_and_pixel_exact() -> Result<(), Box<dyn Error>> {
     let draw = |scale| {
         let mut canvas = Canvas::new(16, scale, Color::WHITE)?;
         let atlas = canvas.atlas();
-        atlas.insert(40, 9, &[255; 360]).ok_or("atlas has room")?;
-        let mask = atlas
-            .insert(3, 2, &[255, 128, 0, 0, 128, 255])
-            .ok_or("atlas has room")?;
+        atlas.insert(&ImageData::alpha8(40, 9, vec![255; 360])?)?;
+        let mask = atlas.insert(&ImageData::alpha8(3, 2, vec![255, 128, 0, 0, 128, 255])?)?;
         let mut list = DrawList::new();
-        list.push_glyph(Glyph {
+        list.push_sprite(Sprite {
             origin: Point::new(4.0, 6.0),
             clip: Rect::EVERYTHING,
             color: Color::RED,
-            mask,
+            pixels: Pixels::Atlas(mask),
         });
         let key = canvas.add(list);
         canvas.frame(&[LayerDraw::new(key)]);
@@ -323,35 +321,34 @@ fn glyph_masks_are_tinted_and_pixel_exact() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn glyphs_respect_clip_and_atlas_updates_reach_the_gpu() -> Result<(), Box<dyn Error>> {
+fn sprites_respect_clip_and_atlas_updates_reach_the_gpu() -> Result<(), Box<dyn Error>> {
     let mut canvas = Canvas::new(8, 1.0, Color::WHITE)?;
     let first = canvas
         .atlas()
-        .insert(2, 2, &[255; 4])
-        .ok_or("atlas has room")?;
+        .insert(&ImageData::alpha8(2, 2, vec![255; 4])?)?;
     let mut list = DrawList::new();
-    list.push_glyph(Glyph {
+    list.push_sprite(Sprite {
         origin: Point::ZERO,
         clip: Rect::EVERYTHING,
         color: Color::RED,
-        mask: first,
+        pixels: Pixels::Atlas(first),
     });
     let key = canvas.add(list);
     canvas.frame(&[LayerDraw::new(key)]);
 
     let second = canvas
         .atlas()
-        .insert(4, 4, &[255; 16])
-        .ok_or("atlas has room")?;
+        .insert(&ImageData::alpha8(4, 4, vec![255; 16])?)?;
     let list = canvas.list(key)?;
     list.clear();
-    list.push_glyph(Glyph {
+    list.push_sprite(Sprite {
         origin: Point::ZERO,
         clip: Rect::new(0.0, 0.0, 2.0, 4.0),
         color: Color::BLUE,
-        mask: second,
+        pixels: Pixels::Atlas(second),
     });
-    canvas.frame(&[LayerDraw::new(key)]);
+    let stats = canvas.frame(&[LayerDraw::new(key)]);
+    assert_eq!(stats.atlas_bytes_uploaded, 16, "only the new mask");
     let img = canvas.image()?;
     assert_near(
         img.pixel(1, 3),
@@ -359,6 +356,124 @@ fn glyphs_respect_clip_and_atlas_updates_reach_the_gpu() -> Result<(), Box<dyn E
         "the mask added after the first frame was uploaded",
     );
     assert_near(img.pixel(2, 3), WHITE, "clipped");
+    Ok(())
+}
+
+#[test]
+fn sprites_draw_images_outside_the_atlas_texel_for_texel() -> Result<(), Box<dyn Error>> {
+    let mut canvas = Canvas::new(8, 2.0, Color::WHITE)?;
+    let image = ImageData::alpha8(3, 1, vec![255, 0, 255])?;
+    let mut list = DrawList::new();
+    list.push_sprite(Sprite {
+        origin: Point::new(1.0, 1.0),
+        clip: Rect::EVERYTHING,
+        color: Color::RED,
+        pixels: Pixels::Image(image),
+    });
+    let key = canvas.add(list);
+    let stats = canvas.frame(&[LayerDraw::new(key)]);
+    let img = canvas.image()?;
+    assert_near(img.pixel(2, 2), RED, "first texel");
+    assert_near(img.pixel(3, 2), WHITE, "second texel is empty");
+    assert_near(img.pixel(4, 2), RED, "third texel");
+    assert_near(img.pixel(5, 2), WHITE, "not stretched by the scale");
+    assert_eq!(stats.images, 1);
+    Ok(())
+}
+
+#[test]
+fn quads_join_the_batch_of_the_sprites_around_them() -> Result<(), Box<dyn Error>> {
+    let mut canvas = Canvas::new(8, 1.0, Color::WHITE)?;
+    let mask = canvas
+        .atlas()
+        .insert(&ImageData::alpha8(2, 2, vec![255; 4])?)?;
+    let mut list = DrawList::new();
+    list.push_quad(Quad::new(Rect::new(0.0, 4.0, 2.0, 2.0), Color::BLUE));
+    for x in [0.0, 4.0] {
+        list.push_sprite(Sprite {
+            origin: Point::new(x, 0.0),
+            clip: Rect::EVERYTHING,
+            color: Color::RED,
+            pixels: Pixels::Atlas(mask),
+        });
+        list.push_quad(Quad::new(Rect::new(x + 2.0, 0.0, 2.0, 2.0), Color::BLUE));
+    }
+    let key = canvas.add(list);
+    let stats = canvas.frame(&[LayerDraw::new(key)]);
+    let img = canvas.image()?;
+    assert_near(img.pixel(1, 5), BLUE, "a quad before any sprite");
+    assert_near(img.pixel(5, 1), RED, "a sprite after a quad");
+    assert_near(img.pixel(7, 1), BLUE, "a quad after a sprite");
+    assert_eq!(stats.draw_calls, 1);
+    Ok(())
+}
+
+#[test]
+fn a_reset_atlas_grows_and_draws_only_what_was_packed_since() -> Result<(), Box<dyn Error>> {
+    let mut canvas = Canvas::new(8, 1.0, Color::WHITE)?;
+    let old = canvas
+        .atlas()
+        .insert(&ImageData::alpha8(4, 4, vec![255; 16])?)?;
+    let key = canvas.add(sprite_list(Pixels::Atlas(old), Color::RED));
+    canvas.frame(&[LayerDraw::new(key)]);
+    let before = canvas.memory().atlas;
+
+    let filler = ImageData::alpha8(Atlas::MAX_IMAGE, Atlas::MAX_IMAGE, vec![255; 1 << 16])?;
+    while canvas.atlas().insert(&filler).is_ok() {}
+    canvas.atlas().reset();
+    let new = canvas
+        .atlas()
+        .insert(&ImageData::alpha8(2, 2, vec![255; 4])?)?;
+    assert_eq!(
+        (new.x, new.y),
+        (old.x, old.y),
+        "the new mask reuses old space"
+    );
+    canvas
+        .list(key)?
+        .replace(sprite_list(Pixels::Atlas(new), Color::RED));
+    canvas.frame(&[LayerDraw::new(key)]);
+    let img = canvas.image()?;
+    assert_near(img.pixel(1, 1), RED, "the new mask is drawn");
+    assert_near(img.pixel(3, 3), WHITE, "nothing of the old masks remains");
+    assert_eq!(canvas.memory().atlas, before * 2, "a full atlas doubles");
+    Ok(())
+}
+
+#[test]
+fn color_sprites_keep_their_colors_and_take_only_the_alpha() -> Result<(), Box<dyn Error>> {
+    let mut canvas = Canvas::new(8, 1.0, Color::WHITE)?;
+    let blue = [0, 0, 255, 255];
+    let mask = canvas
+        .atlas()
+        .insert(&ImageData::alpha8(2, 2, vec![255; 4])?)?;
+    let emoji = canvas
+        .atlas()
+        .insert(&ImageData::rgba8(2, 2, blue.repeat(4))?)?;
+    let mut list = sprite_list(Pixels::Atlas(mask), Color::RED);
+    list.push_sprite(Sprite {
+        origin: Point::new(2.0, 0.0),
+        clip: Rect::EVERYTHING,
+        color: Color::RED,
+        pixels: Pixels::Atlas(emoji),
+    });
+    list.push_sprite(Sprite {
+        origin: Point::new(4.0, 0.0),
+        clip: Rect::EVERYTHING,
+        color: Color::new(0.0, 0.0, 0.0, 0.5),
+        pixels: Pixels::Atlas(emoji),
+    });
+    let key = canvas.add(list);
+    let stats = canvas.frame(&[LayerDraw::new(key)]);
+    let img = canvas.image()?;
+    assert_near(img.pixel(0, 0), RED, "an alpha sprite takes the color");
+    assert_near(img.pixel(2, 0), BLUE, "a color sprite keeps its own colors");
+    assert_near(
+        img.pixel(4, 0),
+        [127, 127, 255, 255],
+        "a color sprite takes only the alpha",
+    );
+    assert_eq!(stats.draw_calls, 2, "each format is its own batch");
     Ok(())
 }
 
@@ -1177,8 +1292,8 @@ fn images_are_sampled_into_their_bounds_between_other_primitives() -> Result<(),
     assert_near(img.pixel(55, 30), WHITE, "outside the image");
     assert_eq!(
         (stats.images, stats.draw_calls),
-        (1, 3),
-        "one draw call per run of same-texture primitives"
+        (1, 1),
+        "quads sample nothing, so they draw with the image around them"
     );
     assert_eq!(stats.image_bytes_uploaded, 16);
     let again = canvas.frame(&[LayerDraw::new(list)]);
@@ -1339,3 +1454,14 @@ impl ShaderEffect for GlassTwin {
 }
 
 const INSTANCE_BYTES: u64 = 84;
+
+fn sprite_list(pixels: Pixels, color: Color) -> DrawList {
+    let mut list = DrawList::new();
+    list.push_sprite(Sprite {
+        origin: Point::ZERO,
+        clip: Rect::EVERYTHING,
+        color,
+        pixels,
+    });
+    list
+}

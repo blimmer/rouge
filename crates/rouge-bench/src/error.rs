@@ -21,6 +21,14 @@ pub enum BenchError {
     NotMounted,
     #[error("a frame built {0} render pipelines; warm them up before the first frame")]
     PipelinesBuilt(u32),
+    #[error("{what} grew to {bytes} bytes, past its bound of {limit}")]
+    Unbounded {
+        what: &'static str,
+        bytes: u64,
+        limit: u64,
+    },
+    #[error("{0} drew nothing")]
+    Blank(&'static str),
     #[error("invalid benchmark report: {0}")]
     Report(String),
     #[error("worker failed for {0}")]

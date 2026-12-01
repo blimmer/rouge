@@ -1,10 +1,11 @@
-use crate::atlas::INITIAL_HEIGHT;
+use crate::atlas::PerFormat;
 use crate::effect::{EffectDraw, PASSTHROUGH_WGSL, Passthrough, SurfaceSample, same_source};
 use crate::gpu::{PipelineDesc, begin_pass, create_pipeline, create_texture};
-use crate::scene::{DrawList, DrawLists, Instance, ListKey};
+use crate::scene::{BatchTexture, DrawList, DrawLists, Instance, ListKey};
 use crate::surface::{AlphaMode, BufferRef, Origin, SurfaceId, Surfaces};
 use crate::{
-    Affine, Atlas, AtlasUploads, Color, Corners, Gpu, ImageData, ImageFormat, Inputs, Point, Rect,
+    Affine, AtlasUploads, AtlasWrite, Color, Corners, Gpu, ImageData, ImageFormat, Inputs, Point,
+    Rect,
 };
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use rustc_hash::{FxHashMap, FxHasher};
@@ -289,6 +290,7 @@ pub struct RenderStats {
     pub group_passes: u32,
     pub content_blurs: u32,
     pub image_bytes_uploaded: u64,
+    pub atlas_bytes_uploaded: u64,
     pub images: u32,
     pub surfaces: u32,
     pub pipelines_created: u32,
@@ -730,8 +732,15 @@ enum Content {
     Surface(SurfaceKey),
 }
 
+#[derive(Clone, Copy)]
+enum Sampled {
+    Nothing,
+    Atlas(ImageFormat),
+    Image(u64),
+}
+
 struct DrawBatch {
-    image: Option<u64>,
+    texture: Sampled,
     instances: Range<u32>,
 }
 
@@ -1182,7 +1191,8 @@ pub struct Renderer {
     scene: Option<Target>,
     scratch: [Option<Target>; MAX_BLUR_LEVELS as usize],
     blank: Target,
-    atlas: Option<Target>,
+    atlas: PerFormat<Option<Target>>,
+    atlas_uploaded: u64,
     images: Images,
     surface_binds: FxHashMap<SurfaceKey, BindGroup>,
     plan: Plan,
@@ -1300,7 +1310,8 @@ impl Renderer {
             scene: None,
             scratch: Default::default(),
             blank,
-            atlas: None,
+            atlas: PerFormat::default(),
+            atlas_uploaded: 0,
             images: Images::default(),
             surface_binds: FxHashMap::default(),
             plan: Plan::default(),
@@ -1326,7 +1337,7 @@ impl Renderer {
             backdrops: sum(&mut (self.backdrops.iter())
                 .flat_map(|backdrop| [&backdrop.target, &backdrop.clean])),
             scratch: sum(&mut self.scratch.iter()),
-            atlas: sum(&mut [&self.atlas].into_iter()),
+            atlas: sum(&mut self.atlas.iter()),
             images: self.images.bytes,
             instances: self.instances.buffer.size(),
             records: self.records.size(),
@@ -1338,26 +1349,9 @@ impl Renderer {
             cached.used = self.frame;
             return;
         }
-        let format = match image.format() {
-            ImageFormat::Rgba8 => TextureFormat::Rgba8Unorm,
-            ImageFormat::Alpha8 => TextureFormat::R8Unorm,
-        };
         let size = (image.width(), image.height());
-        let target = self.textures.target(
-            &self.device,
-            "rouge image",
-            size,
-            format,
-            TextureUsages::COPY_DST,
-        );
-        let bytes_per_row = size.0 * image.format().bytes_per_pixel();
-        write_rows(
-            &self.queue,
-            &target.texture,
-            0,
-            image.pixels(),
-            bytes_per_row,
-        );
+        let target = self.sampled("rouge image", size, image.format());
+        write_region(&self.queue, &target.texture, (0, 0), image);
         self.stats.image_bytes_uploaded += image.byte_len();
         self.images.bytes += image.byte_len();
         self.images.cached.insert(
@@ -1371,27 +1365,28 @@ impl Renderer {
     }
 
     pub fn upload_atlas(&mut self, uploads: &AtlasUploads) {
-        if !uploads.is_empty() {
-            self.write_atlas(uploads.height, uploads.start, &uploads.rows);
+        if uploads.cleared {
+            self.atlas = PerFormat::default();
+        }
+        for AtlasWrite { rect, image } in &uploads.writes {
+            let format = rect.format;
+            if self.atlas.get(format).is_none() {
+                let sheet = self.sampled("rouge atlas", uploads.size(format), format);
+                *self.atlas.get_mut(format) = Some(sheet);
+            }
+            if let Some(sheet) = self.atlas.get(format) {
+                write_region(&self.queue, &sheet.texture, (rect.x, rect.y), image);
+                self.atlas_uploaded += image.byte_len();
+            }
         }
     }
 
-    fn write_atlas(&mut self, height: u32, start: u32, rows: &[u8]) {
-        let kept = self.atlas.take();
-        let kept = kept.filter(|target| target.texture.height() == height);
-        let target = kept.unwrap_or_else(|| {
-            self.textures.target(
-                &self.device,
-                "rouge glyph atlas",
-                (Atlas::WIDTH, height),
-                TextureFormat::R8Unorm,
-                TextureUsages::COPY_DST,
-            )
-        });
-        if !rows.is_empty() {
-            write_rows(&self.queue, &target.texture, start, rows, Atlas::WIDTH);
-        }
-        self.atlas = Some(target);
+    fn sampled(&self, label: &str, size: (u32, u32), format: ImageFormat) -> Target {
+        let format = match format {
+            ImageFormat::Rgba8 => TextureFormat::Rgba8Unorm,
+            ImageFormat::Alpha8 => TextureFormat::R8Unorm,
+        };
+        (self.textures).target(&self.device, label, size, format, TextureUsages::COPY_DST)
     }
 
     fn sync_list(&mut self, list: &DrawList) -> u32 {
@@ -1562,7 +1557,7 @@ impl Renderer {
         {
             let start = self.sync_list(list);
             for batch in list.batches() {
-                if let Some(image) = &batch.image {
+                if let Some(BatchTexture::Image(image)) = &batch.texture {
                     self.sync_image(image);
                 }
             }
@@ -1573,7 +1568,11 @@ impl Renderer {
             let first = plan.batches.len() as u32;
             plan.batches
                 .extend(list.batches().iter().map(|batch| DrawBatch {
-                    image: batch.image.as_ref().map(ImageData::id),
+                    texture: match &batch.texture {
+                        None => Sampled::Nothing,
+                        Some(BatchTexture::Atlas(format)) => Sampled::Atlas(*format),
+                        Some(BatchTexture::Image(image)) => Sampled::Image(image.id()),
+                    },
                     instances: start + batch.instances.start..start + batch.instances.end,
                 }));
             plan.pending.push(Step::Draw {
@@ -2014,9 +2013,6 @@ impl Renderer {
         plan: &Plan,
         stats: &mut RenderStats,
     ) {
-        let Some(atlas) = self.atlas.as_ref().map(|atlas| &atlas.bind_group) else {
-            return;
-        };
         let Destination { view, clear, scene } = destination;
         let blank = &self.blank.bind_group;
         let load = match clear {
@@ -2062,16 +2058,17 @@ impl Renderer {
                     for scissor in clipped(*scissor, clips) {
                         bound.scissor(&mut pass, scissor);
                         for batch in &plan.batches[batches.start as usize..batches.end as usize] {
-                            let texture = match batch.image {
-                                Some(id) => match self.images.cached.get(&id) {
-                                    Some(image) => &image.target.bind_group,
-                                    None => continue,
-                                },
-                                None => atlas,
+                            let texture = match batch.texture {
+                                Sampled::Nothing => Some(&self.blank),
+                                Sampled::Atlas(format) => self.atlas.get(format).as_ref(),
+                                Sampled::Image(id) => {
+                                    self.images.cached.get(&id).map(|image| &image.target)
+                                }
                             };
-                            bound.group(&mut pass, 0, texture);
+                            let Some(texture) = texture else { continue };
+                            bound.group(&mut pass, 0, &texture.bind_group);
                             pass.draw(record.vertices(), batch.instances.clone());
-                            stats.images += u32::from(batch.image.is_some());
+                            stats.images += u32::from(matches!(batch.texture, Sampled::Image(_)));
                             stats.draw_calls += 1;
                         }
                     }
@@ -2127,11 +2124,11 @@ impl Renderer {
         surfaces: &Surfaces,
         acquire: impl FnOnce(bool) -> Option<TextureView>,
     ) {
-        self.stats = RenderStats::default();
+        self.stats = RenderStats {
+            atlas_bytes_uploaded: take(&mut self.atlas_uploaded),
+            ..RenderStats::default()
+        };
         self.frame += 1;
-        if self.atlas.is_none() {
-            self.write_atlas(INITIAL_HEIGHT, 0, &[]);
-        }
 
         let area = Area {
             origin: (0, 0),
@@ -2315,21 +2312,21 @@ fn records_buffer(device: &Device, layout: &BindGroupLayout, size: u64) -> (Buff
     (buffer, bind_group)
 }
 
-fn write_rows(queue: &Queue, texture: &Texture, y: u32, rows: &[u8], bytes_per_row: u32) {
+fn write_region(queue: &Queue, texture: &Texture, (x, y): (u32, u32), image: &ImageData) {
     queue.write_texture(
         TexelCopyTextureInfo {
-            origin: Origin3d { x: 0, y, z: 0 },
+            origin: Origin3d { x, y, z: 0 },
             ..texture.as_image_copy()
         },
-        rows,
+        image.pixels(),
         TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(bytes_per_row),
+            bytes_per_row: Some(image.width() * image.format().bytes_per_pixel()),
             rows_per_image: None,
         },
         Extent3d {
-            width: texture.width(),
-            height: rows.len() as u32 / bytes_per_row,
+            width: image.width(),
+            height: image.height(),
             depth_or_array_layers: 1,
         },
     );

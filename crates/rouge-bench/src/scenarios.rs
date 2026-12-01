@@ -4,9 +4,11 @@ pub use rows::row_table;
 use crate::bench::{Bench, SIZE};
 use crate::error::BenchError;
 use rouge::core::editor::{Document, Editor, ReplicaId, Selection};
+use rouge::core::testing::TestError;
 use rouge::core::{KeyEvent, View};
 use rouge::markdown::{MarkdownDocument, MarkdownStream};
 use rouge::prelude::*;
+use rouge::render::Atlas;
 use rouge::widgets::{button, code_editor, column, data_table, markdown, table_rows};
 use rows::Operation;
 use std::collections::{BTreeSet, VecDeque};
@@ -19,6 +21,7 @@ const DRAGS: u64 = 5;
 const TOGGLES: u64 = 6;
 const FLING_FRAMES: u64 = 1200;
 const CODE_TOP_ROW: usize = 400;
+const STREAM_GLYPHS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 type Outcome = Result<(), BenchError>;
 
@@ -110,6 +113,7 @@ const CASES: &[Case] = &[
     scene("mount", 100_000, mount),
     scene("markdown_stream", 0, markdown_stream),
     scene("markdown_document", 0, markdown_document),
+    scene("glyph_stream", 240, glyph_stream),
     scene("gallery", 0, gallery),
 ];
 
@@ -570,6 +574,39 @@ fn markdown_document(bench: &mut Bench) -> Outcome {
         (div().size_full().p(16.0).child(markdown(parsed)), ())
     })?;
     bench.frames(10, |_, _| {})
+}
+
+fn glyph_stream(bench: &mut Bench) -> Outcome {
+    let frames = bench.size() as u64;
+    let size = bench.mount(|| {
+        let size = signal(12.0);
+        let view = div()
+            .size_full()
+            .p(16.0)
+            .child(text(STREAM_GLYPHS).text_size(move || size.get()));
+        (view, size)
+    })?;
+    bench.frames(frames, |_, frame| {
+        size.set(12.0 + (frame % 400) as f32 * 0.25);
+    })?;
+    let (memory, image) = bench.setup(|ui| Ok::<_, TestError>((ui.memory()?, ui.render()?)))??;
+    if memory.atlas > Atlas::MAX_BYTES {
+        return Err(BenchError::Unbounded {
+            what: "the atlas",
+            bytes: memory.atlas,
+            limit: Atlas::MAX_BYTES,
+        });
+    }
+    if image
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| pixel[..3] == [0; 3])
+    {
+        return Err(BenchError::Blank("the last streamed glyphs"));
+    }
+    Ok(())
 }
 
 fn gallery(bench: &mut Bench) -> Outcome {

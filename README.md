@@ -246,7 +246,6 @@ For most apps, use only the `rouge` crate. It exports all of the other crates.
 - On Android, the soft keyboard edits a field through GameTextInput, which holds at most 64 KiB of text; a longer field takes committed text and key events only, without composition or autocorrect. Soft-keyboard composition on iOS has not been verified on hardware yet.
 - Rouge draws all widgets itself. The widgets do not look like the native widgets of the platform.
 - The macOS and Linux hosts expose widget roles, names and states through AccessKit. Plain-text fields expose their text, caret and selection, and accept selection and replacement requests. Native macOS range read/write has been verified; VoiceOver listening checks and Linux screen-reader verification are still pending. Android attaches `accesskit_android` to the activity's surface; TalkBack editing has not been verified on hardware. The browser has no accessibility bridge.
-- Color emoji are not available yet.
 - Web views (the `webview` feature) use the system web view: WKWebView on macOS and iOS, WebKitGTK on Linux, the system WebView on Android and an iframe in the browser. A page sits above everything Rouge draws, so menus, tooltips and glass cannot cover it. On Linux this needs X11 (run through XWayland on a Wayland session) and `libwebkit2gtk-4.1` 2.40 or later; on Android, WebView 82 or later. The Android backend compiles but has not been run on a device.
 
 For an overview of the framework's architecture, read [design.md](design.md).

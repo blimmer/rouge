@@ -8,12 +8,13 @@ use crate::image::{Fit, ImageSpec};
 use crate::path::Path;
 use crate::style::Dirty;
 use crate::text::{
-    GlyphKey, TextLayout, TextRect, TextSelection, TextStyle, TextSystem, TextWrap, boundary,
+    GlyphImage, GlyphKey, TextLayout, TextRect, TextSelection, TextStyle, TextSystem, TextWrap,
+    boundary,
 };
 use crate::theme::Palette;
 use rouge_render::{
-    Atlas, AtlasRect, Color, Corners, DrawList, Edges, Glyph, ImageData, ImageQuad, Point, Quad,
-    Rect, Shadow, Size,
+    Atlas, AtlasError, Color, Corners, DrawList, Edges, ImageData, ImageQuad, Pixels, Point, Quad,
+    Rect, Shadow, Size, Sprite,
 };
 use rustc_hash::FxHashMap;
 use slotmap::SlotMap;
@@ -22,15 +23,9 @@ use std::ops::Range;
 use tracing::trace_span;
 use zeno::{Cap, Fill, Join, Mask, Stroke, Transform};
 
-const PATH_CACHE_LIMIT: usize = 1024;
+const SPRITE_CACHE_LIMIT: usize = 1 << 16;
+const IMAGE_CACHE_BYTES: u64 = 32 << 20;
 const PATH_BUCKETS: f32 = 4.0;
-
-#[derive(Clone, Copy)]
-struct CachedGlyph {
-    mask: AtlasRect,
-    left: i32,
-    top: i32,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PathKey {
@@ -40,11 +35,25 @@ struct PathKey {
     offset: (u8, u8),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum SpriteKey {
+    Glyph(GlyphKey),
+    Path(PathKey),
+}
+
+#[derive(Clone)]
+struct CachedSprite {
+    pixels: Pixels,
+    offset: (i32, i32),
+}
+
 pub(crate) struct PaintCache {
     pub atlas: Atlas,
     pub scale: f32,
-    glyphs: FxHashMap<GlyphKey, Option<CachedGlyph>>,
-    paths: FxHashMap<PathKey, Option<(ImageData, i32, i32)>>,
+    sprites: FxHashMap<SpriteKey, Option<CachedSprite>>,
+    image_bytes: u64,
+    overflowed: bool,
+    repacking: bool,
 }
 
 impl PaintCache {
@@ -52,10 +61,81 @@ impl PaintCache {
         PaintCache {
             atlas: Atlas::new(),
             scale,
-            glyphs: FxHashMap::default(),
-            paths: FxHashMap::default(),
+            sprites: FxHashMap::default(),
+            image_bytes: 0,
+            overflowed: false,
+            repacking: false,
         }
     }
+
+    fn repack(&mut self) {
+        self.atlas.reset();
+        self.sprites.clear();
+        self.image_bytes = 0;
+        self.overflowed = false;
+        self.repacking = true;
+    }
+
+    fn sprite(
+        &mut self,
+        key: SpriteKey,
+        render: impl FnOnce() -> Option<(ImageData, (i32, i32))>,
+    ) -> Option<CachedSprite> {
+        if let Some(cached) = self.sprites.get(&key) {
+            return cached.clone();
+        }
+        self.overflowed |= !self.repacking && self.sprites.len() >= SPRITE_CACHE_LIMIT;
+        if self.overflowed {
+            return None;
+        }
+        let sprite = match render() {
+            Some((image, offset)) => {
+                let pixels = match self.atlas.insert(&image) {
+                    Ok(rect) => Pixels::Atlas(rect),
+                    Err(AtlasError::Full(_)) if !self.repacking => {
+                        self.overflowed = true;
+                        return None;
+                    }
+                    Err(_) => self.keep(image),
+                };
+                Some(CachedSprite { pixels, offset })
+            }
+            None => None,
+        };
+        self.sprites.insert(key, sprite.clone());
+        sprite
+    }
+
+    fn keep(&mut self, image: ImageData) -> Pixels {
+        if self.image_bytes >= IMAGE_CACHE_BYTES {
+            let image = |sprite: &Option<CachedSprite>| {
+                matches!(sprite.as_ref().map(|s| &s.pixels), Some(Pixels::Image(_)))
+            };
+            self.sprites.retain(|_, sprite| !image(sprite));
+            self.image_bytes = 0;
+        }
+        self.image_bytes += image.byte_len();
+        Pixels::Image(image)
+    }
+}
+
+fn push_sprite(
+    out: &mut DrawList,
+    sprite: CachedSprite,
+    at: (i32, i32),
+    scale: f32,
+    color: Color,
+    clip: Rect,
+) {
+    out.push_sprite(Sprite {
+        origin: Point::new(
+            (at.0 + sprite.offset.0) as f32 / scale,
+            (at.1 + sprite.offset.1) as f32 / scale,
+        ),
+        clip,
+        color,
+        pixels: sprite.pixels,
+    });
 }
 
 pub(super) const RUN: usize = 32;
@@ -187,29 +267,40 @@ impl Tree {
         }
         if dirty.needs_paint() {
             let _paint = trace_span!("paint").entered();
-            let focused = self.focused;
-            let palette = self.palette_at(self.root);
-            let mut cx = PaintCx {
-                cache,
-                pieces: &mut self.pieces,
-                text_system,
-                layer_paints: 0,
-                elements_painted: 0,
-                focused,
-                palette,
-                fallback: palette,
-            };
-            paint_layers(
-                &mut self.elements,
-                (self.root, Slot::Own),
-                &mut cx,
-                &mut self.layers,
-            );
-            self.stats.layer_paints += cx.layer_paints;
-            self.stats.elements_painted += cx.elements_painted;
+            self.paint_layers(cache, text_system);
+            if cache.overflowed {
+                cache.repack();
+                self.dirty_layers();
+                self.paint_layers(cache, text_system);
+                cache.repacking = false;
+                self.stats.atlas_repacks += 1;
+            }
             self.stats.paints += 1;
         }
         dirty != Dirty::None
+    }
+
+    fn paint_layers(&mut self, cache: &mut PaintCache, text_system: &mut TextSystem) {
+        let focused = self.focused;
+        let palette = self.palette_at(self.root);
+        let mut cx = PaintCx {
+            cache,
+            pieces: &mut self.pieces,
+            text_system,
+            layer_paints: 0,
+            elements_painted: 0,
+            focused,
+            palette,
+            fallback: palette,
+        };
+        paint_layers(
+            &mut self.elements,
+            (self.root, Slot::Own),
+            &mut cx,
+            &mut self.layers,
+        );
+        self.stats.layer_paints += cx.layer_paints;
+        self.stats.elements_painted += cx.elements_painted;
     }
 }
 
@@ -537,12 +628,15 @@ fn fit_image(fit: Fit, bounds: Rect, data: &ImageData) -> (Rect, Rect) {
     }
 }
 
-fn path_mask(
-    cache: &mut PaintCache,
+fn paint_path(
     path: &Path,
     stroke: Option<(f32, bool)>,
     origin: Point,
-) -> Option<(ImageData, Rect)> {
+    color: Color,
+    clip: Rect,
+    out: &mut DrawList,
+    cache: &mut PaintCache,
+) {
     let scale = cache.scale;
     let device = (origin.x * scale, origin.y * scale);
     let base = (device.0.floor(), device.1.floor());
@@ -558,10 +652,7 @@ fn path_mask(
         scale: scale.to_bits(),
         offset: (offset.0 as u8, offset.1 as u8),
     };
-    if cache.paths.len() >= PATH_CACHE_LIMIT && !cache.paths.contains_key(&key) {
-        cache.paths.clear();
-    }
-    let rendered = cache.paths.entry(key).or_insert_with(|| {
+    let sprite = cache.sprite(SpriteKey::Path(key), || {
         let shift = (offset.0 / PATH_BUCKETS, offset.1 / PATH_BUCKETS);
         let transform = Transform::scale(scale, scale).then_translate(shift.0, shift.1);
         let mut mask = Mask::new(path.commands());
@@ -578,16 +669,12 @@ fn path_mask(
         };
         let (pixels, placement) = mask.render();
         let image = ImageData::alpha8(placement.width, placement.height, pixels).ok()?;
-        Some((image, placement.left, placement.top))
+        Some((image, (placement.left, placement.top)))
     });
-    let (image, left, top) = rendered.as_ref()?;
-    let bounds = Rect::new(
-        (base.0 + *left as f32) / scale,
-        (base.1 + *top as f32) / scale,
-        image.width() as f32 / scale,
-        image.height() as f32 / scale,
-    );
-    Some((image.clone(), bounds))
+    if let Some(sprite) = sprite {
+        let at = (base.0 as i32, base.1 as i32);
+        push_sprite(out, sprite, at, scale, color, clip);
+    }
 }
 
 fn paint_canvas(
@@ -620,13 +707,7 @@ fn paint_canvas(
                 stroke,
                 color,
             } => {
-                if let Some((image, bounds)) = path_mask(cx.cache, path, *stroke, origin) {
-                    out.push_image(ImageQuad {
-                        clip,
-                        tint: *color,
-                        ..ImageQuad::new(bounds, image)
-                    });
-                }
+                paint_path(path, *stroke, origin, *color, clip, out, cx.cache);
             }
             PaintOp::Text(ShapedRun {
                 run,
@@ -809,39 +890,21 @@ fn paint_glyphs(
             ..Quad::new(text_rect(origin, &rect), fill.unwrap_or(color))
         });
     });
-    let PaintCache {
-        atlas,
-        glyphs,
-        scale,
-        ..
-    } = &mut *cx.cache;
-    let scale = *scale;
+    let scale = cx.cache.scale;
     layout.for_each_glyph(|glyph| {
         let color = glyph.style.color.unwrap_or(color);
         if color.a <= 0.0 {
             return;
         }
         let (key, pen_x, pen_y) = glyph.snap((origin.x, origin.y), scale);
-        let cached = *glyphs.entry(key).or_insert_with(|| {
-            let image = cx.text_system.rasterize(&glyph, &key)?;
-            let mask = atlas.insert(image.width, image.height, &image.data)?;
-            Some(CachedGlyph {
-                mask,
-                left: image.left,
-                top: image.top,
-            })
+        let text_system = &mut *cx.text_system;
+        let sprite = cx.cache.sprite(SpriteKey::Glyph(key), || {
+            let GlyphImage { left, top, image } = text_system.rasterize(&glyph, &key)?;
+            Some((image, (left, -top)))
         });
-        let Some(cached) = cached else { return };
-        let origin = Point::new(
-            (pen_x + cached.left) as f32 / scale,
-            (pen_y - cached.top) as f32 / scale,
-        );
-        out.push_glyph(Glyph {
-            origin,
-            clip,
-            color,
-            mask: cached.mask,
-        });
+        if let Some(sprite) = sprite {
+            push_sprite(out, sprite, (pen_x, pen_y), scale, color, clip);
+        }
     });
     layout.for_each_rect(true, |rect, stroke| {
         out.push_quad(Quad {

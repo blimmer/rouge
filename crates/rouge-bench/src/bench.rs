@@ -87,6 +87,7 @@ impl Bench {
             ("frame.bounds_visited", work.bounds_visited),
             ("frame.elements_painted", work.elements_painted),
             ("frame.layer_paints", work.layer_paints),
+            ("frame.atlas_repacks", work.atlas_repacks),
             ("frame.patches", work.patches),
             ("frame.elements_created", work.elements_created),
             ("frame.elements_removed", work.elements_removed),
@@ -97,6 +98,7 @@ impl Bench {
                 "render.instance_bytes_uploaded",
                 render.instance_bytes_uploaded,
             ),
+            ("render.atlas_bytes_uploaded", render.atlas_bytes_uploaded),
             ("heap.allocations", heap.0 - allocs),
             ("heap.bytes", heap.1 - bytes),
         ] {
@@ -144,7 +146,7 @@ pub fn play(case: &Case) -> Result<Metrics, BenchError> {
     }
     let ui = bench.ui()?;
     let elements = ui.stats().elements;
-    let memory = ui.memory()?.total();
+    let memory = ui.memory()?;
     let mut metrics: Metrics = bench
         .work
         .into_iter()
@@ -181,7 +183,8 @@ pub fn play(case: &Case) -> Result<Metrics, BenchError> {
             ("ms.gpu_wait", bench.wait[frames / 2]),
             ("ms.build", bench.build_ms),
             ("frame.elements", elements as f64),
-            ("memory.bytes", memory as f64),
+            ("memory.bytes", memory.total() as f64),
+            ("memory.atlas", memory.atlas as f64),
         ]
         .map(|(k, v)| (k.to_owned(), v)),
     );

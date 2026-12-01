@@ -6,7 +6,7 @@ use parley::{
     FontFamily, FontStyle, FontWeight, IndentOptions, Layout, LayoutContext, Line, LineHeight,
     OverflowWrap, PositionedLayoutItem, Run, Selection, StyleProperty,
 };
-use rouge_render::Color;
+use rouge_render::{Color, ImageData};
 use rustc_hash::{FxHashMap, FxHasher};
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use swash::FontRef;
 use swash::scale::image::Content;
-use swash::scale::{Render, ScaleContext, Source};
+use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
 pub const SUBPIXEL_BUCKETS: u8 = 4;
@@ -160,9 +160,7 @@ impl PositionedGlyph<'_> {
 pub struct GlyphImage {
     pub left: i32,
     pub top: i32,
-    pub width: u32,
-    pub height: u32,
-    pub data: Vec<u8>,
+    pub image: ImageData,
 }
 
 pub(crate) fn boundary(text: &str, index: usize) -> usize {
@@ -890,7 +888,11 @@ impl TextSystem {
             .normalized_coords(coords)
             .build();
         let offset = Vector::new(f32::from(key.subpixel) / f32::from(SUBPIXEL_BUCKETS), 0.0);
-        let mut render = Render::new(&[Source::Outline]);
+        let mut render = Render::new(&[
+            Source::ColorOutline(0),
+            Source::ColorBitmap(StrikeWith::BestFit),
+            Source::Outline,
+        ]);
         render.format(Format::Alpha).offset(offset);
         if glyph.embolden {
             render.embolden(f32::from_bits(key.size_bits) / 24.0);
@@ -901,19 +903,20 @@ impl TextSystem {
                 Angle::from_degrees(0.0),
             )));
         }
-        let image = render.render(&mut scaler, glyph.glyph_id as u16)?;
-        if image.content != Content::Mask
-            || image.placement.width == 0
-            || image.placement.height == 0
-        {
-            return None;
-        }
+        let rendered = render.render(&mut scaler, glyph.glyph_id as u16)?;
+        let (width, height) = (rendered.placement.width, rendered.placement.height);
+        let image = match (rendered.content, rendered.source) {
+            (Content::Mask, _) => ImageData::alpha8(width, height, rendered.data),
+            (Content::Color, Source::ColorOutline(_)) => {
+                ImageData::premultiplied_rgba8(width, height, rendered.data)
+            }
+            (Content::Color, _) => ImageData::rgba8(width, height, rendered.data),
+            (Content::SubpixelMask, _) => return None,
+        };
         Some(GlyphImage {
-            left: image.placement.left,
-            top: image.placement.top,
-            width: image.placement.width,
-            height: image.placement.height,
-            data: image.data,
+            left: rendered.placement.left,
+            top: rendered.placement.top,
+            image: image.ok()?,
         })
     }
 }

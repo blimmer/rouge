@@ -132,9 +132,9 @@ Every window owns one `Ui`. A frame is split into a **UI half** and a **composit
    2. **Flush:** Poll ready UI-thread tasks, drain the patch queue inside one reactive `batch` in the window's root scope, settle focus, apply zoom changes, repeat until the queue is empty, then resolve dirty styles once and publish active key bindings.
    3. **Publish & Flush:** Push animated `Motion` values (only those explicitly observed) and scroll observers into their signals, then flush resulting patches.
    4. **Settle Layout:** Run Taffy if `Dirty::Layout`, update layer-relative bounds and hover under the pointer, publish geometry observers (`track_size`, `track_bounds`, `track_paint_region`, editor selections, scroll state), and flush. Allow **at most one feedback re-layout** in the same frame so layout feedback (e.g., virtual-list measurements or anchored overlays) lands without lag while remaining strictly bounded.
-   5. **Paint:** Regenerate `DrawList`s only for paint-dirty layers and collect dirty glyph atlas rows.
+   5. **Paint:** Regenerate `DrawList`s only for paint-dirty layers and collect newly packed atlas images. If the atlas fills up, reset it and repaint every layer once, so it holds only the glyphs and path masks in use.
    6. **Place Surfaces:** Compute physical pixel placements and visibility for `surface` elements and queue `SurfaceOp` changes.
-2. **`Ui::commit()`** extracts a `Commit` containing only what changed since the last commit (`LayerDelta`, dirty layer draw lists, dirty atlas rows, `SurfaceOp`s, clear color, scale).
+2. **`Ui::commit()`** extracts a `Commit` containing only what changed since the last commit (`LayerDelta`, dirty layer draw lists, new atlas images, `SurfaceOp`s, clear color, scale).
 3. **`Driver` & Frame Token Backpressure:** Each window owns a single boolean frame token. `Driver` only runs UI layout/paint when it holds the token and `Ui::next_frame()` is due. Sending `Message::Commit` transfers the token to `CompositorActor`; receiving `CompositorEvent::Presented` returns it. This guarantees at most one UI commit in flight per window and coalesces bursty input automatically.
 4. **Idle & Scheduled Wakes:** `Ui::next_frame()` returns `Wake::{Idle, At(f64), Now}`. Hosts translate `Wake::At` into OS wait timers (`ControlFlow::WaitUntil` on native, `setTimeout` in the browser). A blinking caret wakes twice per second for 10 seconds and then drops to zero frames.
 
@@ -504,9 +504,9 @@ Layout-affecting properties (width, height, padding) are intentionally excluded 
 |---|---|
 | `Quad` | Per-corner radii, per-edge borders, solid fill, per-instance scissor clip |
 | `Shadow` | Analytic blurred rounded-rectangle SDF (no offscreen blur pass) |
-| `Glyph` | Subpixel-positioned alpha mask sampled from the per-window glyph atlas, tinted |
+| `Sprite` | Pixel-snapped image drawn one texel per device pixel, from the atlas or its own texture: alpha masks take the color, color (emoji) images keep their own colors and take only its alpha. Draws glyphs and path masks |
 | `ImageQuad` | RGBA or alpha-mask texture with source rect, tint, and rounded SDF clip |
-| `Path` | CPU-rasterized via `zeno` at device scale, cached by path/stroke/scale/subpixel offset, drawn as an alpha image |
+| `Path` | CPU-rasterized via `zeno` at device scale, cached by path/stroke/scale/subpixel offset, drawn as an alpha `Sprite` |
 
 To support WebGPU and WebGL2 from the exact same shaders without feature forks:
 - **No storage buffers and no compute shaders.**
@@ -636,7 +636,8 @@ For embedding live web pages without shipping a browser binary, optional `rouge-
 
 ### 10.1 Text Shaping, Glyph Atlas, and Unified Editing
 
-- **Shaping & Rasterization (`rouge_core::text`):** Parley handles bidi, Unicode line breaking, font fallback, rich spans, and hanging indents; `swash` rasterizes grayscale alpha masks into four horizontal subpixel buckets stored in a shelf-packed per-window glyph atlas (2048 px wide, growing up to 8192 rows, uploading only dirty rows).
+- **Shaping & Rasterization (`rouge_core::text`):** Parley handles bidi, Unicode line breaking, font fallback, rich spans, and hanging indents; `swash` rasterizes glyphs into four horizontal subpixel buckets: outlines as alpha masks, COLR outlines and color bitmaps as premultiplied RGBA.
+- **Atlas (`rouge_render::Atlas`):** Glyphs and path masks share one per-window atlas with an alpha texture (2048 px wide) and a color texture (1024 px wide), each starting at 1 MiB and capped at 16 MiB. Images are shelf-packed, and each frame's new images are uploaded as one strip per shelf. Nothing is ever copied between textures: an atlas that has not been uploaded yet grows in place, and one that has is reset when it fills up. A reset doubles the full texture (up to the cap), drops the sprite cache and repaints every layer once, so the atlas holds only what is in use. Images over 256 device pixels on a side, and any that still do not fit after a reset, are drawn from their own texture through the same `Sprite` primitive, so a glyph is never dropped. Quads and shadows sample no texture and join whichever batch surrounds them, so a draw call breaks only when the texture changes.
 - **Color-free shaping cache:** `TextSystem::layout` keys its two-generation cache on content, typography, wrapping, and span font attributes — never colors — so hover/theme color changes never reshape text.
 - **Unified edit-transaction contract:** `editable(draft)` binds a `Signal<String>` to Parley's cursor/selection model with grouped undo/redo, clipboard, and IME support. Every platform input path (desktop keys/IME, browser hidden `<textarea>`, iOS `UITextInput`, Android `GameTextInput`) talks to the focused editor through one API on `Ui`:
 
@@ -761,5 +762,5 @@ The architecture is designed to accommodate these extensions without breaking co
 - **Linux native surface sharing & cross-API fences:** DMA-BUF import (`VULKAN_EXTERNAL_MEMORY_DMA_BUF`) behind `Sharing::Native`, explicit sync fences on `Frame`, and timed presentation queues (`present_at`) for video and multi-planar YUV sources.
 - **Composited web content:** Driving an embeddable engine (e.g., Servo) into `SurfaceProducer` behind the existing `web_view` API so web pages participate in glass, overlays, and compositor transforms.
 - **Devtools (`rouge-devtools`):** Element/layer inspector, pass-break and invalidation visualizers, signal graph inspection, and deterministic frame replay powered directly by `LayerDelta` streams.
-- **Accessibility & text completeness:** Browser ARIA bridge, accessible canvas text, color emoji glyphs, and glyph atlas eviction.
+- **Accessibility & text completeness:** Browser ARIA bridge, accessible canvas text, and COLRv1 color glyphs.
 - **Compositor & renderer expansions:** Clip-rect animation, non-uniform scale, backdrop effects inside rasterized groups, and GPU timestamp queries in benchmarks.

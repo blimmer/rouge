@@ -26,6 +26,17 @@ fn glass_scenarios_build_no_pipelines_once_the_bundled_effects_are_warmed() -> T
 }
 
 #[test]
+fn streamed_glyphs_keep_drawing_in_a_bounded_atlas() -> TestResult {
+    let metrics = play(&Case::exact("glyph_stream@240")?)?;
+    assert_eq!(metrics["frames"], 240.0);
+    assert!(
+        metrics["frame.atlas_repacks"] > 0.0,
+        "the stream fills the atlas"
+    );
+    Ok(())
+}
+
+#[test]
 fn measured_frames_count_their_own_work() -> TestResult {
     let case = Case::exact("rows_create@1")?;
     let metrics = play(&case)?;

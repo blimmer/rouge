@@ -5,7 +5,7 @@ const ROW_FILL: u32 = 4u;
 const KIND: u32 = 3u;
 const QUAD: u32 = 0u;
 const SHADOW: u32 = 1u;
-const GLYPH: u32 = 2u;
+const SPRITE: u32 = 2u;
 const IMAGE: u32 = 3u;
 const LAYER_FILL: u32 = 4u;
 const LAYER_RADII: u32 = 8u;
@@ -65,7 +65,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> VsOu
     if (kind == SHADOW) {
         params.x = max(params.x, 0.01);
         margin = vec2<f32>(3.0 * params.x + 1.0);
-    } else if (kind == GLYPH) {
+    } else if (kind == SPRITE) {
         origin = snap_edges(instance.bounds, grid).xy;
         size = instance.params.zw;
         margin = vec2<f32>(0.0);
@@ -100,6 +100,8 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> VsOu
     if (kind == IMAGE) {
         out.texel = instance.params.xy + (position - origin) / max(size, vec2<f32>(1e-5)) * instance.params.zw;
         out.border_color = instance.params;
+    }
+    if (kind == SPRITE || kind == IMAGE) {
         params = vec4<f32>(select(0.0, 1.0, (instance.flags & ALPHA_MASK) != 0u), 0.0, 0.0, 0.0);
     }
     out.radii = radii * scale_factor();
@@ -174,14 +176,18 @@ fn quad_color(in: VsOut, p: vec2<f32>, half_size: vec2<f32>, radius: f32, span: 
     return color * coverage;
 }
 
+fn tinted(sample: vec4<f32>, in: VsOut) -> vec4<f32> {
+    return select(sample * in.color, in.color * sample.r, in.params.x > 0.5);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let pixel = max(fwidth(in.local), vec2<f32>(1e-5));
     let span = length(pixel) * 0.70710678;
     let visible = clip_coverage(in.local, in.clip, pixel) * in.opacity;
-    if (in.kind == GLYPH) {
+    if (in.kind == SPRITE) {
         let uv = in.texel / vec2<f32>(textureDimensions(atlas));
-        return in.color * textureSampleLevel(atlas, atlas_sampler, uv, 0.0).r * visible;
+        return tinted(textureSampleLevel(atlas, atlas_sampler, uv, 0.0), in) * visible;
     }
     let half_size = in.rect.zw;
     let p = in.local - in.rect.xy;
@@ -193,10 +199,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let source = in.border_color;
         let half_texel = 0.5 / vec2<f32>(textureDimensions(atlas));
         let uv = clamp(in.texel, source.xy + half_texel, source.xy + source.zw - half_texel);
-        let sample = textureSampleLevel(atlas, atlas_sampler, uv, 0.0);
-        let coverage = rect_coverage(p, half_size, radius, span);
-        let color = select(sample * in.color, in.color * sample.r, in.params.x > 0.5);
-        return color * coverage * visible;
+        let color = tinted(textureSampleLevel(atlas, atlas_sampler, uv, 0.0), in);
+        return color * rect_coverage(p, half_size, radius, span) * visible;
     }
     let edge = abs(p) - half_size;
     let straight_span = select(pixel.y, pixel.x, edge.x > edge.y);
