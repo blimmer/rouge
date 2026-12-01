@@ -1,6 +1,6 @@
 use rouge_core::Corners;
 use rouge_core::testing::{TestResult, TestUiBuilder, assert_near};
-use rouge_core::{Color, Fill, Palette, Role, Styled, Theme, div, text};
+use rouge_core::{Appearance, Color, Fill, Palette, Role, Styled, Theme, div, text};
 use rouge_reactive::Runtime;
 use rouge_theme::{
     ButtonVariant, ControlState, InteractionState, NoticeTone, Rgba, SelectionState, UiPalette,
@@ -134,4 +134,39 @@ fn a_subtree_can_provide_its_own_theme() {
         (div(), Theme::current().get_untracked())
     });
     assert_eq!(seen, UiPalette::dark().map(Color::from));
+}
+
+#[test]
+fn the_root_theme_and_clear_colour_start_in_the_system_appearance() {
+    let _rt = Runtime::new().enter();
+    let (ui, theme) = TestUiBuilder::default()
+        .appearance(Appearance::Dark)
+        .build_with(|| (div(), Theme::current()));
+    let dark = UiPalette::dark().map(Color::from);
+    assert_eq!(theme.get_untracked(), dark);
+    assert_eq!(ui.clear_color(), dark.canvas);
+}
+
+#[test]
+fn the_default_root_theme_follows_the_system_appearance() {
+    let _rt = Runtime::new().enter();
+    let (mut ui, theme) = TestUiBuilder::default().build_with(|| (div(), Theme::current()));
+    ui.set_appearance(Appearance::Dark);
+    assert_eq!(theme.get_untracked(), UiPalette::dark().map(Color::from));
+    ui.set_appearance(Appearance::Light);
+    assert_eq!(theme.get_untracked(), UiPalette::light().map(Color::from));
+}
+
+#[test]
+fn a_custom_root_palette_is_kept_when_the_system_appearance_changes() {
+    let _rt = Runtime::new().enter();
+    let custom = UiPalette {
+        accent: Rgba::new(220, 140, 100, 255),
+        ..UiPalette::light()
+    };
+    let (mut ui, theme) = TestUiBuilder::default()
+        .palette(custom)
+        .build_with(|| (div(), Theme::current()));
+    ui.set_appearance(Appearance::Dark);
+    assert_eq!(theme.get_untracked(), custom.map(Color::from));
 }

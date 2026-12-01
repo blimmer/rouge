@@ -122,10 +122,9 @@ impl Driver {
             profile,
         } = setup;
         let logical = Size::new(width as f32 / scale, height as f32 / scale);
-        let mut ui = Ui::with_input(logical, input, fonts.iter().cloned(), root);
+        let mut ui = Ui::with_input(logical, input, appearance, fonts.iter().cloned(), root);
         ui.set_epoch(epoch);
         ui.set_device_scale(scale);
-        ui.set_appearance(appearance);
         ui.set_clipboard(clipboard);
         ui.bind_menus(menus);
         let present_mode = profile.present_mode;

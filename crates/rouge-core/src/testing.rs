@@ -6,7 +6,7 @@ use crate::presentation::InputKind;
 use crate::theme::{Palette, Theme};
 use crate::ui::{Ui, Wake};
 use crate::view::View;
-use crate::window::{Menu, WindowCommand};
+use crate::window::{Appearance, Menu, WindowCommand};
 use accesskit_consumer::{NodeRef, Tree as AccessTree, TreeChangeHandler, common_filter};
 use rouge_render::headless::{Image, headless_gpu};
 use rouge_render::{
@@ -75,6 +75,7 @@ pub struct TestUiBuilder {
     clear: Color,
     interval: f64,
     input: InputKind,
+    appearance: Appearance,
     warmup: Warmup,
 }
 
@@ -90,6 +91,7 @@ impl Default for TestUiBuilder {
             clear: Color::TRANSPARENT,
             interval: STEP,
             input: InputKind::default(),
+            appearance: Appearance::Light,
             warmup: Warmup::default(),
         }
     }
@@ -134,6 +136,11 @@ impl TestUiBuilder {
         self
     }
 
+    pub fn appearance(mut self, appearance: Appearance) -> Self {
+        self.appearance = appearance;
+        self
+    }
+
     pub fn menus(mut self, menus: Vec<Menu>) -> Self {
         self.menus = menus;
         self
@@ -156,7 +163,7 @@ impl TestUiBuilder {
     pub fn build_with<T: View, U>(self, root: impl FnOnce() -> (T, U)) -> (TestUi, U) {
         let mut extra = None;
         let (palette, input) = (self.palette, self.input);
-        let mut ui = Ui::with_input(self.size, input, self.fonts, || {
+        let mut ui = Ui::with_input(self.size, input, self.appearance, self.fonts, || {
             if let Some(palette) = palette {
                 Theme::current().set(palette);
             }

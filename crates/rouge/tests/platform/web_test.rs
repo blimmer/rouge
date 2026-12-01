@@ -1,7 +1,9 @@
 #![cfg(target_arch = "wasm32")]
 
 use rouge::core::view;
-use rouge::core::{Cursor, InputKind, Key, Point, Rect, Size, Styled, Ui, div, image, text};
+use rouge::core::{
+    Appearance, Cursor, InputKind, Key, Point, Rect, Size, Styled, Ui, div, image, text,
+};
 use rouge::platform::web::{css_cursor, dom_key};
 use rouge::reactive::Runtime;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -47,6 +49,7 @@ fn bundled_font_shapes_on_the_first_ui_frame() {
     let mut ui = Ui::with_input(
         Size::new(160.0, 40.0),
         InputKind::default(),
+        Appearance::Light,
         [font.as_slice()],
         || view! { <text font="Inter">"Rouge"</text> },
     );

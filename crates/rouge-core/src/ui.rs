@@ -152,6 +152,7 @@ struct ScrollDrag {
 
 pub struct Ui {
     window_handle: WindowHandle,
+    theme: Theme,
     tree: Tree,
     size: Signal<Size>,
     viewport: Size,
@@ -207,12 +208,19 @@ impl Wake {
 
 impl Ui {
     pub fn new<T: View>(size: Size, root: impl FnOnce() -> T) -> Ui {
-        Self::with_input(size, InputKind::default(), empty::<&'static [u8]>(), root)
+        Self::with_input(
+            size,
+            InputKind::default(),
+            Appearance::Light,
+            empty::<&'static [u8]>(),
+            root,
+        )
     }
 
     pub fn with_input<T: View, U: Into<Cow<'static, [u8]>>>(
         size: Size,
         input: InputKind,
+        appearance: Appearance,
         fonts: impl IntoIterator<Item = U>,
         root: impl FnOnce() -> T,
     ) -> Ui {
@@ -226,13 +234,13 @@ impl Ui {
         let viewport = size;
         let device_scale = scope.run(|| signal(1.0));
         let frame_observers = scope.run(FrameObservers::new);
-        let (size, safe_area, keyboard_inset, presentation, zoom, modifiers, window_handle) = scope
-            .run(|| {
+        let (size, safe_area, keyboard_inset, presentation, zoom, modifiers, window_handle, theme) =
+            scope.run(|| {
                 let window_handle = WindowHandle {
                     queue: signal(queue.clone()),
                     title: signal(String::new()),
                     route: signal(String::new()),
-                    appearance: signal(Appearance::Light),
+                    appearance: signal(appearance),
                     focused: signal(true),
                 };
                 provide_context(window_handle);
@@ -259,7 +267,7 @@ impl Ui {
                 let keymap = Keymap(signal(Vec::new()));
                 provide_context(keymap);
                 tree.observe_keymap(keymap);
-                let theme = Theme::provide(UiPalette::light());
+                let theme = Theme::provide(system_palette(appearance));
                 tree.set_theme(theme);
                 let mut cx = BuildCx {
                     parent: tree.content(),
@@ -277,10 +285,12 @@ impl Ui {
                     zoom,
                     modifiers,
                     window_handle,
+                    theme,
                 )
             });
         Ui {
             window_handle,
+            theme,
             tree,
             size,
             viewport,
@@ -453,7 +463,13 @@ impl Ui {
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance) {
-        self.window_handle.appearance.set_if_changed(appearance);
+        let before = self.window_handle.appearance.get_untracked();
+        if !self.window_handle.appearance.set_if_changed(appearance) {
+            return;
+        }
+        if self.theme.get_untracked() == system_palette(before).map(Color::from) {
+            self.theme.set(system_palette(appearance));
+        }
     }
 
     pub fn set_route(&mut self, route: impl Into<String>) {
@@ -1328,4 +1344,8 @@ impl Drop for Ui {
     fn drop(&mut self) {
         self.scope.dispose();
     }
+}
+
+fn system_palette(appearance: Appearance) -> UiPalette {
+    UiPalette::for_dark(appearance == Appearance::Dark)
 }

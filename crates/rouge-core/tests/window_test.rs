@@ -27,6 +27,15 @@ fn appearance_and_title_are_reactive_and_window_commands_are_owned_by_each_ui() 
 }
 
 #[test]
+fn the_root_view_reads_the_system_appearance_while_it_is_built() {
+    let _rt = Runtime::new().enter();
+    let (_ui, seen) = TestUiBuilder::default()
+        .appearance(Appearance::Dark)
+        .build_with(|| (div(), appearance().get_untracked()));
+    assert_eq!(seen, Appearance::Dark);
+}
+
+#[test]
 fn shared_menu_actions_reach_the_focused_editor() -> TestResult {
     let _rt = Runtime::new().enter();
     let value = signal("selected".to_owned());
