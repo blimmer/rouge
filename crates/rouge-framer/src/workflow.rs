@@ -7,6 +7,8 @@ pub(crate) const CHECKING: &str = "${{ inputs.channel == 'check' }}";
 pub(crate) const PUBLISHING: &str = "${{ inputs.channel != 'check' }}";
 pub(crate) const CHECKOUT: &str = "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803";
 const ARTIFACT: &str = "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f";
+const BINSTALL: &str = "cargo-bins/cargo-binstall@851112458b5f28a29e5bc14a690c3f283d9dcc6f";
+const BINSTALL_VERSION: &str = "1.26.2";
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ci {
@@ -49,6 +51,12 @@ pub(crate) use ci_options;
 
 pub(crate) fn checkout() -> Step {
     Step::uses(CHECKOUT).with("persist-credentials", "false")
+}
+
+pub(crate) fn binstall() -> Step {
+    Step::uses(BINSTALL)
+        .name("Install cargo-binstall")
+        .with("version", BINSTALL_VERSION)
 }
 
 pub(crate) fn rouge(name: &str, action: &str, target: Target) -> Step {

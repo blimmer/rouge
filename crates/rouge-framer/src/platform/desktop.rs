@@ -87,17 +87,17 @@ pub(crate) fn job(
     target: Target,
     ci: &Ci,
     runner: &str,
-    setup: Option<Step>,
+    setup: impl IntoIterator<Item = Step>,
     secrets: &[&str],
 ) -> Job {
     let build = workflow::rouge(&format!("Package {target}"), "build", target);
-    let mut job = ci
+    let job = ci
         .job(target, runner, 60, workflow::checkout())
         .permission("contents", "write");
-    if let Some(setup) = setup {
-        job = job.step(setup);
-    }
-    job.step(workflow::secrets(build, secrets))
+    setup
+        .into_iter()
+        .fold(job, Job::step)
+        .step(workflow::secrets(build, secrets))
         .step(workflow::inspect(target, "*"))
         .step(
             workflow::rouge("Publish download", "publish", target)

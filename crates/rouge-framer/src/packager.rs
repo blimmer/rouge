@@ -182,7 +182,13 @@ impl Build {
         Ok(self.cargo_target.join(triple).join(dir))
     }
 
-    pub(crate) fn tool(&self, binary: &str, package: &str, version: &str) -> Result<PathBuf> {
+    pub(crate) fn tool(
+        &self,
+        binary: &str,
+        package: &str,
+        version: &str,
+        release: &[&str],
+    ) -> Result<PathBuf> {
         let sh = &self.sh;
         let found = self
             .isolated(cmd!(sh, "{binary} --version"))
@@ -197,13 +203,42 @@ impl Build {
             .join(format!(".rouge/out/tools/{package}-{version}"));
         let installed = tools.join("bin").join(binary);
         if !installed.is_file() {
-            self.isolated(cmd!(
-                sh,
-                "cargo install {package} --locked --version ={version} --root {tools}"
-            ))
-            .run()?;
+            self.install(package, version, Some(&tools), release)?;
         }
         Ok(installed)
+    }
+
+    pub(crate) fn install(
+        &self,
+        package: &str,
+        version: &str,
+        root: Option<&Path>,
+        release: &[&str],
+    ) -> Result<()> {
+        let sh = &self.sh;
+        let root = root
+            .into_iter()
+            .flat_map(|root| [Path::new("--root"), root]);
+        let binstall = self
+            .isolated(cmd!(sh, "cargo binstall -V"))
+            .quiet()
+            .ignore_stdout()
+            .ignore_stderr()
+            .run()
+            .is_ok();
+        let install = if binstall {
+            cmd!(
+                sh,
+                "cargo binstall --no-confirm --locked --strategies crate-meta-data,compile --version ={version} {root...} {release...} {package}"
+            )
+        } else {
+            cmd!(
+                sh,
+                "cargo install --locked --version ={version} {root...} {package}"
+            )
+        };
+        self.isolated(install).run()?;
+        Ok(())
     }
 
     pub(crate) fn copy(&self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<()> {

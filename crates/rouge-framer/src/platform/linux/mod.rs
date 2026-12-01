@@ -59,7 +59,7 @@ impl Platform for Linux {
             self.target(),
             &self.ci,
             "ubuntu-24.04",
-            Some(Step::run(install)),
+            [Step::run(install)],
             &[],
         )
     }

@@ -89,6 +89,7 @@ impl Platform for Web {
                 Step::run("sudo apt-get update && sudo apt-get install -y binaryen brotli")
                     .name("Install web build tools"),
             )
+            .step(workflow::binstall())
             .step(workflow::rouge("Build web package", "build", target))
             .step(workflow::inspect(target, "*"))
             .step(workflow::rouge("Stage Pages channel", "stage", target).condition(PUBLISHING))
@@ -209,7 +210,7 @@ fn resolve_bindgen(build: &Build) -> Result<PathBuf> {
     let (Some(version), None) = (versions.next(), versions.next()) else {
         return invalid("Expected exactly one wasm-bindgen version in Cargo.lock");
     };
-    build.tool("wasm-bindgen", "wasm-bindgen-cli", version)
+    build.tool("wasm-bindgen", "wasm-bindgen-cli", version, &[])
 }
 
 fn compile_wasm(build: &Build) -> Result<PathBuf> {

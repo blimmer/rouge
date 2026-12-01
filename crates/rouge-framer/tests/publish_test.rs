@@ -21,6 +21,7 @@ fn only_generates_enabled_targets() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!workflow.contains("secrets."));
     let steps = [
         "sudo apt-get update && sudo apt-get install -y binaryen brotli",
+        "cargo-bins/cargo-binstall@",
         "run: cargo rouge build web",
         "run: cargo rouge stage web",
         "actions/upload-pages-artifact@",
@@ -86,6 +87,20 @@ fn renders_a_full_default_branch_workflow() -> Result<(), Box<dyn std::error::Er
             assert!(line.contains("inputs.channel == 'preview'"), "{line}");
         }
     }
+    for (target, setup) in [
+        (
+            "macos",
+            "if: ${{ inputs.channel != 'check' }}\n        run: cargo rouge setup macos",
+        ),
+        ("android", "run: cargo rouge setup android"),
+    ] {
+        let job = workflow_job(workflow, target)?;
+        let (_, after) = job
+            .split_once("name: Install cargo-binstall")
+            .ok_or_else(|| missing("cargo-binstall"))?;
+        assert!(after.contains(setup), "missing {setup} in {job}");
+    }
+    assert!(!workflow_job(workflow, "linux")?.contains("cargo-binstall"));
     let preview = workflow_job(workflow, "android-preview")?;
     for expected in [
         "inputs.channel == 'preview'",

@@ -7,6 +7,15 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use xshell::cmd;
 
+const RCODESIGN_RELEASE: [&str; 6] = [
+    "--pkg-url",
+    "{ repo }/releases/download/apple-codesign/{ version }/apple-codesign-{ version }-macos-universal.tar.gz",
+    "--pkg-fmt",
+    "tgz",
+    "--bin-dir",
+    "apple-codesign-{ version }-macos-universal/{ bin }",
+];
+
 #[derive(Clone, Debug)]
 pub struct AppleToolchain {
     pub(crate) rcodesign: String,
@@ -31,7 +40,12 @@ impl AppleToolchain {
     }
 
     pub(crate) fn signer(&self, build: &Build) -> Result<PathBuf> {
-        build.tool("rcodesign", "apple-codesign", &self.rcodesign)
+        build.tool(
+            "rcodesign",
+            "apple-codesign",
+            &self.rcodesign,
+            &RCODESIGN_RELEASE,
+        )
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {

@@ -177,6 +177,7 @@ impl Platform for Android {
             )
             .step(Step::uses(SETUP_ANDROID).with("cmdline-tools-version", SDK_COMMAND_LINE_TOOLS))
             .step(Step::uses(GRADLE))
+            .step(workflow::binstall())
             .step(workflow::rouge(
                 "Install Android build tools",
                 "setup",
@@ -371,8 +372,7 @@ impl Platform for Android {
         let sh = &build.sh;
         need("sdkmanager")?;
         let (platform, toolchain) = (self.platform_package(), &self.toolchain);
-        let (build_tools, ndk, cargo_ndk) =
-            (&toolchain.build_tools, &toolchain.ndk, &toolchain.cargo_ndk);
+        let (build_tools, ndk) = (&toolchain.build_tools, &toolchain.ndk);
         build
             .isolated(cmd!(
                 sh,
@@ -383,12 +383,7 @@ impl Platform for Android {
             .isolated(cmd!(sh, "rustup target add aarch64-linux-android"))
             .run()?;
         if !self.cargo_ndk(build) {
-            build
-                .isolated(cmd!(
-                    sh,
-                    "cargo install cargo-ndk --locked --version ={cargo_ndk}"
-                ))
-                .run()?;
+            build.install("cargo-ndk", &toolchain.cargo_ndk, None, &[])?;
         }
         Ok(())
     }

@@ -286,6 +286,43 @@ PY"#,
 }
 
 #[test]
+fn tools_install_prebuilt_binaries_when_binstall_is_available() -> Result {
+    in_app(
+        "tools_install_prebuilt_binaries_when_binstall_is_available",
+        |sh| {
+            let packager = Packager::new(RougePublish::new(APP_ID).desktop(GitHubReleases), ".");
+            tool(sh, "rcodesign", "exit 1")?;
+            tool(
+                sh,
+                "cargo",
+                r#"case "$1" in binstall|install) ;; *) exec "$REAL_CARGO" "$@" ;; esac
+if [ "$2" = -V ]; then exec test -f "$ROUGE_TEST_APP/binstall"; fi
+printf '%s\n' "$@" > "$ROUGE_TEST_APP/install"
+while [ "$1" != --root ]; do shift; done
+mkdir -p "$2/bin"
+touch "$2/bin/rcodesign""#,
+            )?;
+
+            packager.run(Action::Setup, Target::Macos)?;
+            let install = sh.read_file("install")?;
+            assert!(install.starts_with("install\n--locked\n--version\n=0.29.0\n--root\n"));
+            assert!(install.ends_with("\napple-codesign\n"));
+
+            sh.remove_path(".rouge/out/tools")?;
+            sh.write_file("binstall", "")?;
+            packager.run(Action::Setup, Target::Macos)?;
+            let install = sh.read_file("install")?;
+            assert!(install.starts_with(
+                "binstall\n--no-confirm\n--locked\n--strategies\ncrate-meta-data,compile\n--version\n=0.29.0\n--root\n"
+            ));
+            assert!(install.contains("\n--pkg-url\n{ repo }/releases/download/apple-codesign/{ version }/apple-codesign-{ version }-macos-universal.tar.gz\n"));
+            assert!(install.ends_with("\napple-codesign\n"));
+            Ok(())
+        },
+    )
+}
+
+#[test]
 fn rejects_local_runs_for_other_targets() {
     let packager = Packager::new(RougePublish::new(APP_ID).desktop(GitHubReleases), ".");
     assert!(matches!(

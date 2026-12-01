@@ -68,10 +68,11 @@ impl Platform for Macos {
             self.target(),
             &self.ci,
             "macos-26",
-            Some(
+            [
+                workflow::binstall().condition(PUBLISHING),
                 workflow::rouge("Install signing tool", "setup", self.target())
                     .condition(PUBLISHING),
-            ),
+            ],
             APPLE,
         )
     }
