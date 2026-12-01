@@ -1,7 +1,7 @@
 [package]
 name = "rouge-markdown"
 description = "Renderer-neutral Markdown documents, append streams and syntax-highlighted code blocks for Rouge"
-version = "0.9.0"
+version = "0.9.1"
 edition.workspace = true
 autotests = false
 license.workspace = true

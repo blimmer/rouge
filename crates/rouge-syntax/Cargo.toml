@@ -1,7 +1,7 @@
 [package]
 name = "rouge-syntax"
 description = "Tree-sitter syntax highlighting, symbol tags and syntax themes for Rouge"
-version = "0.9.0"
+version = "0.9.1"
 edition.workspace = true
 autotests = false
 license.workspace = true
