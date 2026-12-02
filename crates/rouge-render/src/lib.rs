@@ -24,8 +24,8 @@ pub use geometry::{Affine, Corners, Edges, Point, Rect, Size};
 pub use gpu::{Gpu, GpuError};
 pub use image::{ImageData, ImageError, ImageFormat};
 pub use renderer::{
-    Command, Group, LayerDraw, RenderMemory, RenderStats, Renderer, Scene, SurfaceDraw, Viewport,
-    device_rect,
+    Command, Group, LayerDraw, RenderMemory, RenderStats, Renderer, Scene, SurfaceDraw, Trim,
+    Viewport, device_rect,
 };
 pub use scene::{DrawList, DrawLists, ImageQuad, ListKey, Pixels, Quad, Shadow, Sprite};
 pub use surface::{

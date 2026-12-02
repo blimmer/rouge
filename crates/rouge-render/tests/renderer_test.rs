@@ -6,7 +6,7 @@ use rouge_render::headless::{Image, assert_near};
 use rouge_render::{
     Affine, Atlas, Color, Command, Corners, DrawList, DrawLists, Edges, EffectDraw, Glass,
     GpuError, Group, ImageData, ImageQuad, Inputs, LayerDraw, ListKey, Pixels, Point, Quad, Rect,
-    ShaderEffect, Shadow, Sprite, Warmup,
+    ShaderEffect, Shadow, Sprite, Trim, Warmup,
 };
 use std::error::Error;
 use std::f32::consts::FRAC_PI_4;
@@ -976,6 +976,120 @@ fn a_group_that_shrinks_a_little_keeps_its_texture() -> Result<(), GpuError> {
 }
 
 #[test]
+fn trimming_frees_every_cache_and_the_next_frame_redraws_it_in_full() -> Result<(), GpuError> {
+    let mut canvas = Canvas::new(64, 1.0, Color::WHITE)?;
+    let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
+    let glass = LayerDraw {
+        backdrop: Some(backdrop(Rect::new(20.0, 20.0, 24.0, 24.0), 4.0)),
+        ..LayerDraw::default()
+    };
+    let commands = [
+        Command::Draw(LayerDraw::new(scene)),
+        Command::Group(group(1)),
+        Command::Draw(LayerDraw::new(mark)),
+        Command::Draw(glass),
+    ];
+    canvas.commands_frame(&commands);
+    let (first, held) = (canvas.image()?, canvas.memory());
+    assert!(
+        held.scene > 0 && held.groups > 0 && held.backdrops > 0 && held.scratch > 0,
+        "{held:?}"
+    );
+
+    canvas.trim(Trim::LowMemory);
+    let trimmed = canvas.memory();
+    assert_eq!(
+        (
+            trimmed.scene,
+            trimmed.groups,
+            trimmed.group_blurs,
+            trimmed.backdrops,
+            trimmed.scratch,
+            trimmed.images,
+        ),
+        (0, 0, 0, 0, 0, 0)
+    );
+    assert!(trimmed.total() < held.total(), "{trimmed:?}");
+
+    let stats = canvas.commands_frame(&commands);
+    assert_eq!(
+        (stats.group_passes, stats.damaged),
+        (1, 64 * 64),
+        "everything is drawn again"
+    );
+    assert!(canvas.image()?.pixels == first.pixels, "and looks the same");
+    Ok(())
+}
+
+#[test]
+fn a_low_memory_trim_returns_the_memory_to_the_driver() -> Result<(), Box<dyn Error>> {
+    let mut canvas = Canvas::new(512, 1.0, Color::WHITE)?;
+    let scene = canvas.add(split_scene());
+    canvas.frame(&[LayerDraw::new(scene)]);
+    let (before, retained) = (canvas.allocated()?, canvas.memory().scene);
+    canvas.trim(Trim::LowMemory);
+    let freed = before.saturating_sub(canvas.allocated()?);
+    assert!(
+        freed >= retained,
+        "freed {freed} bytes of the {retained} byte scene"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_low_memory_trim_keeps_the_images_on_screen() -> Result<(), Box<dyn Error>> {
+    let mut canvas = Canvas::new(64, 1.0, Color::WHITE)?;
+    let image = |canvas: &mut Canvas| -> Result<ListKey, Box<dyn Error>> {
+        let mut list = DrawList::new();
+        list.push_image(ImageQuad::new(Rect::new(0.0, 0.0, 8.0, 8.0), checker()?));
+        Ok(canvas.add(list))
+    };
+    let (shown, gone) = (image(&mut canvas)?, image(&mut canvas)?);
+    canvas.frame(&[LayerDraw::new(shown), LayerDraw::new(gone)]);
+    let both = canvas.memory().images;
+    canvas.frame(&[LayerDraw::new(shown)]);
+
+    canvas.trim(Trim::LowMemory);
+    assert_eq!(
+        canvas.memory().images,
+        both / 2,
+        "only the image still drawn is kept"
+    );
+    let stats = canvas.frame(&[LayerDraw::new(shown)]);
+    assert_eq!(stats.image_bytes_uploaded, 0, "so it is not uploaded again");
+    Ok(())
+}
+
+#[test]
+fn a_cache_the_last_frame_left_unused_expires_after_ten_seconds() -> Result<(), GpuError> {
+    let mut canvas = Canvas::new(64, 1.0, Color::WHITE)?;
+    let mark = canvas.add(square(Color::RED));
+    let grouped = |key| {
+        [
+            Command::Group(group(key)),
+            Command::Draw(LayerDraw::new(mark)),
+        ]
+    };
+    canvas.commands_frame(&[grouped(1), grouped(2)].concat());
+    let both = canvas.memory().groups;
+    canvas.advance(1.0);
+    canvas.commands_frame(&grouped(2));
+    assert_eq!(canvas.memory().groups, both, "kept in case it comes back");
+    assert_eq!(canvas.next_expiry(), Some(10.0));
+
+    canvas.trim(Trim::Expired(9.0));
+    assert_eq!(canvas.memory().groups, both, "not yet");
+    canvas.trim(Trim::Expired(10.0));
+    assert_eq!(
+        canvas.memory().groups,
+        both / 2,
+        "only the group still drawn is kept"
+    );
+    assert_eq!(canvas.next_expiry(), None, "nothing else is waiting");
+    Ok(())
+}
+
+#[test]
 fn a_frame_redraws_only_what_changed_and_matches_a_full_redraw() -> Result<(), GpuError> {
     let mut canvas = Canvas::new(64, 1.0, Color::WHITE)?;
     let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
@@ -1439,6 +1553,20 @@ fn moved(list: ListKey, x: f32, y: f32) -> LayerDraw {
     LayerDraw {
         transform: Affine::translate(x, y),
         ..LayerDraw::new(list)
+    }
+}
+
+fn group(key: u64) -> Group {
+    Group {
+        key,
+        signature: 0,
+        bounds: Rect::new(0.0, 0.0, 40.0, 40.0),
+        offset: (0, 0),
+        opacity: 0.5,
+        scissor: None,
+        transform: Affine::IDENTITY,
+        effect: None,
+        len: 1,
     }
 }
 

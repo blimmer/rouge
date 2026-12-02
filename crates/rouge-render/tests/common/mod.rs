@@ -3,7 +3,7 @@
 use rouge_render::headless::{Headless, Image, headless_gpu};
 use rouge_render::{
     Atlas, Color, Command, DrawList, DrawLists, EffectDraw, Glass, GpuError, LayerDraw, ListKey,
-    Quad, Rect, RenderMemory, RenderStats, Scene, Viewport, Warmup,
+    Quad, Rect, RenderMemory, RenderStats, Scene, Trim, Viewport, Warmup,
 };
 use std::error::Error;
 
@@ -83,6 +83,25 @@ impl Canvas {
 
     pub(crate) fn memory(&self) -> RenderMemory {
         self.headless.memory()
+    }
+
+    pub(crate) fn advance(&mut self, seconds: f64) {
+        self.headless.advance(seconds);
+    }
+
+    pub(crate) fn allocated(&self) -> Result<u64, &'static str> {
+        let report = self.headless.gpu().device.generate_allocator_report();
+        Ok(report
+            .ok_or("the backend reports no allocations")?
+            .total_allocated_bytes)
+    }
+
+    pub(crate) fn next_expiry(&self) -> Option<f64> {
+        self.headless.next_expiry()
+    }
+
+    pub(crate) fn trim(&mut self, trim: Trim) {
+        self.headless.trim(trim);
     }
 }
 

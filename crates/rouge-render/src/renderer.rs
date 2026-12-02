@@ -20,7 +20,7 @@ use wgpu::{
     BindGroupLayoutEntry, BindingResource, BindingType, BlendState, Buffer, BufferBinding,
     BufferBindingType, BufferDescriptor, BufferSize, BufferUsages, Color as ClearColor,
     CommandEncoder, CommandEncoderDescriptor, Device, Extent3d, FilterMode, LoadOp, Origin3d,
-    PipelineLayout, PipelineLayoutDescriptor, Queue, RenderPass, RenderPipeline, Sampler,
+    PipelineLayout, PipelineLayoutDescriptor, PollType, Queue, RenderPass, RenderPipeline, Sampler,
     SamplerBindingType, SamplerDescriptor, ShaderModule, ShaderModuleDescriptor, ShaderSource,
     ShaderStages, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureFormat,
     TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
@@ -38,8 +38,7 @@ const SCRATCH_PADDING: u32 = 512;
 const UNBOUNDED_MARGIN: f32 = 1.0e9;
 const PAGE_BYTES: usize = 16 << 10;
 const ROW_BYTES: usize = 16;
-const IDLE_FRAMES: u64 = 600;
-const MAINTENANCE_FRAMES: u64 = 60;
+const IDLE_SECONDS: f64 = 10.0;
 const IMAGE_BUDGET_BYTES: u64 = 256 << 20;
 const INSTANCE_MIN_BYTES: u64 = 64 << 10;
 const MAX_DAMAGE_RECTS: usize = 6;
@@ -313,6 +312,24 @@ impl RenderMemory {
     pub fn total(&self) -> u64 {
         let textures = self.scene + self.groups + self.group_blurs + self.backdrops;
         textures + self.scratch + self.atlas + self.images + self.instances + self.records
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Trim {
+    Expired(f64),
+    LowMemory,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Stamp {
+    frame: u64,
+    at: f64,
+}
+
+impl Stamp {
+    fn expires(self) -> f64 {
+        self.at + IDLE_SECONDS
     }
 }
 
@@ -852,7 +869,7 @@ struct GroupTarget {
     blur: (u32, u32),
     area: Area,
     signature: u64,
-    used: u64,
+    used: Stamp,
 }
 
 struct BackdropTarget {
@@ -978,7 +995,7 @@ struct Slot {
     start: u32,
     capacity: u32,
     revision: u64,
-    used: u64,
+    used: Stamp,
 }
 
 struct Instances {
@@ -1011,13 +1028,13 @@ impl Instances {
         }
     }
 
-    fn release(&mut self, gone: impl Fn(u64, &Slot) -> bool) {
-        for (_, slot) in self.slots.extract_if(|id, slot| gone(*id, slot)) {
-            self.free.entry(slot.capacity).or_default().push(slot.start);
-        }
-    }
-
-    fn sync(&mut self, device: &Device, queue: &Queue, list: &DrawList, frame: u64) -> (u32, u64) {
+    fn sync(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        list: &DrawList,
+        frame: Stamp,
+    ) -> (u32, u64) {
         let bytes: &[u8] = cast_slice(list.instances());
         let uploaded = bytes.len() as u64;
         let len = list.len() as u32;
@@ -1069,8 +1086,10 @@ impl Instances {
         (offset / Instance::SIZE) as u32
     }
 
-    fn maintain(&mut self, frame: u64) {
-        self.release(|_, slot| frame - slot.used >= IDLE_FRAMES);
+    fn expire(&mut self, stale: impl Fn(Stamp) -> bool) {
+        for (_, slot) in self.slots.extract_if(|_, slot| stale(slot.used)) {
+            self.free.entry(slot.capacity).or_default().push(slot.start);
+        }
         let capacities = self.slots.values().map(|slot| u64::from(slot.capacity));
         let live = capacities.sum::<u64>() * Instance::SIZE;
         if self.used > INSTANCE_MIN_BYTES && self.used > live * 2 {
@@ -1079,12 +1098,19 @@ impl Instances {
             self.used = 0;
         }
     }
+
+    fn clear(&mut self, device: &Device) {
+        self.buffer = instance_buffer(device, INSTANCE_MIN_BYTES);
+        self.used = 0;
+        self.slots.clear();
+        self.free.clear();
+    }
 }
 
 struct CachedImage {
     target: Target,
     bytes: u64,
-    used: u64,
+    used: Stamp,
 }
 
 #[derive(Default)]
@@ -1095,19 +1121,26 @@ struct Images {
 }
 
 impl Images {
-    fn evict(&mut self, frame: u64) {
+    fn expire(&mut self, stale: impl Fn(Stamp) -> bool) {
         let bytes = &mut self.bytes;
         self.cached.retain(|_, image| {
-            let keep = frame - image.used < IDLE_FRAMES;
+            let keep = !stale(image.used);
             *bytes -= u64::from(!keep) * image.bytes;
             keep
         });
+    }
+
+    fn fit(&mut self, frame: u64) {
         if self.bytes <= IMAGE_BUDGET_BYTES {
             return;
         }
         self.idle.clear();
-        let idle = self.cached.iter().filter(|(_, image)| image.used < frame);
-        self.idle.extend(idle.map(|(id, image)| (image.used, *id)));
+        let idle = self
+            .cached
+            .iter()
+            .filter(|(_, image)| image.used.frame < frame);
+        self.idle
+            .extend(idle.map(|(id, image)| (image.used.frame, *id)));
         self.idle.sort_unstable();
         for (_, id) in &self.idle {
             if self.bytes <= IMAGE_BUDGET_BYTES {
@@ -1197,7 +1230,9 @@ pub struct Renderer {
     surface_binds: FxHashMap<SurfaceKey, BindGroup>,
     plan: Plan,
     damage: Option<Damage>,
-    frame: u64,
+    frame: Stamp,
+    touched: usize,
+    expiry: Option<f64>,
     stats: RenderStats,
 }
 
@@ -1316,7 +1351,9 @@ impl Renderer {
             surface_binds: FxHashMap::default(),
             plan: Plan::default(),
             damage: None,
-            frame: 0,
+            frame: Stamp::default(),
+            touched: 0,
+            expiry: None,
             stats: RenderStats::default(),
             textures,
         }
@@ -1344,11 +1381,62 @@ impl Renderer {
         }
     }
 
+    pub fn next_expiry(&self) -> Option<f64> {
+        self.expiry
+    }
+
+    pub fn trim(&mut self, trim: Trim) {
+        let poll = match trim {
+            Trim::Expired(now) => {
+                self.expire(now);
+                PollType::Poll
+            }
+            Trim::LowMemory => {
+                self.release();
+                PollType::wait_indefinitely()
+            }
+        };
+        let _ = self.device.poll(poll);
+    }
+
+    fn expire(&mut self, now: f64) {
+        let current = self.frame.frame;
+        let stale = |used: Stamp| used.frame < current && used.expires() <= now;
+        self.groups.retain(|_, group| !stale(group.used));
+        self.images.expire(stale);
+        self.instances.expire(stale);
+        let groups = self.groups.values().map(|group| group.used);
+        let images = self.images.cached.values().map(|image| image.used);
+        let slots = self.instances.slots.values().map(|slot| slot.used);
+        let waiting = groups.chain(images).chain(slots);
+        self.expiry = waiting
+            .filter(|used| used.frame < current)
+            .map(Stamp::expires)
+            .reduce(f64::min);
+    }
+
+    fn release(&mut self) {
+        self.groups.clear();
+        self.backdrops.clear();
+        self.scratch = Default::default();
+        self.scene = None;
+        self.damage = None;
+        let current = self.frame.frame;
+        self.images.expire(|used| used.frame < current);
+        self.instances.clear(&self.device);
+        (self.records, self.records_group) =
+            records_buffer(&self.device, &self.records_layout, PAGE_BYTES as u64);
+        self.surface_binds.clear();
+        self.expiry = None;
+    }
+
     fn sync_image(&mut self, image: &ImageData) {
         if let Some(cached) = self.images.cached.get_mut(&image.id()) {
+            self.touched += usize::from(cached.used.frame != self.frame.frame);
             cached.used = self.frame;
             return;
         }
+        self.touched += 1;
         let size = (image.width(), image.height());
         let target = self.sampled("rouge image", size, image.format());
         write_region(&self.queue, &target.texture, (0, 0), image);
@@ -1390,6 +1478,8 @@ impl Renderer {
     }
 
     fn sync_list(&mut self, list: &DrawList) -> u32 {
+        let slot = self.instances.slots.get(&list.id());
+        self.touched += usize::from(slot.is_none_or(|slot| slot.used.frame != self.frame.frame));
         let (start, uploaded) = self
             .instances
             .sync(&self.device, &self.queue, list, self.frame);
@@ -1677,12 +1767,13 @@ impl Renderer {
             blur: (0, 0),
             area: cover,
             signature,
-            used: 0,
+            used: Stamp::default(),
         });
         let resized = textures.ensure(device, &mut entry.target, "rouge group", needed);
         let fresh = !resized && entry.signature == signature && entry.area == cover;
         entry.area = cover;
         entry.signature = signature;
+        self.touched += usize::from(entry.used.frame != self.frame.frame);
         entry.used = self.frame;
 
         let passthrough = EffectDraw::new(&Passthrough, Rect::ZERO);
@@ -2118,6 +2209,7 @@ impl Renderer {
 
     pub fn draw(
         &mut self,
+        now: f64,
         viewport: Viewport,
         clear: Color,
         scene: Scene<'_>,
@@ -2128,7 +2220,12 @@ impl Renderer {
             atlas_bytes_uploaded: take(&mut self.atlas_uploaded),
             ..RenderStats::default()
         };
-        self.frame += 1;
+        let last = self.frame;
+        self.frame = Stamp {
+            frame: last.frame + 1,
+            at: now,
+        };
+        self.touched = 0;
 
         let area = Area {
             origin: (0, 0),
@@ -2159,14 +2256,8 @@ impl Renderer {
             &mut plan,
             surfaces,
         );
-        let frame = self.frame;
-        let maintain = frame.is_multiple_of(MAINTENANCE_FRAMES);
-        if maintain {
-            self.groups
-                .retain(|_, group| frame - group.used < IDLE_FRAMES);
-            self.surface_binds
-                .retain(|(id, buffer), _| surfaces.holds(*id, buffer.set));
-        }
+        self.surface_binds
+            .retain(|(id, buffer), _| surfaces.holds(*id, buffer.set));
         self.backdrops.truncate(behind.backdrops);
         let blit = plan.records.push(&RegionRecord {
             rect: [0.0, 0.0, 1.0, 1.0],
@@ -2252,9 +2343,14 @@ impl Renderer {
         }
         self.queue.submit([encoder.finish()]);
         self.stats = stats;
-        if maintain {
-            self.images.evict(frame);
-            self.instances.maintain(frame);
+        self.images.fit(self.frame.frame);
+        let held = self.groups.len() + self.images.cached.len() + self.instances.slots.len();
+        if held > self.touched {
+            let expiry = last.expires();
+            self.expiry = Some(self.expiry.map_or(expiry, |at| at.min(expiry)));
+        }
+        if self.expiry.is_some_and(|at| at <= now) {
+            self.expire(now);
         }
         self.plan = plan;
     }

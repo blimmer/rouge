@@ -1,6 +1,6 @@
 use crate::gpu::create_texture;
 use crate::{
-    Atlas, Color, Gpu, GpuError, Rect, RenderMemory, RenderStats, Renderer, Scene, Surfaces,
+    Atlas, Color, Gpu, GpuError, Rect, RenderMemory, RenderStats, Renderer, Scene, Surfaces, Trim,
     Viewport,
 };
 use image::ExtendedColorType::Rgba8;
@@ -73,6 +73,7 @@ pub struct Headless {
     texture: Texture,
     view: TextureView,
     viewport: Viewport,
+    clock: f64,
 }
 
 impl Headless {
@@ -100,6 +101,7 @@ impl Headless {
             texture,
             view,
             viewport,
+            clock: 0.0,
         }
     }
 
@@ -114,7 +116,8 @@ impl Headless {
     pub fn render(&mut self, clear: Color, scene: Scene<'_>, atlas: &mut Atlas) -> RenderStats {
         self.renderer.upload_atlas(&atlas.take_uploads());
         let view = &self.view;
-        (self.renderer).draw(self.viewport, clear, scene, &self.surfaces, |_| {
+        let (clock, viewport) = (self.clock, self.viewport);
+        (self.renderer).draw(clock, viewport, clear, scene, &self.surfaces, |_| {
             Some(view.clone())
         });
         self.surfaces.maintain();
@@ -123,6 +126,18 @@ impl Headless {
 
     pub fn memory(&self) -> RenderMemory {
         self.renderer.memory()
+    }
+
+    pub fn advance(&mut self, seconds: f64) {
+        self.clock += seconds;
+    }
+
+    pub fn next_expiry(&self) -> Option<f64> {
+        self.renderer.next_expiry()
+    }
+
+    pub fn trim(&mut self, trim: Trim) {
+        self.renderer.trim(trim);
     }
 
     pub fn wait(&self) -> Result<(), GpuError> {
