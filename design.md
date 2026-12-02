@@ -454,7 +454,7 @@ Every host runs the exact same actor via different transports:
 Elements paint into their nearest ancestor layer by default. An element promotes to its own layer when it declares a compositor property: `.layer()`, `.rasterize()`, `translate_x/y`, `scale`, `rotate`, `opacity`, `.transition`, `.layout_transition`, `.animate`, any effect/backdrop/mask/blend, `.scroll_linked`, `surface`, or enter/exit presence transitions.
 
 - **Direct layers (default):** Drawn directly into the parent render target with their transform and opacity in the per-draw uniform record. SDF primitives stay crisp at any scale and allocate zero offscreen textures.
-- **Rasterized layers:** Rendered into a cached offscreen group texture and composited as one quad when content effects, masks, blend modes, multi-primitive group opacity, or `.rasterize()` require it. Group textures are cached by a structural + content + surface-frame signature and evicted after 600 idle frames.
+- **Rasterized layers:** Rendered into a cached offscreen group texture and composited as one quad when content effects, masks, blend modes, multi-primitive group opacity, or `.rasterize()` require it. Group textures are cached by a structural + content + surface-frame signature and evicted once unused for 10 seconds, even while the window draws nothing. A low-memory warning (iOS memory warning, Android `onTrimMemory`), a mobile app moving to the background, or a detached window drops every cached texture except images still on screen, and waits for the GPU so the driver frees them; the next frame redraws in full. A hidden desktop window keeps its caches.
 
 ### 7.4 Sampled, Closed-Form Animation
 
