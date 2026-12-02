@@ -94,6 +94,8 @@ impl Bench {
             ("frame.text.shapes", work.text.shapes),
             ("frame.text.breaks", work.text.breaks),
             ("render.draw_calls", u64::from(render.draw_calls)),
+            ("render.damaged", render.damaged),
+            ("render.direct", u64::from(render.direct)),
             (
                 "render.instance_bytes_uploaded",
                 render.instance_bytes_uploaded,
