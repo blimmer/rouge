@@ -176,6 +176,10 @@ impl Driver {
         self.send(Message::Close(self.window));
     }
 
+    pub(crate) fn trim(&self) {
+        self.send(Message::Trim(self.window));
+    }
+
     fn send(&self, message: Message) {
         let _ = self.messages.send(message);
     }

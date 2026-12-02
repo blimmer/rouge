@@ -281,6 +281,12 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
     }
 
+    fn memory_warning(&mut self, _event_loop: &ActiveEventLoop) {
+        for state in &self.windows {
+            state.driver.borrow().trim();
+        }
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.windows
             .retain(|state| !state.driver.borrow().finished());
@@ -463,6 +469,9 @@ impl WindowState {
                 self.occluded = occluded;
                 ui.set_visible(!occluded);
                 driver.configure(|config| config.visible = !occluded);
+                if occluded && Current::MOBILE {
+                    driver.trim();
+                }
                 if !occluded {
                     self.window.request_redraw();
                 }

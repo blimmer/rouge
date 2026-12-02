@@ -443,6 +443,11 @@ impl Host {
                     window.insets = insets;
                 }
             }
+            MainEvent::LowMemory => {
+                if let Some(window) = &self.window {
+                    window.driver.trim();
+                }
+            }
             MainEvent::GainedFocus => self.focused(true),
             MainEvent::LostFocus => self.focused(false),
             MainEvent::Destroy => {
