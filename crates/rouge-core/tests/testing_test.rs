@@ -247,6 +247,17 @@ fn memory_reports_the_bytes_the_renderer_holds_for_the_window() -> TestResult {
 }
 
 #[test]
+fn trim_memory_frees_what_the_renderer_holds_until_the_next_frame() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let mut ui = TestUi::new(|| div().size(10.0).bg(Color::RED));
+    ui.draw()?;
+    ui.trim_memory()?;
+    assert_eq!(ui.memory()?.scene, 0);
+    assert_eq!(ui.pixel(5, 5)?, [255, 0, 0, 255], "drawn again on demand");
+    Ok(())
+}
+
+#[test]
 fn compositor_frames_counts_only_the_frames_the_compositor_wakes_for() -> TestResult {
     let _rt = Runtime::new().enter();
     let steps = (0..4u8).fold(Keyframes::new(), |keyframes, step| {

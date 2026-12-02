@@ -8,7 +8,7 @@ use rouge_core::{
 };
 use rouge_render::headless::{Image, headless_gpu};
 use rouge_render::{
-    DrawList, EffectInstance, GpuError, RenderStats, SurfaceConfig, Surfaces, Target,
+    DrawList, EffectInstance, GpuError, RenderMemory, RenderStats, SurfaceConfig, Surfaces, Target,
 };
 use std::error::Error;
 use std::future::Future;
@@ -292,6 +292,12 @@ impl Stage {
                 CompositorEvent::Closed => {}
             }
         }
+    }
+
+    pub(crate) fn memory(&self) -> Result<RenderMemory, &'static str> {
+        self.actor
+            .memory(WINDOW)
+            .ok_or("the stage window is closed")
     }
 
     pub(crate) fn presented(&mut self) -> usize {

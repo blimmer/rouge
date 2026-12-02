@@ -6,7 +6,7 @@ use rouge_render::GpuError;
 use rouge_render::headless::{Image, read_texture};
 use rouge_render::{
     Acquire, Color, Command, Gpu, RenderMemory, RenderStats, Renderer, SurfaceId, SurfaceStatus,
-    Surfaces, Target, Viewport,
+    Surfaces, Target, Trim, Viewport,
 };
 use std::mem::take;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -35,6 +35,7 @@ pub enum Message {
     Close(WindowId),
     Detach(WindowId, Sender<()>),
     Attach(WindowId, Target),
+    Trim(WindowId),
     Wake,
     Shutdown,
 }
@@ -201,6 +202,7 @@ impl CompositorActor {
                     return;
                 };
                 drop(window.target.take());
+                window.renderer.trim(Trim::LowMemory);
                 self.events.extend(window.acknowledge(None));
                 let _ = reply.send(());
             }
@@ -212,6 +214,11 @@ impl CompositorActor {
                 window.presented = None;
                 window.unshown = true;
                 window.follow();
+            }
+            Message::Trim(id) => {
+                if let Some(window) = find(&mut self.windows, id) {
+                    window.renderer.trim(Trim::LowMemory);
+                }
             }
             Message::Wake | Message::Shutdown => {}
         }
@@ -253,11 +260,16 @@ impl CompositorActor {
                 .as_secs_f64()
         });
         let wanting = self.windows.iter().filter_map(|window| window.wake_at(now));
+        let expiring = self
+            .windows
+            .iter()
+            .filter_map(|open| open.renderer.next_expiry());
         let warming = self.windows.iter().any(|open| open.renderer.is_warming());
-        (wanting.chain(maintain).chain(warming.then_some(now))).reduce(f64::min)
+        let wakes = wanting.chain(expiring).chain(maintain);
+        wakes.chain(warming.then_some(now)).reduce(f64::min)
     }
 
-    pub fn frame(&mut self, now: f64) {
+    pub fn frame(&mut self, now: f64) -> bool {
         self.latch();
         let mut idle = true;
         for index in 0..self.windows.len() {
@@ -267,12 +279,18 @@ impl CompositorActor {
                 idle = false;
             }
         }
+        for window in &mut self.windows {
+            if window.renderer.next_expiry().is_some_and(|at| at <= now) {
+                window.renderer.trim(Trim::Expired(now));
+            }
+        }
         if idle {
             let _warm = trace_span!("warm").entered();
             let mut renderers = self.windows.iter_mut().map(|open| &mut open.renderer);
             renderers.any(Renderer::warm_next);
         }
         self.finish();
+        !idle
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -344,7 +362,8 @@ impl CompositorActor {
                 acquiring += began.elapsed();
                 acquired
             };
-            (window.renderer).draw(viewport, window.clear, scene, &self.surfaces, acquire);
+            let (renderer, clear) = (&mut window.renderer, window.clear);
+            renderer.draw(now, viewport, clear, scene, &self.surfaces, acquire);
         }
         let encode = started.elapsed().saturating_sub(acquiring);
         let mut present = Duration::ZERO;

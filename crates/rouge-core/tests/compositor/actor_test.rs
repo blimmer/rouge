@@ -277,6 +277,76 @@ fn an_idle_compositor_warms_one_pipeline_per_turn_after_the_first_frame() -> Tes
     Ok(())
 }
 
+#[test]
+fn an_idle_compositor_wakes_to_free_what_the_last_frame_left_unused() -> TestResult {
+    let mut stage = StageBuilder::default().child(square()).build()?;
+    stage.layers.set_rasterize(stage.child, true);
+    assert_eq!(stage.draw().groups, 1);
+    stage.set(stage.child, LayerProp::Opacity, 0.0);
+    stage.run(1.0);
+    assert_eq!(stage.draw().groups, 0, "hidden");
+    let held = stage.memory()?;
+    assert!(held.groups > 0, "kept in case it comes back");
+    stage.presented();
+
+    assert_eq!(
+        stage.actor.next_wake(1.0),
+        Some(10.0),
+        "ten seconds after it was last drawn"
+    );
+    stage.frame(10.0);
+    let freed = stage.memory()?;
+    assert_eq!(
+        (freed.groups, freed.scene),
+        (0, held.scene),
+        "freed without drawing a frame"
+    );
+    assert_eq!(stage.presented(), 0);
+    assert_eq!(stage.actor.next_wake(10.0), None, "and then it idles");
+    Ok(())
+}
+
+#[test]
+fn a_memory_warning_frees_every_cache_and_the_next_frame_redraws_in_full() -> TestResult {
+    let mut stage = StageBuilder::default().child(square()).build()?;
+    stage.layers.set_rasterize(stage.child, true);
+    stage.draw();
+    let (first, held) = (stage.image()?, stage.memory()?);
+    assert!(held.groups > 0 && held.scene > 0, "{held:?}");
+
+    stage.actor.handle(Message::Trim(WINDOW));
+    let trimmed = stage.memory()?;
+    assert_eq!((trimmed.groups, trimmed.scene), (0, 0));
+    assert!(trimmed.total() < held.total(), "{trimmed:?}");
+
+    let stats = stage.draw();
+    assert_eq!(
+        (stats.group_passes, stats.damaged),
+        (1, 100 * 100),
+        "everything is drawn again"
+    );
+    assert!(stage.image()?.pixels == first.pixels, "and looks the same");
+    Ok(())
+}
+
+#[test]
+fn a_hidden_window_keeps_its_caches_and_a_detached_one_frees_them() -> TestResult {
+    let mut hidden = StageBuilder::default().child(square()).build()?;
+    hidden.layers.set_rasterize(hidden.child, true);
+    hidden.draw();
+    let shown = hidden.memory()?;
+    hidden.show(false);
+    assert_eq!(hidden.memory()?, shown, "ready for when it is shown again");
+
+    let mut detached = StageBuilder::default().child(square()).build()?;
+    detached.layers.set_rasterize(detached.child, true);
+    detached.draw();
+    detached.detach();
+    let memory = detached.memory()?;
+    assert_eq!((memory.groups, memory.scene), (0, 0), "detached");
+    Ok(())
+}
+
 fn stepping(keyframes: Keyframes) -> Result<Stage, Box<dyn Error>> {
     let mut stage = StageBuilder::default().child(square()).build()?;
     stage

@@ -296,16 +296,21 @@ impl TestUi {
             && at < end
         {
             now = at.max(now);
-            self.actor()?.frame(now);
+            let drew = self.actor()?.frame(now);
             let (actor, ui) = (self.actor.as_mut().ok_or(TestError::Closed)?, &mut self.ui);
             actor.events().for_each(|(_, event)| ui.handle(event));
-            frames += 1;
+            frames += usize::from(drew);
         }
         Ok(frames)
     }
 
     pub fn memory(&mut self) -> Result<RenderMemory, TestError> {
         Ok(self.actor()?.memory(WINDOW).unwrap_or_default())
+    }
+
+    pub fn trim_memory(&mut self) -> Result<(), TestError> {
+        self.actor()?.handle(Message::Trim(WINDOW));
+        Ok(())
     }
 
     pub fn wait(&self) -> Result<(), TestError> {
