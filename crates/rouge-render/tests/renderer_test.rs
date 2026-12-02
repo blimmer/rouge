@@ -11,6 +11,7 @@ use rouge_render::{
 use std::error::Error;
 use std::f32::consts::FRAC_PI_4;
 use std::iter::repeat_n;
+use std::mem::replace;
 
 #[test]
 fn solid_quad_fills_exactly_its_bounds() -> Result<(), GpuError> {
@@ -1086,6 +1087,101 @@ fn a_cache_the_last_frame_left_unused_expires_after_ten_seconds() -> Result<(), 
         "only the group still drawn is kept"
     );
     assert_eq!(canvas.next_expiry(), None, "nothing else is waiting");
+    Ok(())
+}
+
+#[test]
+fn sustained_large_damage_draws_straight_into_the_target() -> Result<(), Box<dyn Error>> {
+    let mut canvas = Canvas::new(64, 1.0, Color::WHITE)?;
+    let panel = canvas.add(quads([Quad::new(
+        Rect::new(0.0, 0.0, 60.0, 60.0),
+        Color::RED,
+    )]));
+    let mark = canvas.add(square(Color::BLUE));
+    let mut shown = Color::RED;
+    let mut frame = |canvas: &mut Canvas, color: Color, x: f32| -> Result<_, Box<dyn Error>> {
+        let bounds = Rect::new(0.0, 0.0, 60.0, 60.0);
+        if replace(&mut shown, color) != color {
+            *canvas.list(panel)? = quads([Quad::new(bounds, color)]);
+        }
+        let layers = [LayerDraw::new(panel), moved(mark, x, 0.0)];
+        let stats = canvas.frame(&layers);
+        let expected = render_layers_on(64, Color::WHITE, |fresh| {
+            let panel = fresh.add(quads([Quad::new(bounds, color)]));
+            let mark = fresh.add(square(Color::BLUE));
+            vec![LayerDraw::new(panel), moved(mark, x, 0.0)]
+        })?;
+        assert!(
+            canvas.image()?.pixels == expected.pixels,
+            "{color:?} at {x}"
+        );
+        Ok((stats.direct, stats.damaged))
+    };
+    let full = 64 * 64;
+    assert_eq!(
+        frame(&mut canvas, Color::RED, 0.0)?,
+        (0, full),
+        "the first frame"
+    );
+    assert_eq!(
+        frame(&mut canvas, Color::GREEN, 0.0)?,
+        (1, full),
+        "a second one"
+    );
+    assert_eq!(frame(&mut canvas, Color::RED, 0.0)?, (1, full));
+    assert_eq!(
+        frame(&mut canvas, Color::RED, 4.0)?,
+        (0, full),
+        "a small change redraws the skipped scene in full"
+    );
+    let (direct, damaged) = frame(&mut canvas, Color::RED, 8.0)?;
+    assert!(direct == 0 && damaged < full, "and then only what changed");
+    Ok(())
+}
+
+#[test]
+fn a_frame_that_reads_the_scene_is_not_drawn_straight_into_the_target() -> Result<(), Box<dyn Error>>
+{
+    let mut canvas = Canvas::new(64, 1.0, Color::WHITE)?;
+    let panel = canvas.add(square(Color::RED));
+    let glass = LayerDraw {
+        backdrop: Some(backdrop(Rect::new(0.0, 0.0, 32.0, 32.0), 4.0)),
+        ..LayerDraw::default()
+    };
+    for color in [Color::RED, Color::GREEN, Color::RED] {
+        *canvas.list(panel)? = quads([Quad::new(Rect::new(0.0, 0.0, 60.0, 60.0), color)]);
+        let stats = canvas.frame(&[LayerDraw::new(panel), glass]);
+        assert_eq!(stats.direct, 0, "glass samples the retained scene");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_opaque_quad_covering_the_window_becomes_the_clear_color() -> Result<(), Box<dyn Error>> {
+    let mut canvas = Canvas::new(100, 1.0, Color::WHITE)?;
+    let background = canvas.add(quads([full(Color::RED)]));
+    let mark = canvas.add(square(Color::BLUE));
+    let stats = canvas.frame(&[LayerDraw::new(background)]);
+    assert_eq!(stats.draw_calls, 0, "nothing is drawn over the clear");
+    assert_near(canvas.image()?.pixel(50, 50), RED, "the background");
+
+    let stats = canvas.frame(&[LayerDraw::new(background), moved(mark, 40.0, 40.0)]);
+    assert!(stats.damaged < 100 * 100, "a partial redraw");
+    let image = canvas.image()?;
+    assert_near(image.pixel(55, 55), BLUE, "the mark");
+    assert_near(image.pixel(10, 10), RED, "the background around it");
+
+    let translucent = Color {
+        a: 0.5,
+        ..Color::RED
+    };
+    *canvas.list(background)? = quads([full(translucent)]);
+    let stats = canvas.frame(&[LayerDraw::new(background)]);
+    assert_eq!(stats.draw_calls, 1, "a translucent quad is blended");
+    *canvas.list(background)? = quads([Quad::new(Rect::new(0.0, 0.0, 90.0, 100.0), Color::RED)]);
+    let stats = canvas.frame(&[LayerDraw::new(background)]);
+    assert_eq!(stats.draw_calls, 1, "and so is one that leaves a gap");
+    assert_eq!(canvas.image()?.pixel(95, 50), WHITE);
     Ok(())
 }
 

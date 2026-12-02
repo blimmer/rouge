@@ -242,6 +242,21 @@ impl Instance {
         6 => Uint32,
     ];
     pub(crate) const SIZE: u64 = size_of::<Instance>() as u64;
+
+    fn opaque_fill(&self) -> Option<(Rect, [f32; 4])> {
+        let plain = self.flags == 0 && self.radii == [0.0; 4] && self.params == [0.0; 4];
+        if !plain || self.color[3] != u16::MAX {
+            return None;
+        }
+        let [x, y, width, height] = self.bounds;
+        let [clip_x, clip_y, clip_width, clip_height] = self.clip;
+        let clip = Rect::new(clip_x, clip_y, clip_width, clip_height);
+        let covered = Rect::new(x, y, width, height).intersect(&clip);
+        let color = self
+            .color
+            .map(|channel| f32::from(channel) / f32::from(u16::MAX));
+        Some((covered, color))
+    }
 }
 
 fn alpha_mask(format: ImageFormat) -> u32 {
@@ -510,5 +525,13 @@ impl DrawList {
 
     pub(crate) fn batches(&self) -> &[Batch] {
         &self.geometry.batches
+    }
+
+    pub(crate) fn opaque_fill(&self) -> Option<(Rect, [f32; 4])> {
+        let first = self.batches().first()?;
+        if first.texture.is_some() || first.instances.start != 0 {
+            return None;
+        }
+        self.instances().first()?.opaque_fill()
     }
 }

@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
-use std::mem::take;
+use std::mem::{replace, take};
 use std::ops::Range;
 use std::ptr;
 use wgpu::{
@@ -42,6 +42,7 @@ const IDLE_SECONDS: f64 = 10.0;
 const IMAGE_BUDGET_BYTES: u64 = 256 << 20;
 const INSTANCE_MIN_BYTES: u64 = 64 << 10;
 const MAX_DAMAGE_RECTS: usize = 6;
+const DIRECT_DAMAGE: f64 = 0.7;
 const DAMAGE_SLACK: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -293,6 +294,7 @@ pub struct RenderStats {
     pub images: u32,
     pub surfaces: u32,
     pub pipelines_created: u32,
+    pub direct: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -792,6 +794,7 @@ struct Plan {
     blurs: Vec<BlurPass>,
     batches: Vec<DrawBatch>,
     since: Vec<Rect>,
+    fold: Option<[f32; 4]>,
     scale: f32,
     viewport: Rect,
     scratch: (u32, u32),
@@ -807,6 +810,7 @@ impl Plan {
         self.blurs.clear();
         self.batches.clear();
         self.since.clear();
+        self.fold = None;
         self.scale = scale;
         self.viewport = area.rect();
         let pad = |kept: u32, extent: u32| {
@@ -1230,6 +1234,8 @@ pub struct Renderer {
     surface_binds: FxHashMap<SurfaceKey, BindGroup>,
     plan: Plan,
     damage: Option<Damage>,
+    stale: bool,
+    large: bool,
     frame: Stamp,
     touched: usize,
     expiry: Option<f64>,
@@ -1351,6 +1357,8 @@ impl Renderer {
             surface_binds: FxHashMap::default(),
             plan: Plan::default(),
             damage: None,
+            stale: false,
+            large: false,
             frame: Stamp::default(),
             touched: 0,
             expiry: None,
@@ -1617,6 +1625,19 @@ impl Renderer {
             return false;
         };
         let list = draw.list.and_then(|key| lists.get(key));
+        let leading = behind
+            .as_deref()
+            .is_some_and(|behind| behind.drawn.is_empty());
+        let fold = list
+            .filter(|_| leading && scissor == area.scissor(None).unwrap_or_default())
+            .filter(|_| draw.backdrop.is_none() && opaque_layer(draw))
+            .and_then(DrawList::opaque_fill)
+            .filter(|(rect, _)| {
+                covers(
+                    &device_rect(&draw.transform, rect, plan.scale),
+                    &area.rect(),
+                )
+            });
         if let Some(backdrop) = &draw.backdrop {
             let margin = backdrop.effect.margin();
             let placed = Placed {
@@ -1665,11 +1686,20 @@ impl Renderer {
                     },
                     instances: start + batch.instances.start..start + batch.instances.end,
                 }));
-            plan.pending.push(Step::Draw {
-                record,
-                scissor,
-                batches: first..plan.batches.len() as u32,
-            });
+            if let Some((_, color)) = fold {
+                plan.fold = Some(color);
+                plan.batches[first as usize].instances.start += 1;
+                if plan.batches[first as usize].instances.is_empty() {
+                    plan.batches.remove(first as usize);
+                }
+            }
+            if first < plan.batches.len() as u32 {
+                plan.pending.push(Step::Draw {
+                    record,
+                    scissor,
+                    batches: first..plan.batches.len() as u32,
+                });
+            }
         }
         true
     }
@@ -2264,7 +2294,8 @@ impl Renderer {
             bounds: [0.0, 0.0, 1.0, 1.0],
             options: [0.0; 4],
         });
-        let premultiplied = [clear.r, clear.g, clear.b, 1.0].map(|c| c * clear.a);
+        let straight = [clear.r, clear.g, clear.b, 1.0].map(|c| c * clear.a);
+        let premultiplied = plan.fold.unwrap_or(straight);
         let fill = plan.records.push(&RegionRecord {
             rect: [0.0, 0.0, 1.0, 1.0],
             bounds: [0.0, 0.0, 1.0, 1.0],
@@ -2283,9 +2314,16 @@ impl Renderer {
             clear: clear.to_array().map(f32::to_bits),
         };
         let damage = Damage::new(key, behind.drawn);
-        let previous = self.damage.take().filter(|_| !created);
+        let previous = self.damage.take();
         let redraw = damage.since(previous.as_ref(), area);
         self.damage = Some(damage);
+        let steps = &plan.steps[main.start as usize..main.end as usize];
+        let reads = steps.iter().any(|step| matches!(step, Step::Snapshot(_)));
+        let window = u64::from(area.size.0) * u64::from(area.size.1);
+        let large = redraw.pixels(area) as f64 >= window as f64 * DIRECT_DAMAGE;
+        let sustained = replace(&mut self.large, large) && large;
+        let stale = self.stale || created;
+        let changed = !matches!(redraw, Redraw::Unchanged);
         let scene = self.scene.as_ref();
 
         let descriptor = CommandEncoderDescriptor {
@@ -2293,7 +2331,6 @@ impl Renderer {
         };
         let mut encoder = self.device.create_command_encoder(&descriptor);
         let mut stats = self.stats;
-        stats.damaged = redraw.pixels(area);
         for pass in &plan.passes {
             match pass {
                 Pass::Raster { key, steps } => {
@@ -2315,31 +2352,56 @@ impl Renderer {
             }
         }
         let [r, g, b, a] = premultiplied.map(f64::from);
-        let clear = match &redraw {
-            Redraw::Unchanged => None,
-            Redraw::Full => Some(Clear::All(ClearColor { r, g, b, a })),
-            Redraw::Partial(clips) => Some(Clear::Within(clips, fill)),
+        let color = ClearColor { r, g, b, a };
+        let target = acquire(changed);
+        let redraw = if stale && (changed || target.is_some()) {
+            Redraw::Full
+        } else {
+            redraw
         };
-        if let (Some(scene), Some(clear)) = (scene, clear) {
-            let destination = Destination {
-                view: &scene.view,
-                clear,
-                scene: Some(scene),
-            };
-            self.encode(&mut encoder, destination, main, &plan, &mut stats);
-        }
-        let changed = !matches!(redraw, Redraw::Unchanged);
-        if let (Some(scene), Some(target)) = (scene, acquire(changed)) {
-            let mut pass = begin_pass(
-                &mut encoder,
-                &target,
-                LoadOp::Clear(ClearColor::TRANSPARENT),
-            );
-            pass.set_pipeline(&self.fullscreen[BlurKind::Copy as usize]);
-            pass.set_bind_group(0, &scene.bind_group, &[]);
-            pass.set_bind_group(1, &self.records_group, &[blit.page]);
-            pass.draw(blit.vertices(), 0..1);
-            stats.presented += 1;
+        self.stale = stale;
+        match target {
+            Some(target) if sustained && !reads => {
+                let destination = Destination {
+                    view: &target,
+                    clear: Clear::All(color),
+                    scene: None,
+                };
+                self.encode(&mut encoder, destination, main, &plan, &mut stats);
+                self.stale = true;
+                stats.damaged = window;
+                stats.presented += 1;
+                stats.direct += 1;
+            }
+            target => {
+                let clear = match &redraw {
+                    Redraw::Unchanged => None,
+                    Redraw::Full => Some(Clear::All(color)),
+                    Redraw::Partial(clips) => Some(Clear::Within(clips, fill)),
+                };
+                if let (Some(scene), Some(clear)) = (scene, clear) {
+                    let destination = Destination {
+                        view: &scene.view,
+                        clear,
+                        scene: Some(scene),
+                    };
+                    self.encode(&mut encoder, destination, main, &plan, &mut stats);
+                    self.stale = false;
+                }
+                stats.damaged = redraw.pixels(area);
+                if let (Some(scene), Some(target)) = (scene, target) {
+                    let mut pass = begin_pass(
+                        &mut encoder,
+                        &target,
+                        LoadOp::Clear(ClearColor::TRANSPARENT),
+                    );
+                    pass.set_pipeline(&self.fullscreen[BlurKind::Copy as usize]);
+                    pass.set_bind_group(0, &scene.bind_group, &[]);
+                    pass.set_bind_group(1, &self.records_group, &[blit.page]);
+                    pass.draw(blit.vertices(), 0..1);
+                    stats.presented += 1;
+                }
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.stats = stats;
@@ -2364,6 +2426,19 @@ pub fn device_rect(transform: &Affine, rect: &Rect, scale: f32) -> Rect {
         rect.size.width * scale,
         rect.size.height * scale,
     )
+}
+
+fn opaque_layer(draw: &LayerDraw) -> bool {
+    let Affine { a, b, c, d, .. } = draw.transform;
+    draw.opacity >= 1.0 && draw.radii == Corners::ZERO && b == 0.0 && c == 0.0 && a > 0.0 && d > 0.0
+}
+
+fn covers(outer: &Rect, inner: &Rect) -> bool {
+    let (outer_max, inner_max) = (outer.max(), inner.max());
+    outer.origin.x <= inner.origin.x
+        && outer.origin.y <= inner.origin.y
+        && outer_max.x >= inner_max.x
+        && outer_max.y >= inner_max.y
 }
 
 fn matrix(transform: &Affine) -> [f32; 4] {
