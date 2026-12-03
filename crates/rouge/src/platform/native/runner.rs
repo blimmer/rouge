@@ -18,7 +18,7 @@ use rouge_core::{
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
 use rouge_reactive::set_tokio;
-use rouge_render::{Gpu, Point, Target, Warmup};
+use rouge_render::{Gpu, Handoff, Point, Presenter, Presenting, Target, TargetFrame, Warmup};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::env::var;
@@ -590,12 +590,25 @@ impl WindowState {
     }
 }
 
+struct HostPresenter {
+    notify: Arc<Window>,
+}
+
+impl Presenter for HostPresenter {
+    fn present(&mut self, gpu: &Gpu, frame: TargetFrame, _presenting: Presenting) -> Handoff {
+        self.notify.pre_present_notify();
+        frame.present(gpu);
+        Handoff::Shown
+    }
+}
+
 fn present_target(compositor: &Compositing, target: Target, window: &Arc<Window>) -> Target {
     if compositor.threaded() {
         return target;
     }
-    let notify = window.clone();
-    target.before_present(move || notify.pre_present_notify())
+    target.with_presenter(HostPresenter {
+        notify: window.clone(),
+    })
 }
 
 fn deliver(

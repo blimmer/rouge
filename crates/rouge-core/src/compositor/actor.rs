@@ -7,8 +7,8 @@ use rouge_render::GpuError;
 #[cfg(not(target_arch = "wasm32"))]
 use rouge_render::headless::{Image, read_texture};
 use rouge_render::{
-    Acquire, Color, Command, Gpu, RenderMemory, RenderStats, Renderer, SurfaceId, SurfaceStatus,
-    Surfaces, Target, Trim, Viewport,
+    Acquire, Color, Command, Gpu, Handoff, Presenting, RenderMemory, RenderStats, Renderer,
+    SurfaceId, SurfaceStatus, Surfaces, Target, Trim, Viewport,
 };
 use std::mem::take;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -21,6 +21,9 @@ use web_time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(pub u64);
+
+const RESIZE_SESSION: f64 = 0.1;
+const RESIZE_GAP: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowConfig {
@@ -36,8 +39,18 @@ pub enum Message {
     Detach(WindowId, Sender<()>),
     Attach(WindowId, Target),
     Trim(WindowId),
+    Applied(WindowId),
+    Resizing(WindowId),
     Wake,
     Shutdown,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Resize {
+    Idle,
+    Held,
+    Owed,
+    Drawn(f64),
 }
 
 struct Window {
@@ -50,6 +63,8 @@ struct Window {
     clear: Color,
     scale: f32,
     size: (u32, u32),
+    handoff: Handoff,
+    resize: Resize,
     change: Option<f64>,
     owed: bool,
     surfaced: bool,
@@ -67,15 +82,21 @@ impl Window {
     }
 
     fn wake_at(&self, now: f64) -> Option<f64> {
-        if !self.shown() {
+        if !self.shown() || self.handoff == Handoff::Pending {
             return None;
         }
-        let change = if self.owed || self.surfaced || self.unshown {
-            Some(now)
+        let want = if self.owed || self.surfaced || self.unshown {
+            now
         } else {
-            self.change
+            self.change?
         };
-        change.map(|at| at.max(self.pacing.due_at()))
+        let paced = want.max(self.pacing.due_at());
+        match self.resize {
+            Resize::Held => None,
+            Resize::Owed => Some(want),
+            Resize::Drawn(at) => Some(paced.max(at + self.pacing.interval() * RESIZE_GAP)),
+            Resize::Idle => Some(paced),
+        }
     }
 
     fn acknowledge(
@@ -180,6 +201,8 @@ impl CompositorActor {
                     clear: Color::TRANSPARENT,
                     scale: 1.0,
                     size,
+                    handoff: Handoff::Shown,
+                    resize: Resize::Idle,
                     change: None,
                     owed: false,
                     surfaced: false,
@@ -207,6 +230,7 @@ impl CompositorActor {
                     return;
                 };
                 drop(window.target.take());
+                window.handoff = Handoff::Shown;
                 window.renderer.trim(Trim::LowMemory);
                 self.events.extend(window.acknowledge(None));
                 let _ = reply.send(());
@@ -217,6 +241,7 @@ impl CompositorActor {
                 };
                 window.target = Some(target);
                 window.fit(&self.gpu);
+                window.handoff = Handoff::Shown;
                 window.pacing.reset();
                 window.unshown = true;
                 window.follow();
@@ -224,6 +249,19 @@ impl CompositorActor {
             Message::Trim(id) => {
                 if let Some(window) = find(&mut self.windows, id) {
                     window.renderer.trim(Trim::LowMemory);
+                }
+            }
+            Message::Applied(id) => {
+                if let Some(window) = find(&mut self.windows, id) {
+                    window.handoff = Handoff::Shown;
+                    window.fit(&self.gpu);
+                    window.follow();
+                }
+            }
+            Message::Resizing(id) => {
+                if let Some(window) = find(&mut self.windows, id) {
+                    window.resize = Resize::Held;
+                    self.events.extend(window.acknowledge(None));
                 }
             }
             Message::Wake | Message::Shutdown => {}
@@ -257,9 +295,14 @@ impl CompositorActor {
         let resized = size != window.size || scale != window.scale;
         if resized {
             (window.size, window.scale) = (size, scale);
-            window.fit(&self.gpu);
+            if window.handoff == Handoff::Shown {
+                window.fit(&self.gpu);
+            }
             window.pacing.reset();
             window.unshown = true;
+        }
+        if resized || window.resize == Resize::Held {
+            window.resize = Resize::Owed;
         }
         window.owed = true;
         window.follow();
@@ -289,8 +332,7 @@ impl CompositorActor {
         self.latch();
         let mut idle = true;
         for index in 0..self.windows.len() {
-            let window = &self.windows[index];
-            if window.wake_at(now).is_some_and(|at| at <= now) {
+            if self.windows[index].wake_at(now).is_some_and(|at| at <= now) {
                 self.present(index, now);
                 idle = false;
             }
@@ -343,7 +385,10 @@ impl CompositorActor {
     fn present(&mut self, index: usize, now: f64) {
         let _frame = trace_span!("composite").entered();
         let window = &mut self.windows[index];
-        if !window.config.visible {
+        if !window.config.visible
+            || window.handoff == Handoff::Pending
+            || window.resize == Resize::Held
+        {
             return;
         }
         let Some(target) = window.target.as_mut() else {
@@ -356,6 +401,15 @@ impl CompositorActor {
         let viewport = Viewport::new(width, height, window.scale);
         let scene = window.compositor.scene(window.scale, &self.surfaces, now);
         let (gpu, unshown) = (&self.gpu, &mut window.unshown);
+        let geometry = match window.resize {
+            Resize::Owed => true,
+            Resize::Drawn(at) => now < at + RESIZE_SESSION,
+            Resize::Idle | Resize::Held => false,
+        };
+        let presenting = Presenting {
+            geometry,
+            clear: window.clear,
+        };
         let (mut frame, mut retry, mut acquiring) = (None, false, Duration::ZERO);
         {
             let _encode = trace_span!("encode").entered();
@@ -366,7 +420,7 @@ impl CompositorActor {
                 }
                 let _acquire = trace_span!("acquire").entered();
                 let began = Instant::now();
-                let acquired = match target.acquire(gpu) {
+                let acquired = match target.acquire(gpu, presenting) {
                     Acquire::Frame(acquired) => Some(frame.insert(acquired).view.clone()),
                     Acquire::Retry => {
                         retry = true;
@@ -382,14 +436,18 @@ impl CompositorActor {
         }
         let encode = started.elapsed().saturating_sub(acquiring);
         let mut present = Duration::ZERO;
+        let shown = frame.is_some();
         if let Some(frame) = frame {
             let _present = trace_span!("present").entered();
             let began = Instant::now();
-            target.present(&self.gpu, frame);
+            window.handoff = target.present(&self.gpu, frame, presenting);
             present = began.elapsed();
             window.unshown = false;
         }
         let presented = now + (acquiring + present).as_secs_f64();
+        if shown && window.resize == Resize::Owed {
+            window.resize = Resize::Drawn(presented);
+        }
         window.pacing.record(presented, encode);
         window.surfaced = false;
         self.stats = window.renderer.stats();
@@ -403,7 +461,11 @@ impl CompositorActor {
             acquire: acquiring,
             present,
         };
-        self.events.extend(window.acknowledge(Some(composited)));
+        let acknowledged = window.acknowledge(Some(composited));
+        if acknowledged.is_none() && window.handoff == Handoff::Pending {
+            self.events.push((window.id, CompositorEvent::Handed));
+        }
+        self.events.extend(acknowledged);
     }
 
     pub fn events(&mut self) -> impl Iterator<Item = (WindowId, CompositorEvent)> + '_ {

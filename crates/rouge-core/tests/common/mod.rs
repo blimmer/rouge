@@ -7,14 +7,16 @@ use rouge_core::{
     Size, SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig, WindowId,
 };
 use rouge_render::headless::{Image, headless_gpu};
+use rouge_render::testing::RecordingPresenter;
 use rouge_render::{
-    DrawList, EffectInstance, GpuError, RenderMemory, RenderStats, SurfaceConfig, Surfaces, Target,
+    DrawList, EffectInstance, GpuError, Handoff, Presenting, RenderMemory, RenderStats,
+    SurfaceConfig, Surfaces, Target,
 };
 use std::error::Error;
 use std::future::Future;
 use std::mem::take;
 use std::pin::Pin;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, channel};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
@@ -49,6 +51,7 @@ pub(crate) struct StageBuilder {
     clip: Option<Rect>,
     surface: Option<SurfaceSource>,
     warmup: Warmup,
+    handoff: Handoff,
 }
 
 impl Default for StageBuilder {
@@ -61,6 +64,7 @@ impl Default for StageBuilder {
             clip: None,
             surface: None,
             warmup: Warmup::default(),
+            handoff: Handoff::Shown,
         }
     }
 }
@@ -101,10 +105,16 @@ impl StageBuilder {
         self
     }
 
+    pub(crate) fn handing_off(mut self) -> Self {
+        self.handoff = Handoff::Pending;
+        self
+    }
+
     pub(crate) fn build(self) -> Result<Stage, GpuError> {
         let gpu = headless_gpu()?.with_warmup(self.warmup);
         let mut actor = CompositorActor::new(gpu.clone(), Surfaces::new(&gpu));
-        let target = Target::offscreen(&gpu, SIZE.0, SIZE.1);
+        let (presenter, handed) = RecordingPresenter::new(self.handoff);
+        let target = Target::offscreen(&gpu, SIZE.0, SIZE.1).with_presenter(presenter);
         actor.handle(Message::Open(WINDOW, target, CONFIG));
         let mut layers = Layers::new();
         let (root, child) = (layers.create_layer(), layers.create_layer());
@@ -116,6 +126,8 @@ impl StageBuilder {
             surfaces: Vec::new(),
             status: SurfaceStatus::Waiting,
             frames: Vec::new(),
+            announced: 0,
+            handed,
             size: Some(SIZE),
             time: 0.0,
         };
@@ -166,6 +178,8 @@ pub(crate) struct Stage {
     surfaces: Vec<SurfaceOp>,
     status: SurfaceStatus,
     frames: Vec<Frame>,
+    announced: usize,
+    handed: Receiver<Presenting>,
     size: Option<(u32, u32)>,
     time: f64,
 }
@@ -258,6 +272,16 @@ impl Stage {
         self.sync();
     }
 
+    pub(crate) fn resizing(&mut self) {
+        self.actor.handle(Message::Resizing(WINDOW));
+        self.collect();
+    }
+
+    pub(crate) fn applied(&mut self) {
+        self.actor.handle(Message::Applied(WINDOW));
+        self.collect();
+    }
+
     pub(crate) fn show(&mut self, visible: bool) {
         let config = WindowConfig { visible, ..CONFIG };
         self.actor.handle(Message::Configure(WINDOW, config));
@@ -294,6 +318,7 @@ impl Stage {
             match event {
                 CompositorEvent::Presented(frame) => self.frames.push(frame),
                 CompositorEvent::Surface(_, status) => self.status = status,
+                CompositorEvent::Handed => self.announced += 1,
                 CompositorEvent::Closed => {}
             }
         }
@@ -311,6 +336,15 @@ impl Stage {
 
     pub(crate) fn frames(&mut self) -> Vec<Frame> {
         take(&mut self.frames)
+    }
+
+    pub(crate) fn announced(&mut self) -> usize {
+        take(&mut self.announced)
+    }
+
+    pub(crate) fn handed(&mut self) -> Vec<bool> {
+        let handed = self.handed.try_iter();
+        handed.map(|presenting| presenting.geometry).collect()
     }
 
     pub(crate) fn surfaces(&mut self) -> &mut Surfaces {

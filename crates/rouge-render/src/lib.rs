@@ -33,4 +33,4 @@ pub use surface::{
     SurfaceCx, SurfaceError, SurfaceEvent, SurfaceId, SurfaceProducer, SurfaceSource, SurfaceStats,
     SurfaceStatus, Surfaces, surface_channel,
 };
-pub use target::{Acquire, Target, TargetFrame};
+pub use target::{Acquire, Handoff, Presenter, Presenting, Target, TargetFrame};

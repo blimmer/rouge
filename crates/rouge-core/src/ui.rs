@@ -684,7 +684,7 @@ impl Ui {
                 self.scope
                     .run(|| batch(|| untrack(|| observers.notify(timing))));
             }
-            CompositorEvent::Closed => {}
+            CompositorEvent::Handed | CompositorEvent::Closed => {}
         }
     }
 

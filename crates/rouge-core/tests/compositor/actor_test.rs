@@ -409,6 +409,117 @@ fn a_hidden_window_acknowledges_a_resize_without_drawing_it() -> TestResult {
 }
 
 #[test]
+fn a_frame_that_draws_nothing_does_not_reach_the_presenter() -> TestResult {
+    let mut stage = StageBuilder::default().build()?;
+    stage.frame(0.0);
+    stage.handed();
+    stage.frames();
+    stage.sync();
+    stage.frame(0.05);
+    assert_eq!(stage.handed(), [] as [bool; 0]);
+    assert_eq!(stage.presented(), 1, "the commit is still acknowledged");
+    Ok(())
+}
+
+#[test]
+fn a_resize_frame_and_the_frames_just_after_it_are_geometry_frames() -> TestResult {
+    let mut stage = StageBuilder::default().child(square()).build()?;
+    stage.frame(0.0);
+    stage.handed();
+    stage.resize(120, 80);
+    stage.frame(0.1);
+    assert_eq!(stage.handed(), [true], "the resize itself");
+    stage.set(stage.child, LayerProp::TranslateX, 5.0);
+    stage.sync();
+    stage.frame(0.15);
+    assert_eq!(
+        stage.handed(),
+        [true],
+        "it would otherwise queue ahead of the next resize frame"
+    );
+    stage.set(stage.child, LayerProp::TranslateX, 10.0);
+    stage.sync();
+    stage.frame(1.0);
+    assert_eq!(stage.handed(), [false], "the resize is long over");
+    Ok(())
+}
+
+#[test]
+fn a_window_holds_its_frames_and_its_target_until_a_pending_frame_is_applied() -> TestResult {
+    let mut stage = StageBuilder::default().handing_off().build()?;
+    stage.frame(0.0);
+    assert_eq!(stage.handed().len(), 1);
+    assert_eq!(stage.presented(), 1, "acknowledged at hand-off");
+    stage.resize(120, 80);
+    assert_eq!(stage.actor.next_wake(0.1), None, "held while applying");
+    stage.frame(0.1);
+    assert_eq!(
+        stage.handed(),
+        [] as [bool; 0],
+        "no second frame is acquired"
+    );
+    let held = stage.image()?;
+    assert_eq!(
+        (held.width, held.height),
+        (100, 100),
+        "the target is left alone while its frame is out"
+    );
+    stage.applied();
+    assert!(stage.actor.next_wake(0.2).is_some(), "released");
+    stage.frame(0.2);
+    let image = stage.image()?;
+    assert_eq!((image.width, image.height), (120, 80));
+    assert_eq!(stage.handed(), [true]);
+    Ok(())
+}
+
+#[test]
+fn a_frame_handed_over_with_no_commit_waiting_is_announced() -> TestResult {
+    let mut stage = StageBuilder::default().handing_off().build()?;
+    stage.frame(0.0);
+    assert_eq!(stage.presented(), 1);
+    assert_eq!(stage.announced(), 0, "the acknowledgement announces it");
+    stage.applied();
+    stage.handed();
+    stage.show(false);
+    stage.resize(120, 80);
+    assert_eq!(stage.presented(), 1, "nobody is left waiting for it");
+    stage.show(true);
+    stage.frame(0.1);
+    assert_eq!(stage.handed(), [true], "still drawn as a geometry frame");
+    assert_eq!(stage.presented(), 0);
+    assert_eq!(stage.announced(), 1, "so the host is told another way");
+    Ok(())
+}
+
+#[test]
+fn a_window_being_resized_draws_nothing_until_the_resize_is_committed() -> TestResult {
+    let mut stage = sliding()?;
+    stage.frame(0.0);
+    stage.frames();
+    stage.handed();
+    stage.set(stage.child, LayerProp::TranslateY, 5.0);
+    stage.sync();
+    stage.resizing();
+    assert_eq!(
+        sizes(&stage.frames()),
+        [(100, 100)],
+        "the commit in flight is acknowledged without being drawn"
+    );
+    assert_eq!(stage.actor.next_wake(0.1), None, "held for the resize");
+    stage.frame(0.1);
+    assert_eq!(stage.handed(), [] as [bool; 0]);
+    stage.resize(120, 80);
+    stage.frame(0.2);
+    assert_eq!(stage.handed(), [true]);
+    assert!(
+        stage.actor.next_wake(0.3).is_some(),
+        "and the animation carries on"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_window_paces_its_next_frame_within_the_interval() -> TestResult {
     let mut stage = sliding()?;
     stage.frame(0.0);

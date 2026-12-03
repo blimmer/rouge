@@ -42,6 +42,7 @@ pub struct Frame {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompositorEvent {
     Presented(Frame),
+    Handed,
     Surface(SurfaceId, SurfaceStatus),
     Closed,
 }

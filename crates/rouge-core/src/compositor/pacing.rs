@@ -30,6 +30,10 @@ impl FramePacing {
         }
     }
 
+    pub(super) fn interval(&self) -> f64 {
+        self.interval
+    }
+
     pub(super) fn presented(&self) -> Option<f64> {
         self.presented
     }

@@ -1,9 +1,12 @@
+use crate::Gpu;
 use crate::gpu::begin_pass;
 use crate::surface::{
     BufferDesc, Frame, SharedBuffer, Sharing, SurfaceConfig, SurfaceCx, SurfaceError, SurfaceEvent,
     SurfaceId, SurfaceProducer, SurfaceSource, surface_channel,
 };
+use crate::target::{Handoff, Presenter, Presenting, TargetFrame};
 use bytemuck::{Pod, Zeroable, bytes_of};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use thiserror::Error;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages,
@@ -318,5 +321,25 @@ impl TestSurface {
         cx.queue().submit([encoder.finish()]);
         self.producer.submit(frame(Frame::new(buffer)));
         Ok(())
+    }
+}
+
+pub struct RecordingPresenter {
+    handoff: Handoff,
+    presented: Sender<Presenting>,
+}
+
+impl RecordingPresenter {
+    pub fn new(handoff: Handoff) -> (Self, Receiver<Presenting>) {
+        let (presented, recorded) = channel();
+        (RecordingPresenter { handoff, presented }, recorded)
+    }
+}
+
+impl Presenter for RecordingPresenter {
+    fn present(&mut self, gpu: &Gpu, frame: TargetFrame, presenting: Presenting) -> Handoff {
+        frame.present(gpu);
+        let _ = self.presented.send(presenting);
+        self.handoff
     }
 }
