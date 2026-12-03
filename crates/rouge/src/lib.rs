@@ -9,6 +9,8 @@ pub mod persist;
 pub mod platform;
 mod profile;
 mod proof;
+#[cfg(feature = "updater")]
+pub mod update;
 
 pub use app::{App, AppError, WindowOptions};
 pub use rouge_core as core;
@@ -26,6 +28,10 @@ pub mod prelude {
     pub use crate::app::{App, WindowOptions};
     #[cfg(feature = "persist")]
     pub use crate::persist::{app_storage, persisted, provide_storage};
+    #[cfg(feature = "updater")]
+    pub use crate::update::{Update, UpdateStatus, Updater, Updates, provide_updater, use_updater};
+    #[cfg(feature = "updater")]
+    pub use crate::updates;
     pub use rouge_core::{
         Align, AnyView, Appearance, Apply, BackdropBlur, BlendMode, Blur, BoxShadow, Chord,
         ClipboardMedia, Color, ColorMatrix, ContentType, Corners, Cursor, Decay, Decorations, Div,

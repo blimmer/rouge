@@ -18,11 +18,12 @@ all-features = true
 default = ["all-languages"]
 all-languages = ["rouge-widgets/all-languages", "rouge-syntax?/all-languages", "rouge-markdown?/all-languages"]
 markdown = ["syntax", "rouge-widgets/markdown", "dep:rouge-markdown"]
-open-url = ["dep:open"]
+open-url = ["dep:block2", "dep:open"]
 syntax = ["rouge-widgets/syntax", "dep:rouge-syntax"]
 persist = ["dep:serde", "dep:serde_json"]
 webview = ["rouge-widgets/webview", "dep:rouge-webview"]
 tokio-rt = ["rouge-reactive/tokio-rt", "tokio/macros", "tokio/rt", "tokio/time"]
+updater = ["dep:rouge-update", "dep:isocountry", "dep:objc2-store-kit", "open-url", "persist"]
 
 [dependencies]
 serde = { workspace = true, optional = true }
@@ -37,20 +38,22 @@ rouge-widgets = { workspace = true, default-features = false }
 rouge-markdown = { workspace = true, default-features = false, optional = true }
 rouge-syntax = { workspace = true, default-features = false, optional = true }
 rouge-webview = { workspace = true, optional = true }
+rouge-update = { workspace = true, optional = true }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster.workspace = true
+rouge-update = { workspace = true, optional = true, features = ["http"] }
 tracing-chrome = "0.7"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 accesskit_winit = { version = "0.34", default-features = false, features = ["rwh_06", "accesskit_unix", "async-io"] }
-open = { version = "5", optional = true }
 winit.workspace = true
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
+open = { version = "5", optional = true }
 arboard.workspace = true
 image.workspace = true
 
@@ -62,11 +65,14 @@ ndk = "0.9"
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "ios")'.dependencies]
+block2 = { version = "0.6", optional = true }
+isocountry = { version = "0.3", optional = true }
+objc2-store-kit = { version = "0.3.2", default-features = false, features = ["std", "SKPaymentQueue", "SKStorefront"], optional = true }
 objc2 = "0.6.3"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSData", "NSDictionary", "NSObjCRuntime", "NSRange", "NSString"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSObjCRuntime", "NSRange", "NSString", "NSURL"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
-    "std", "objc2-core-foundation", "NSLayoutAnchor", "NSLayoutConstraint", "NSText", "UIGeometry", "UIImage", "UIInterface",
+    "std", "block2", "UIApplication", "objc2-core-foundation", "NSLayoutAnchor", "NSLayoutConstraint", "NSText", "UIGeometry", "UIImage", "UIInterface",
     "UIKeyboardLayoutGuide", "UILayoutGuide", "UIPasteboard", "UIResponder", "UITextInput", "UITextInputTraits",
     "UITrackingLayoutGuide", "UITraitCollection", "UIView",
 ] }
@@ -100,7 +106,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-graphics", "CALayer", "CAMetalLayer", "CATransaction"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-rouge = { path = ".", features = ["persist", "webview"] }
+rouge = { path = ".", features = ["persist", "updater", "webview"] }
+rouge-update = { workspace = true, features = ["http", "testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 

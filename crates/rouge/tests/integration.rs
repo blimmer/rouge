@@ -9,3 +9,4 @@ mod examples_test;
 mod gallery_test;
 mod persist_test;
 mod platform_test;
+mod update_test;
