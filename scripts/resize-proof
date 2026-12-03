@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mode=${1:-bench}
+seconds=${2:-10}
+example=${3:-component_gallery}
+if [[ $# -gt 3 || ! $mode =~ ^(bench|drag)$ || ! $seconds =~ ^[1-9][0-9]*$ || ! $example =~ ^[a-z0-9_]+$ ]]; then
+    echo 'usage: scripts/resize-proof [bench|drag] [positive-seconds] [example]' >&2
+    exit 2
+fi
+if [[ $(uname -s) != Darwin ]]; then
+    echo 'scripts/resize-proof records the screen with ScreenCaptureKit and only runs on macOS' >&2
+    exit 1
+fi
+target=${CARGO_TARGET_DIR:-target}
+out="$target/proof"
+mkdir -p "$out"
+cargo build --locked --release -p rouge --example "$example" --target-dir "$target"
+if [[ ! -x $out/resize-proof || scripts/resize-proof.swift -nt $out/resize-proof ]]; then
+    swiftc -O -swift-version 5 scripts/resize-proof.swift -o "$out/resize-proof"
+fi
+rm -rf "$out/evidence"
+ROUGE_PROOF=1 ROUGE_PROFILE="$out/trace.json" "$target/release/examples/$example" >"$out/app.log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+sleep 2
+if ! kill -0 "$pid" 2>/dev/null; then cat "$out/app.log" >&2; exit 1; fi
+"$out/resize-proof" "$pid" "$seconds" "$mode" "${ROUGE_PROOF_STEP:-4}" "$out/evidence"

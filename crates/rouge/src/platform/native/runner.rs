@@ -18,7 +18,7 @@ use rouge_core::{
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
 use rouge_reactive::set_tokio;
-use rouge_render::{Gpu, Handoff, Point, Presenter, Presenting, TargetFrame, Warmup};
+use rouge_render::{Color, Gpu, Handoff, Point, Presenter, Presenting, TargetFrame, Warmup};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::env::var;
@@ -41,6 +41,7 @@ use winit::keyboard::{Key as WinitKey, SmolStr};
 use winit::window::{Icon, Window, WindowId};
 
 const SETTLE_TIMEOUT: Duration = Duration::from_millis(500);
+const PROOF_GUTTER: Color = Color::new(1.0, 0.0, 1.0, 1.0);
 
 pub(crate) fn run(app: App) -> Result<(), AppError> {
     let bar = !app.menus.is_empty();
@@ -141,7 +142,8 @@ impl Runner {
         let connecting = connect(&mut self.gpu, instance, window.clone(), &self.warmup);
         let (gpu, surface) = block_on(connecting)?;
         let (handed, frames) = channel();
-        let inner = Current::presenter(&surface, handed, self.profile.resize_sync);
+        let gutter = self.profile.proof.then_some(PROOF_GUTTER);
+        let inner = Current::presenter(&surface, handed, self.profile.resize_sync, gutter);
         let waker = self.waker.clone();
         let wake = move || {
             let _ = waker.send_event(None);
@@ -189,6 +191,7 @@ impl Runner {
             move || window_root(title, bar, chrome, root, engine),
         )?;
         let presenter = HostPresenter {
+            delay: self.profile.present_delay,
             notify: (!compositor.threaded()).then(|| window.clone()),
             inner,
         };
@@ -206,6 +209,7 @@ impl Runner {
             wheel: Wheel::default(),
             touch: PrimaryTouch::default(),
             modifiers: Modifiers::NONE,
+            delay: self.profile.layout_delay,
             frames,
         });
         if let Some(state) = self.windows.last_mut() {
@@ -252,7 +256,8 @@ impl Runner {
         else {
             return;
         };
-        let deadline = Instant::now() + SETTLE_TIMEOUT;
+        let began = Instant::now();
+        let deadline = began + SETTLE_TIMEOUT;
         let waiting = {
             let driver = self.windows[index].driver.borrow();
             driver.has_presented() && !driver.settled()
@@ -283,6 +288,12 @@ impl Runner {
             } else {
                 state.step();
             }
+        }
+        if waiting {
+            let waited = began.elapsed();
+            trace!(target: "rouge::resize", ?window, ?waited, settled, "settle");
+            let state = &self.windows[index];
+            state.driver.borrow_mut().record_settle(waited, settled);
         }
         self.pump(true);
     }
@@ -456,6 +467,7 @@ struct WindowState {
     wheel: Wheel,
     touch: PrimaryTouch,
     modifiers: Modifiers,
+    delay: Option<Duration>,
     frames: Receiver<Handed>,
 }
 
@@ -581,12 +593,17 @@ impl WindowState {
     }
 
     fn resize(&mut self, physical: PhysicalSize<u32>, scale: f64) {
+        let (width, height) = (physical.width, physical.height);
+        trace!(target: "rouge::resize", width, height, scale, "resized");
         self.driver
             .borrow_mut()
             .resize((physical.width, physical.height), scale as f32);
     }
 
     fn step(&mut self) {
+        if let Some(delay) = self.delay {
+            sleep(delay);
+        }
         let update = self.driver.borrow_mut().step();
         self.publish(update);
     }
@@ -668,6 +685,7 @@ impl WindowState {
 }
 
 struct HostPresenter {
+    delay: Option<Duration>,
     notify: Option<Arc<Window>>,
     inner: Option<Box<dyn Presenter>>,
 }
@@ -680,6 +698,9 @@ impl Presenter for HostPresenter {
     }
 
     fn present(&mut self, gpu: &Gpu, frame: TargetFrame, presenting: Presenting) -> Handoff {
+        if let Some(delay) = self.delay {
+            sleep(delay);
+        }
         if let Some(window) = &self.notify {
             window.pre_present_notify();
         }

@@ -156,6 +156,15 @@ description = "Write a whole-worker allocation profile to target/bench/dhat-heap
 usage = 'arg "<scenario>"'
 run = 'cargo run --locked --profile profiling -p rouge-bench --features dhat -- sample "$usage_scenario"'
 
+[tasks."perf:resize-proof"]
+description = "Resize an example on screen, check every composed frame, and fail unless each was laid out for its window (macOS; needs Screen Recording and Accessibility)"
+usage = '''
+arg "[mode]" default="bench"
+arg "[seconds]" default="10"
+arg "[example]" default="component_gallery"
+'''
+run = 'scripts/resize-proof "$usage_mode" "$usage_seconds" "$usage_example"'
+
 [tasks.check]
 description = "Type-check every crate and target"
 run = "cargo check --workspace --all-targets --all-features"

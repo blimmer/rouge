@@ -1,6 +1,7 @@
 use crate::AppError;
 use crate::platform::warn;
 use crate::profile::{Profile, ProfileSettings};
+use crate::proof::with_proof_mark;
 use rouge_core::access::TreeUpdate;
 use rouge_core::{
     AnyView, Appearance, Clipboard, CompositorActor, CompositorEvent, InputKind, Mailbox, Menu,
@@ -127,6 +128,14 @@ impl Driver {
             fonts,
             profile,
         } = setup;
+        let proof = profile.proof;
+        let root = move || {
+            if proof {
+                with_proof_mark(root())
+            } else {
+                root()
+            }
+        };
         let present_mode = profile.present_mode;
         let config = swapchain(gpu, &surface, (width, height), present_mode, None)?;
         let pixels = (config.width, config.height);
@@ -395,5 +404,11 @@ impl Driver {
 
     pub(crate) fn has_presented(&self) -> bool {
         self.frames > 0
+    }
+
+    pub(crate) fn record_settle(&mut self, waited: Duration, settled: bool) {
+        if let Some(profile) = &mut self.profile {
+            profile.settled(waited, settled);
+        }
     }
 }

@@ -11,7 +11,7 @@ use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSImage, NSView};
 use objc2_foundation::NSData;
 use rouge_core::{Chord, Clipboard, Key, Menu, MenuItem, Ui};
-use rouge_render::Presenter;
+use rouge_render::{Color, Presenter};
 use std::collections::HashMap;
 #[cfg(feature = "persist")]
 use std::env::home_dir;
@@ -71,8 +71,9 @@ impl WinitPlatform for MacOs {
         surface: &Surface<'static>,
         frames: Sender<Handed>,
         sync: bool,
+        gutter: Option<Color>,
     ) -> Option<Box<dyn Presenter>> {
-        let presenter = TransactionPresenter::new(surface, frames, sync);
+        let presenter = TransactionPresenter::new(surface, frames, sync, gutter);
         Some(Box::new(presenter))
     }
 

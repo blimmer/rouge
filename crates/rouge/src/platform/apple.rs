@@ -12,12 +12,18 @@ use wgpu::{PollType, Surface};
 pub(crate) struct TransactionPresenter {
     frames: Sender<Handed>,
     sync: bool,
+    gutter: Option<Color>,
     transactional: bool,
     backdrop: Option<Color>,
 }
 
 impl TransactionPresenter {
-    pub(crate) fn new(surface: &Surface<'static>, frames: Sender<Handed>, sync: bool) -> Self {
+    pub(crate) fn new(
+        surface: &Surface<'static>,
+        frames: Sender<Handed>,
+        sync: bool,
+        gutter: Option<Color>,
+    ) -> Self {
         if let Some(layer) = metal_layer(surface) {
             let quiet = ProtocolObject::<dyn CAAction>::from_retained(NSNull::null());
             let keys = [
@@ -34,6 +40,7 @@ impl TransactionPresenter {
         TransactionPresenter {
             frames,
             sync,
+            gutter,
             transactional: false,
             backdrop: None,
         }
@@ -43,7 +50,7 @@ impl TransactionPresenter {
 impl Presenter for TransactionPresenter {
     fn acquiring(&mut self, surface: &Surface<'static>, frame: Presenting) {
         let transactional = self.sync && frame.geometry;
-        let backdrop = Some(frame.clear);
+        let backdrop = Some(self.gutter.unwrap_or(frame.clear));
         if transactional == self.transactional && backdrop == self.backdrop {
             return;
         }

@@ -24,6 +24,11 @@ pub(crate) struct ProfileSettings {
     pub(crate) trace: Option<String>,
     pub(crate) present_mode: Option<PresentMode>,
     pub(crate) exit_after_frames: Option<u64>,
+    pub(crate) proof: bool,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(crate) layout_delay: Option<Duration>,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(crate) present_delay: Option<Duration>,
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(crate) resize_sync: bool,
 }
@@ -35,10 +40,26 @@ impl ProfileSettings {
             trace: setting("rouge_profile"),
             present_mode: setting("rouge_present_mode").and_then(|mode| present_mode(&mode)),
             exit_after_frames: setting("rouge_exit_after_frames").and_then(|n| n.parse().ok()),
+            proof: setting("rouge_proof").is_some_and(|proof| proof != "0"),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            layout_delay: setting("rouge_layout_delay").and_then(|delay| millis(&delay)),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            present_delay: setting("rouge_present_delay").and_then(|delay| millis(&delay)),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             resize_sync: setting("rouge_resize_sync").is_none_or(|sync| sync != "off"),
         }
     }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn millis(delay: &str) -> Option<Duration> {
+    let millis = delay.parse().ok().map(Duration::from_millis);
+    if millis.is_none() {
+        warn(&format!(
+            "a delay is a whole number of milliseconds, not `{delay}`"
+        ));
+    }
+    millis
 }
 
 fn present_mode(mode: &str) -> Option<PresentMode> {
@@ -79,6 +100,8 @@ pub(crate) struct Profile {
     counting: bool,
     previous: FrameStats,
     first: FrameStats,
+    settles: Vec<Duration>,
+    unsettled: usize,
 }
 
 impl Profile {
@@ -103,6 +126,8 @@ impl Profile {
             counting: true,
             previous: stats,
             first: stats,
+            settles: Vec::new(),
+            unsettled: 0,
         }))
     }
 
@@ -169,14 +194,25 @@ impl Profile {
             phase("acquire", |t| t.composite.acquire),
             phase("present", |t| t.composite.present),
         ];
+        let settles = Percentiles::new(self.settles.iter().copied());
         format!(
-            "rouge profile: {} frames, interval {intervals}, {over} over {:.1} ms\nphases:\n{}\n{}\n{:#?}",
+            "rouge profile: {} frames, interval {intervals}, {over} over {:.1} ms\nresizes: {} waited for a frame, {} without one, settle {settles}\nphases:\n{}\n{}\n{:#?}",
             self.intervals.len(),
             BUDGET.as_secs_f64() * 1000.0,
+            self.settles.len(),
+            self.unsettled,
             phases.join("\n"),
             self.environment,
             self.previous - self.first,
         )
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+impl Profile {
+    pub(crate) fn settled(&mut self, waited: Duration, settled: bool) {
+        self.settles.push(waited);
+        self.unsettled += usize::from(!settled);
     }
 }
 

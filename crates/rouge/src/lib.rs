@@ -8,6 +8,7 @@ mod driver;
 pub mod persist;
 pub mod platform;
 mod profile;
+mod proof;
 
 pub use app::{App, AppError, WindowOptions};
 pub use rouge_core as core;

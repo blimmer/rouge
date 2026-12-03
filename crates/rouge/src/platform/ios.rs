@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIPasteboard, UITraitEnvironment, UIUserInterfaceStyle, UIView};
 use rouge_core::{Appearance, Clipboard, ClipboardMedia, Menu, PasteRequest, Ui};
-use rouge_render::{Edges, Presenter};
+use rouge_render::{Color, Edges, Presenter};
 #[cfg(feature = "persist")]
 use std::env::home_dir;
 #[cfg(feature = "open-url")]
@@ -61,8 +61,9 @@ impl WinitPlatform for Ios {
         surface: &Surface<'static>,
         frames: Sender<Handed>,
         sync: bool,
+        gutter: Option<Color>,
     ) -> Option<Box<dyn Presenter>> {
-        let presenter = TransactionPresenter::new(surface, frames, sync);
+        let presenter = TransactionPresenter::new(surface, frames, sync, gutter);
         Some(Box::new(presenter))
     }
 

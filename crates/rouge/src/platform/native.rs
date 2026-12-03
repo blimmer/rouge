@@ -12,7 +12,7 @@ use rouge_core::{
     Appearance, Clipboard, Cursor, Key, Menu, Modifiers, PointerButton, ResizeEdge,
     TouchPhase as UiTouchPhase, Ui, WindowCommand,
 };
-use rouge_render::{Edges, Point, Presenter, Size};
+use rouge_render::{Color, Edges, Point, Presenter, Size};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
@@ -72,6 +72,7 @@ pub(crate) trait WinitPlatform: Platform + Sized {
         _surface: &Surface<'static>,
         _frames: Sender<Handed>,
         _sync: bool,
+        _gutter: Option<Color>,
     ) -> Option<Box<dyn Presenter>> {
         None
     }
