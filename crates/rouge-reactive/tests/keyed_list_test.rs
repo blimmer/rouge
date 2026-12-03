@@ -130,6 +130,34 @@ fn value_only_edits_do_not_publish_an_order_snapshot() {
     assert_eq!(runs.get(), 2);
 }
 
+#[test]
+fn reconciling_holds_the_given_values_in_their_order_and_keeps_equal_entries() {
+    let _driver = Driver::new();
+    let items = list(4);
+    let (kept_runs, bump_kept) = counter();
+    let (list_runs, bump_list) = counter();
+    let kept = items.select(1, |item| item.done);
+    effect(move || {
+        kept.get();
+        bump_kept();
+    });
+    effect(move || {
+        items.with_values(|all| all.len());
+        bump_list();
+    });
+
+    items.reconcile([item(3, true), item(1, false), item(7, false)]);
+
+    assert_eq!(items.keys().get_untracked(), vec![3, 1, 7]);
+    assert_eq!(items.with(&3, |item| item.done), Some(true));
+    assert_eq!(items.with(&0, |_| ()), None);
+    assert_eq!((kept_runs.get(), list_runs.get()), (1, 2));
+
+    items.reconcile([item(3, true), item(1, false), item(7, false)]);
+
+    assert_eq!((kept_runs.get(), list_runs.get()), (1, 2));
+}
+
 fn assert_order(order: &KeyOrder<u32>, keys: &[u32]) {
     assert_eq!(order.len(), keys.len());
     assert_eq!(order.is_empty(), keys.is_empty());
@@ -144,4 +172,8 @@ fn list(count: u32) -> KeyedList<u32, Item> {
     let items = keyed_list(|item: &Item| item.id);
     items.extend((0..count).map(|id| Item { id, done: false }));
     items
+}
+
+fn item(id: u32, done: bool) -> Item {
+    Item { id, done }
 }

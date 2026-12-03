@@ -4,7 +4,7 @@ use crate::signal::{ReadSignal, Signal, signal};
 use crate::stored::{Stored, stored};
 use imbl::shared_ptr::RcK;
 use imbl::{GenericHashMap, GenericVector};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::hash::Hash;
@@ -342,6 +342,54 @@ impl<K: Eq + Hash + Clone + 'static, V: 'static> KeyedList<K, V> {
                         .filter(|(key, _)| state.entries.contains_key(key));
                     *order = Rc::new(kept.cloned().collect());
                 });
+            }
+        });
+    }
+
+    pub fn reconcile(&self, values: impl IntoIterator<Item = V>)
+    where
+        V: PartialEq,
+    {
+        batch(|| {
+            let changed = self.state.update(|state| {
+                let mut changed = false;
+                let mut kept = FxHashSet::default();
+                let mut wanted = Vec::new();
+                for value in values {
+                    let key = (state.key)(&value);
+                    let generation = if let Some(entry) = state.entries.get_mut(&key) {
+                        if entry.value != value {
+                            entry.change(|held| *held = value);
+                            changed = true;
+                        }
+                        entry.changed.id()
+                    } else {
+                        let scope = state.owner.child();
+                        let changed = scope.run(|| signal(()));
+                        let entry = Entry {
+                            value,
+                            scope,
+                            changed,
+                        };
+                        state.entries.insert(key.clone(), entry);
+                        changed.id()
+                    };
+                    if kept.insert(key.clone()) {
+                        wanted.push((key, generation));
+                    }
+                }
+                for (_, entry) in state.entries.extract_if(|key, _| !kept.contains(key)) {
+                    entry.release();
+                }
+                let wanted: KeyOrder<K> = wanted.into_iter().collect();
+                if self.order.with_untracked(|order| **order != wanted) {
+                    self.order.set(Rc::new(wanted));
+                    changed = true;
+                }
+                changed
+            });
+            if changed {
+                self.revision.update(|revision| *revision += 1);
             }
         });
     }
