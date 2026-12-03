@@ -134,8 +134,8 @@ Every window owns one `Ui`. A frame is split into a **UI half** and a **composit
    4. **Settle Layout:** Run Taffy if `Dirty::Layout`, update layer-relative bounds and hover under the pointer, publish geometry observers (`track_size`, `track_bounds`, `track_paint_region`, editor selections, scroll state), and flush. Allow **at most one feedback re-layout** in the same frame so layout feedback (e.g., virtual-list measurements or anchored overlays) lands without lag while remaining strictly bounded.
    5. **Paint:** Regenerate `DrawList`s only for paint-dirty layers and collect newly packed atlas images. If the atlas fills up, reset it and repaint every layer once, so it holds only the glyphs and path masks in use.
    6. **Place Surfaces:** Compute physical pixel placements and visibility for `surface` elements and queue `SurfaceOp` changes.
-2. **`Ui::commit()`** extracts a `Commit` containing only what changed since the last commit (`LayerDelta`, dirty layer draw lists, new atlas images, `SurfaceOp`s, clear color, scale).
-3. **`Driver` & Frame Token Backpressure:** Each window owns a single boolean frame token. `Driver` only runs UI layout/paint when it holds the token and `Ui::next_frame()` is due. Sending `Message::Commit` transfers the token to `CompositorActor`; receiving `CompositorEvent::Presented` returns it. This guarantees at most one UI commit in flight per window and coalesces bursty input automatically.
+2. **`Ui::commit()`** extracts a `Commit` containing only what changed since the last commit (`LayerDelta`, dirty layer draw lists, new atlas images, `SurfaceOp`s, clear color, scale, pixel size). The pixel size is the one the tree was last laid out for, so the size and the content it belongs to always travel together: the compositor resizes its target when it applies the commit and at no other time, and a frame can never be composited at a size it was not laid out for. Hosts report geometry with `Ui::resize(pixels, scale)`, which keeps the exact pixel size; `Ui::set_size` derives it by rounding.
+3. **`Driver` & Frame Token Backpressure:** Each window owns a single boolean frame token. `Driver` only runs UI layout/paint when it holds the token and `Ui::next_frame()` is due. Sending `Message::Commit` transfers the token to `CompositorActor`; receiving `CompositorEvent::Presented(Frame)` returns it, and the `Frame` says the size the target had when the commit was answered. This guarantees at most one UI commit in flight per window and coalesces bursty input automatically.
 4. **Idle & Scheduled Wakes:** `Ui::next_frame()` returns `Wake::{Idle, At(f64), Now}`. Hosts translate `Wake::At` into OS wait timers (`ControlFlow::WaitUntil` on native, `setTimeout` in the browser). A blinking caret wakes twice per second for 10 seconds and then drops to zero frames.
 
 ```rust
@@ -152,8 +152,16 @@ pub struct Commit {
     pub surfaces: Vec<SurfaceOp>,
     pub clear: Option<Color>,
     pub scale: Option<f32>,
+    pub size: Option<(u32, u32)>,
+}
+
+pub struct Frame {
+    pub size: (u32, u32),
+    pub composite: Option<CompositeTiming>,
 }
 ```
+
+Size is the identity of a frame, as it is in Chromium, Flutter and Ghostty: "has the frame I am waiting for been presented" is `frame.size == window pixels`, and a frame handed to the host is dropped when its size no longer matches the window. `composite` is `None` when the commit was acknowledged without running the compositor (hidden or detached window, or a window whose resize is pending).
 
 ### 3.3 Cost Model
 
@@ -433,16 +441,53 @@ pub enum Message {
     Close(WindowId),
     Detach(WindowId, Sender<()>),
     Attach(WindowId, Target),
+    Trim(WindowId),
+    Applied(WindowId),
+    Resizing(WindowId),
     Wake,
     Shutdown,
 }
 
+pub struct WindowConfig {
+    pub interval: Duration,
+    pub visible: bool,
+}
+
 pub enum CompositorEvent {
-    Presented,
+    Presented(Frame),
+    Handed,
     Surface(SurfaceId, SurfaceStatus),
     Closed,
 }
 ```
+
+`Configure` carries pacing and visibility only. A window's size arrives in a `Commit`; the only places the actor resizes a `Target` are `commit()` and `Attach`, which fits an incoming target to the last committed size.
+
+Each window paces itself: the next frame starts one refresh interval after the last present, less a lead that grows with the time the previous frame took to encode (a quarter of the interval at least). Blocking in drawable acquisition supplies the vsync phase, so no display link is used; on a 120 Hz Mac a `CADisplayLink` source measured the same frame intervals and only shortened the acquire wait by about a millisecond. A window with nothing to draw schedules no wake.
+
+Every `Target` presents through a `Presenter`:
+
+```rust
+pub struct Presenting {
+    pub geometry: bool,
+    pub clear: Color,
+}
+
+pub trait Presenter: Send {
+    fn acquiring(&mut self, _surface: &Surface<'static>, _frame: Presenting) {}
+    fn present(&mut self, gpu: &Gpu, frame: TargetFrame, _presenting: Presenting) -> Handoff {
+        frame.present(gpu);
+        Handoff::Shown
+    }
+}
+
+pub enum Handoff {
+    Shown,
+    Pending,
+}
+```
+
+`geometry` marks the first frame after a commit changed the size or scale, and any frame drawn within 100 ms of one, so a frame that follows a resize cannot queue ahead of the next resize's drawable; ordinary frames also wait two intervals after a geometry frame. `clear` lets a presenter keep the platform layer's background the colour of the content. `acquiring` runs immediately before a swapchain drawable is acquired and nowhere else, so a frame that draws nothing never touches platform layer state. A target without a presenter presents on the calling thread. `Message::Resizing` tells the actor that the host has a new size it has not committed yet: the window acknowledges any commit in flight without drawing it and draws nothing more until the next commit, so no frame laid out for the old size is presented while the host is waiting to show the new one. A presenter that hands the frame to another thread returns `Pending`; the actor still emits `Presented` at once so the frame token returns, but holds the window (no wake, no second drawable) until the host sends `Message::Applied`. When no commit was waiting on the frame, `CompositorEvent::Handed` announces it instead.
 
 Every host runs the exact same actor via different transports:
 - **Dedicated compositor thread (native default):** `rouge_core::spawn` runs `Mailbox::turn` on a `rouge-compositor` thread, keeping swapchain waits and compositor-only animations off the UI thread.
@@ -689,6 +734,7 @@ A single `Driver` manages the window's `Ui`, swapchain `Target`, frame token, wi
 
 - **Desktop & iOS (`platform::native`):** Built on `winit`, sharing one `Runtime`, one `Gpu`, and one threaded `CompositorActor` across all windows. macOS integrates native menus via `muda`; Linux renders Rouge's `menu_bar`. iOS attaches a `UITextInput` responder directly backed by `Ui::editor()` / `Ui::edit_text()` and reports `keyboardLayoutGuide` into `keyboard_inset()`.
 - **Browser (`platform::web`):** Custom DOM host with `App::run` and `App::mount().await`. Requests WebGPU first and falls back to WebGL2 (`?rouge_backend=gl`). Runs `CompositorActor` inline on demand via `requestAnimationFrame` only when dirty or animating. Uses a caret-positioned hidden `<textarea>` for IME and native DOM `copy`/`cut`/`paste` events for permission-free clipboard integration.
+- **Resize (`platform::native`):** On `Resized` or `ScaleFactorChanged` the runner records the new size, pumps compositor events, sends `Message::Resizing`, lays out at the new size, and then waits inside the handler (`settle`, capped at 500 ms) until the frame carrying that geometry has been presented, stepping again if an earlier commit was still in flight. A duplicate resize has nothing to wait for and returns at once. On macOS and iOS the window's `CAMetalLayer` is set to pin its contents to a corner instead of scaling them, with the clear color behind, so a frame that misses the wait shows a strip at the far edge rather than stretched content. Geometry frames there are acquired with `presentsWithTransaction` and handed to the main thread (in both threaded and inline modes), which waits for GPU completion and presents them inside the resize handler so the drawable and the layer's new bounds reach the screen in the same Core Animation transaction; a frame applied outside a resize handler flushes its explicit transaction immediately, and a handed-off frame whose size no longer matches the window is dropped. `ROUGE_RESIZE_SYNC=off` disables the transactional path for comparison, and `mise run perf:resize-proof` checks the result on screen: with `ROUGE_PROOF=1` the app draws a green edge and one-pixel rulers over its content, and `scripts/resize-proof.swift` resizes the window while recording every composed frame, failing unless each one has the edge on the window's edge (a misfit otherwise) and crisp rulers (scaled otherwise).
 - **Android (`platform::android`):** Built on `android-activity` (`GameActivity`, no `winit`). Handles Android's ephemeral surface lifecycle by sending `Message::Detach` on `TerminateWindow` and `Message::Attach` on `InitWindow` without rebuilding `Ui`, preserving the entire element tree and compositor state across background/foreground transitions.
 
 ---
