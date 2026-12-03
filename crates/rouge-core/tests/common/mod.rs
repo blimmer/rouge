@@ -2,9 +2,9 @@
 
 use rouge_core::testing::LINEAR;
 use rouge_core::{
-    Animation, Color, Commit, CompositorActor, CompositorEvent, Content, EffectSlot, LayerId,
-    LayerProp, Layers, Message, MotionId, Nested, Point, Pose, Quad, Rect, ShaderEffect, Size,
-    SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig, WindowId,
+    Animation, Color, Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Frame,
+    LayerId, LayerProp, Layers, Message, MotionId, Nested, Point, Pose, Quad, Rect, ShaderEffect,
+    Size, SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig, WindowId,
 };
 use rouge_render::headless::{Image, headless_gpu};
 use rouge_render::{
@@ -20,9 +20,9 @@ use std::time::Duration;
 
 pub(crate) const WINDOW: WindowId = WindowId(0);
 
+const SIZE: (u32, u32) = (100, 100);
+
 const CONFIG: WindowConfig = WindowConfig {
-    width: 100,
-    height: 100,
     interval: Duration::from_millis(10),
     visible: true,
 };
@@ -104,11 +104,8 @@ impl StageBuilder {
     pub(crate) fn build(self) -> Result<Stage, GpuError> {
         let gpu = headless_gpu()?.with_warmup(self.warmup);
         let mut actor = CompositorActor::new(gpu.clone(), Surfaces::new(&gpu));
-        actor.handle(Message::Open(
-            WINDOW,
-            Target::offscreen(&gpu, CONFIG.width, CONFIG.height),
-            CONFIG,
-        ));
+        let target = Target::offscreen(&gpu, SIZE.0, SIZE.1);
+        actor.handle(Message::Open(WINDOW, target, CONFIG));
         let mut layers = Layers::new();
         let (root, child) = (layers.create_layer(), layers.create_layer());
         let mut stage = Stage {
@@ -118,7 +115,8 @@ impl StageBuilder {
             actor,
             surfaces: Vec::new(),
             status: SurfaceStatus::Waiting,
-            presented: 0,
+            frames: Vec::new(),
+            size: Some(SIZE),
             time: 0.0,
         };
         stage.layers.set_root(stage.root);
@@ -167,7 +165,8 @@ pub(crate) struct Stage {
     pub(crate) actor: CompositorActor,
     surfaces: Vec<SurfaceOp>,
     status: SurfaceStatus,
-    presented: usize,
+    frames: Vec<Frame>,
+    size: Option<(u32, u32)>,
     time: f64,
 }
 
@@ -246,11 +245,17 @@ impl Stage {
 
     pub(crate) fn sync(&mut self) {
         let commit = Commit {
+            size: self.size.take(),
             surfaces: take(&mut self.surfaces),
             ..self.layers.commit()
         };
         self.actor.handle(Message::Commit(WINDOW, commit));
         self.collect();
+    }
+
+    pub(crate) fn resize(&mut self, width: u32, height: u32) {
+        self.size = Some((width, height));
+        self.sync();
     }
 
     pub(crate) fn show(&mut self, visible: bool) {
@@ -267,7 +272,7 @@ impl Stage {
     }
 
     pub(crate) fn attach(&mut self) {
-        let target = Target::offscreen(self.actor.gpu(), CONFIG.width, CONFIG.height);
+        let target = Target::offscreen(self.actor.gpu(), SIZE.0, SIZE.1);
         self.actor.handle(Message::Attach(WINDOW, target));
         self.collect();
     }
@@ -287,7 +292,7 @@ impl Stage {
     fn collect(&mut self) {
         for (_, event) in self.actor.events() {
             match event {
-                CompositorEvent::Presented(_) => self.presented += 1,
+                CompositorEvent::Presented(frame) => self.frames.push(frame),
                 CompositorEvent::Surface(_, status) => self.status = status,
                 CompositorEvent::Closed => {}
             }
@@ -301,7 +306,11 @@ impl Stage {
     }
 
     pub(crate) fn presented(&mut self) -> usize {
-        take(&mut self.presented)
+        self.frames().len()
+    }
+
+    pub(crate) fn frames(&mut self) -> Vec<Frame> {
+        take(&mut self.frames)
     }
 
     pub(crate) fn surfaces(&mut self) -> &mut Surfaces {

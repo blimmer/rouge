@@ -1,3 +1,4 @@
+use super::commit::Frame;
 use super::{Commit, Compositor, CompositorEvent, SurfaceOp};
 use crate::timing::CompositeTiming;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,8 +23,6 @@ pub struct WindowId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowConfig {
-    pub width: u32,
-    pub height: u32,
     pub interval: Duration,
     pub visible: bool,
 }
@@ -48,6 +47,7 @@ struct Window {
     config: WindowConfig,
     clear: Color,
     scale: f32,
+    size: (u32, u32),
     presented: Option<f64>,
     change: Option<f64>,
     owed: bool,
@@ -85,9 +85,25 @@ impl Window {
 
     fn acknowledge(
         &mut self,
-        composited: Option<CompositeTiming>,
+        composite: Option<CompositeTiming>,
     ) -> Option<(WindowId, CompositorEvent)> {
-        take(&mut self.owed).then_some((self.id, CompositorEvent::Presented(composited)))
+        let frame = Frame {
+            size: self.target.as_ref().map_or(self.size, Target::size),
+            composite,
+        };
+        take(&mut self.owed).then_some((self.id, CompositorEvent::Presented(frame)))
+    }
+
+    fn fit(&mut self, gpu: &Gpu) {
+        let (id, (width, height)) = (self.id, self.size);
+        let Some(target) = self.target.as_mut() else {
+            return;
+        };
+        if target.size() == (width, height) {
+            return;
+        }
+        target.resize(gpu, width, height);
+        trace!(target: "rouge::resize", window = ?id, width, height, "target resized");
     }
 }
 
@@ -157,6 +173,7 @@ impl CompositorActor {
         match message {
             Message::Open(id, target, config) => {
                 let renderer = Renderer::new(&self.gpu, target.format());
+                let size = target.size();
                 self.windows.retain(|open| open.id != id);
                 self.windows.push(Window {
                     id,
@@ -166,6 +183,7 @@ impl CompositorActor {
                     config,
                     clear: Color::TRANSPARENT,
                     scale: 1.0,
+                    size,
                     presented: None,
                     change: None,
                     owed: false,
@@ -177,15 +195,6 @@ impl CompositorActor {
                 let Some(window) = find(&mut self.windows, id) else {
                     return;
                 };
-                let resized = window.target.as_mut().is_some_and(|target| {
-                    let resized = (config.width, config.height) != target.size();
-                    target.resize(&self.gpu, config.width, config.height);
-                    resized
-                });
-                if resized {
-                    window.presented = None;
-                    window.follow();
-                }
                 let hidden = window.config.visible && !config.visible;
                 window.config = config;
                 if hidden {
@@ -211,6 +220,7 @@ impl CompositorActor {
                     return;
                 };
                 window.target = Some(target);
+                window.fit(&self.gpu);
                 window.presented = None;
                 window.unshown = true;
                 window.follow();
@@ -244,7 +254,17 @@ impl CompositorActor {
         }
         (window.compositor).apply(commit.layers, commit.content, &mut self.surfaces);
         window.clear = commit.clear.unwrap_or(window.clear);
-        window.scale = commit.scale.unwrap_or(window.scale);
+        let (size, scale) = (
+            commit.size.unwrap_or(window.size),
+            commit.scale.unwrap_or(window.scale),
+        );
+        let resized = size != window.size || scale != window.scale;
+        if resized {
+            (window.size, window.scale) = (size, scale);
+            window.fit(&self.gpu);
+            window.presented = None;
+            window.unshown = true;
+        }
         window.owed = true;
         window.follow();
         if !window.shown() && !held {

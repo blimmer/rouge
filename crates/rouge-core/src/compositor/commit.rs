@@ -18,6 +18,7 @@ pub struct Commit {
     pub surfaces: Vec<SurfaceOp>,
     pub clear: Option<Color>,
     pub scale: Option<f32>,
+    pub size: Option<(u32, u32)>,
 }
 
 impl Commit {
@@ -28,12 +29,19 @@ impl Commit {
             && self.surfaces.is_empty()
             && self.clear.is_none()
             && self.scale.is_none()
+            && self.size.is_none()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub size: (u32, u32),
+    pub composite: Option<CompositeTiming>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompositorEvent {
-    Presented(Option<CompositeTiming>),
+    Presented(Frame),
     Surface(SurfaceId, SurfaceStatus),
     Closed,
 }

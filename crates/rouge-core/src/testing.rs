@@ -179,8 +179,6 @@ impl TestUiBuilder {
         ui.bind_menus(&self.menus);
         let mut ui = TestUi {
             ui,
-            size: self.size,
-            scale: self.scale,
             clear: self.clear,
             interval: self.interval,
             warmup: self.warmup,
@@ -196,8 +194,6 @@ impl TestUiBuilder {
 
 pub struct TestUi {
     ui: Ui,
-    size: Size,
-    scale: f32,
     clear: Color,
     interval: f64,
     warmup: Warmup,
@@ -235,28 +231,23 @@ impl TestUi {
     }
 
     fn actor(&mut self) -> Result<&mut CompositorActor, TestError> {
-        let config = WindowConfig {
-            width: (self.size.width * self.scale) as u32,
-            height: (self.size.height * self.scale) as u32,
-            interval: Duration::from_secs_f64(self.interval),
-            visible: true,
-        };
         if self.actor.is_none() {
+            let config = WindowConfig {
+                interval: Duration::from_secs_f64(self.interval),
+                visible: true,
+            };
+            let (width, height) = self.ui.pixel_size();
             let gpu = headless_gpu()?.with_warmup(take(&mut self.warmup));
-            let target = Target::offscreen(&gpu, config.width, config.height);
+            let target = Target::offscreen(&gpu, width, height);
             let mut actor = CompositorActor::new(gpu.clone(), Surfaces::new(&gpu));
             actor.handle(Message::Open(WINDOW, target, config));
             actor.finish_warmup();
             self.actor = Some(actor);
         }
-        let actor = self.actor.as_mut().ok_or(TestError::Closed)?;
-        actor.handle(Message::Configure(WINDOW, config));
-        Ok(actor)
+        self.actor.as_mut().ok_or(TestError::Closed)
     }
 
-    /// Resizes the window, as the platform does: the layout and the render target both follow.
     pub fn set_size(&mut self, size: Size) {
-        self.size = size;
         self.ui.set_size(size);
     }
 

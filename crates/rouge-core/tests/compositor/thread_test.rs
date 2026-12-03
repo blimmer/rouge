@@ -1,4 +1,6 @@
-use rouge_core::{CompositorEvent, Layers, Message, Rect, WindowConfig, WindowId, mailbox, spawn};
+use rouge_core::{
+    CompositorEvent, Frame, Layers, Message, Rect, WindowConfig, WindowId, mailbox, spawn,
+};
 use rouge_render::Target;
 use rouge_render::headless::headless_gpu;
 use std::error::Error;
@@ -18,8 +20,6 @@ fn commits_cross_to_the_compositor_thread_and_are_acknowledged() -> Result<(), B
     };
     let thread = spawn(gpu.clone(), messages.clone(), mailbox, Instant::now(), wake)?;
     let config = WindowConfig {
-        width: 32,
-        height: 32,
         interval: Duration::from_millis(8),
         visible: true,
     };
@@ -36,7 +36,13 @@ fn commits_cross_to_the_compositor_thread_and_are_acknowledged() -> Result<(), B
     let (window, event) = events.recv_timeout(WAIT)?;
     assert_eq!(window, WINDOW);
     assert!(
-        matches!(event, CompositorEvent::Presented(Some(_))),
+        matches!(
+            event,
+            CompositorEvent::Presented(Frame {
+                size: (32, 32),
+                composite: Some(_),
+            })
+        ),
         "{event:?}"
     );
     (messages.send(Message::Shutdown)).map_err(|_| "the thread is gone")?;

@@ -241,6 +241,77 @@ fn resize_relayouts() -> TestResult {
 }
 
 #[test]
+fn a_commit_after_a_resize_carries_the_exact_pixel_size() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let (mut ui, size) = TestUiBuilder::default().build_with(|| (div(), window_size()));
+    ui.resize((301, 201), 2.0);
+    ui.update();
+    assert_eq!(ui.commit().size, Some((301, 201)));
+    assert_eq!(size.get_untracked(), Size::new(150.5, 100.5));
+    Ok(())
+}
+
+#[test]
+fn a_commit_at_an_unchanged_size_does_not_repeat_it() {
+    let _rt = Runtime::new().enter();
+    let mut ui = TestUiBuilder::default()
+        .size(120.0, 80.0)
+        .scale(1.5)
+        .build(div);
+    assert_eq!(ui.commit().size, Some((180, 120)), "the first commit");
+    ui.set_size(Size::new(120.0, 80.0));
+    ui.update();
+    assert_eq!(ui.commit().size, None);
+    ui.set_size(Size::new(100.0, 80.0));
+    ui.update();
+    assert_eq!(ui.commit().size, Some((150, 120)));
+}
+
+#[test]
+fn every_composited_frame_is_laid_out_for_its_target() -> TestResult {
+    let _rt = Runtime::new().enter();
+    for seed in 1..=8 {
+        let mut dice = Dice(seed);
+        let mut ui = TestUiBuilder::default()
+            .size(400.0, 300.0)
+            .clear(Color::WHITE)
+            .build(edged);
+        ui.render()?;
+        for step in 0..200 {
+            let frame = match dice.roll(4) {
+                0 => {
+                    let (width, height) = (dice.roll(200) as f32, dice.roll(200) as f32);
+                    ui.set_size(Size::new(300.0 + width, 200.0 + height));
+                    continue;
+                }
+                1 => {
+                    ui.advance(0.0);
+                    continue;
+                }
+                2 => ui.render()?,
+                _ => ui.composite(0.0)?,
+            };
+            let (right, bottom) = (frame.width - 1, frame.height - 1);
+            let edge = [
+                frame.pixel(right, bottom / 2),
+                frame.pixel(right / 2, bottom),
+            ];
+            let inside = [
+                frame.pixel(right - 1, bottom / 2),
+                frame.pixel(right / 2, bottom - 1),
+            ];
+            assert!(
+                edge == [[0, 255, 0, 255]; 2] && inside == [[0, 0, 0, 255]; 2],
+                "seed {seed}, step {step}: a {}x{} target showed a frame laid out for another size",
+                frame.width,
+                frame.height,
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_window_that_shrinks_and_grows_back_matches_one_drawn_fresh_at_that_size() -> TestResult {
     let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(footer);
@@ -1333,4 +1404,26 @@ fn scroller(content: impl FnOnce() -> Div + 'static) -> (TestUi, Signal<ScrollSt
         }
     });
     (ui, state)
+}
+
+fn edged() -> impl rouge_core::View {
+    let edges = canvas(|painter| {
+        let size = painter.size();
+        painter.fill_rect(Rect::new(0.0, 0.0, size.width, size.height), Color::GREEN);
+        let inside = Rect::new(0.0, 0.0, size.width - 1.0, size.height - 1.0);
+        painter.fill_rect(inside, Color::BLACK);
+    });
+    edges.size_full()
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 33) % sides
+    }
 }

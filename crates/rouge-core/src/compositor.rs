@@ -19,7 +19,7 @@ use std::mem::take;
 use tracing::trace_span;
 
 pub use actor::{CompositorActor, Message, WindowConfig, WindowId};
-pub use commit::{Commit, CompositorEvent, SurfaceOp};
+pub use commit::{Commit, CompositorEvent, Frame, SurfaceOp};
 pub use layers::Layers;
 pub use link::{Events, Mailbox, mailbox};
 pub use model::{

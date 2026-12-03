@@ -35,7 +35,7 @@ pub use animation::{
 pub use canvas::{Canvas, Continuation, Icon, Measure, Painter, TextHit, TextRun, canvas, icon};
 pub use clipboard::{Clipboard, ClipboardMedia, MemoryClipboard, PasteRequest};
 pub use compositor::{
-    Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Events, LayerChanges,
+    Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Events, Frame, LayerChanges,
     LayerDelta, LayerId, LayerModel, LayerPose, Layers, Mailbox, Message, MotionId, Nested,
     ScrollLinked, ScrollState, SurfaceOp, WindowConfig, WindowId, mailbox,
 };

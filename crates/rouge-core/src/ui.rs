@@ -181,6 +181,9 @@ pub struct Ui {
     following: bool,
     committed_clear: Option<Color>,
     committed_scale: Option<f32>,
+    pixels: Option<(u32, u32)>,
+    laid_out: Option<(u32, u32)>,
+    committed_size: Option<(u32, u32)>,
     shortcuts: Vec<(Chord, MenuItem)>,
     measuring: FrameTiming,
     committed_timing: FrameTiming,
@@ -319,6 +322,9 @@ impl Ui {
             following: false,
             committed_clear: None,
             committed_scale: None,
+            pixels: None,
+            laid_out: None,
+            committed_size: None,
             shortcuts: Vec::new(),
             measuring: FrameTiming::default(),
             committed_timing: FrameTiming::default(),
@@ -438,6 +444,7 @@ impl Ui {
     }
 
     fn layout(&mut self) -> bool {
+        self.laid_out = Some(self.pixel_size());
         if !self.tree.layout(&mut self.text_system) {
             return false;
         }
@@ -540,7 +547,23 @@ impl Ui {
 
     pub fn set_size(&mut self, size: Size) {
         self.viewport = size;
+        self.pixels = None;
         self.rescale();
+    }
+
+    pub fn resize(&mut self, pixels: (u32, u32), scale: f32) {
+        self.device_scale.set_if_changed(scale);
+        self.viewport = Size::new(pixels.0 as f32 / scale, pixels.1 as f32 / scale);
+        self.pixels = Some(pixels);
+        self.rescale();
+    }
+
+    pub fn pixel_size(&self) -> (u32, u32) {
+        let scale = self.device_scale.get_untracked();
+        self.pixels.unwrap_or((
+            (self.viewport.width * scale).round() as u32,
+            (self.viewport.height * scale).round() as u32,
+        ))
     }
 
     pub fn set_safe_area(&mut self, insets: Edges) {
@@ -634,7 +657,9 @@ impl Ui {
         let started = Instant::now();
         let clear = self.clear_color();
         let scale = self.cache.scale;
+        let size = self.laid_out.unwrap_or_else(|| self.pixel_size());
         let commit = Commit {
+            size: (self.committed_size.replace(size) != Some(size)).then_some(size),
             scale: (self.committed_scale.replace(scale) != Some(scale)).then_some(scale),
             clear: (self.committed_clear.replace(clear) != Some(clear)).then_some(clear),
             atlas: self.cache.atlas.take_uploads(),
@@ -649,9 +674,9 @@ impl Ui {
     pub fn handle(&mut self, event: CompositorEvent) {
         match event {
             CompositorEvent::Surface(id, status) => self.tree.surface_status(id, status),
-            CompositorEvent::Presented(composited) => {
+            CompositorEvent::Presented(frame) => {
                 let ui = take(&mut self.committed_timing);
-                let Some(composite) = composited else {
+                let Some(composite) = frame.composite else {
                     return;
                 };
                 self.frame_timing = FrameTiming { composite, ..ui };

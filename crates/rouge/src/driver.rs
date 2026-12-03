@@ -8,6 +8,7 @@ use rouge_core::{
 };
 use rouge_render::{Gpu, Point, Size, Surfaces, Target, Warmup};
 use std::borrow::Cow;
+use std::mem::take;
 use std::sync::mpsc::Sender;
 #[cfg(target_os = "android")]
 use std::sync::mpsc::{Receiver, channel};
@@ -91,6 +92,9 @@ pub(crate) struct Driver {
     config: WindowConfig,
     ui: Ui,
     token: bool,
+    pixels: (u32, u32),
+    scale: f32,
+    unsent: bool,
     max_texture: u32,
     frames: u64,
     exit_after_frames: Option<u64>,
@@ -121,14 +125,15 @@ impl Driver {
             fonts,
             profile,
         } = setup;
-        let logical = Size::new(width as f32 / scale, height as f32 / scale);
-        let mut ui = Ui::with_input(logical, input, appearance, fonts.iter().cloned(), root);
-        ui.set_epoch(epoch);
-        ui.set_device_scale(scale);
-        ui.set_clipboard(clipboard);
-        ui.bind_menus(menus);
         let present_mode = profile.present_mode;
         let config = swapchain(gpu, &surface, (width, height), present_mode, None)?;
+        let pixels = (config.width, config.height);
+        let logical = Size::new(pixels.0 as f32 / scale, pixels.1 as f32 / scale);
+        let mut ui = Ui::with_input(logical, input, appearance, fonts.iter().cloned(), root);
+        ui.set_epoch(epoch);
+        ui.resize(pixels, scale);
+        ui.set_clipboard(clipboard);
+        ui.bind_menus(menus);
         let environment = || {
             format!(
                 "{:?}\n{:?} {}x{} at scale {}",
@@ -149,13 +154,14 @@ impl Driver {
             window,
             messages,
             config: WindowConfig {
-                width: config.width,
-                height: config.height,
                 interval,
                 visible: true,
             },
             ui,
             token: true,
+            pixels,
+            scale,
+            unsent: false,
             max_texture: gpu.device.limits().max_texture_dimension_2d,
             frames: 0,
             exit_after_frames,
@@ -176,6 +182,7 @@ impl Driver {
         self.send(Message::Close(self.window));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn trim(&self) {
         self.send(Message::Trim(self.window));
     }
@@ -211,13 +218,10 @@ impl Driver {
         if width == 0 || height == 0 {
             return None;
         }
-        self.ui.set_device_scale(scale);
-        self.ui
-            .set_size(Size::new(width as f32 / scale, height as f32 / scale));
-        self.configure(|config| {
-            (config.width, config.height) = (width, height);
-        });
-        Some((width, height))
+        self.unsent |= (width, height) != self.pixels || scale != self.scale;
+        (self.pixels, self.scale) = ((width, height), scale);
+        self.ui.resize(self.pixels, scale);
+        Some(self.pixels)
     }
 
     pub(crate) fn frame_due(&mut self, now: Instant) -> Option<Instant> {
@@ -225,7 +229,7 @@ impl Driver {
         if !self.token {
             return None;
         }
-        if self.counts_frames() {
+        if self.counts_frames() || self.unsent {
             return Some(now);
         }
         match self.ui.next_frame() {
@@ -250,13 +254,18 @@ impl Driver {
 
     fn advance(&mut self) {
         if let Some(profile) = &mut self.profile {
-            let (WindowConfig { width, height, .. }, scale) = (self.config, self.ui.scale());
+            let ((width, height), scale) = (self.pixels, self.ui.scale());
             let center = Point::new(width as f32 / scale / 2.0, height as f32 / scale / 2.0);
             profile.before_update(&mut self.ui, center);
         }
         self.ui.update();
         let commit = self.ui.commit();
-        if !commit.is_empty() || self.counts_frames() || self.ui.next_frame() == Wake::Now {
+        let resized = take(&mut self.unsent);
+        if resized
+            || !commit.is_empty()
+            || self.counts_frames()
+            || self.ui.next_frame() == Wake::Now
+        {
             self.send(Message::Commit(self.window, commit));
             self.token = false;
         }
@@ -318,8 +327,7 @@ impl Driver {
     }
 
     pub(crate) fn target(&self, gpu: &Gpu, surface: Surface<'static>) -> Result<Target, AppError> {
-        let (pixels, (present_mode, format)) =
-            ((self.config.width, self.config.height), self.swapchain);
+        let (pixels, (present_mode, format)) = (self.pixels, self.swapchain);
         let config = swapchain(gpu, &surface, pixels, present_mode, Some(format))?;
         Ok(Target::swapchain(gpu, surface, config))
     }

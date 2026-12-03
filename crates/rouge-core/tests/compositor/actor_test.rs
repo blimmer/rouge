@@ -1,7 +1,7 @@
 use crate::common::{Stage, StageBuilder, WINDOW, square};
 use rouge_core::testing::{LINEAR, TestResult};
 use rouge_core::{
-    CompositorEvent, EffectSlot, Glass, Keyframes, LayerProp, Message, MotionId, Warmup,
+    CompositorEvent, EffectSlot, Frame, Glass, Keyframes, LayerProp, Message, MotionId, Warmup,
 };
 use rouge_render::headless::assert_near;
 use std::error::Error;
@@ -347,6 +347,67 @@ fn a_hidden_window_keeps_its_caches_and_a_detached_one_frees_them() -> TestResul
     Ok(())
 }
 
+#[test]
+fn a_resize_reaches_the_target_with_the_commit_laid_out_for_it() -> TestResult {
+    let mut stage = StageBuilder::default().build()?;
+    stage.frame(0.0);
+    let before = stage.image()?;
+    assert_eq!((before.width, before.height), (100, 100));
+    stage.resize(120, 80);
+    stage.frame(0.1);
+    let after = stage.image()?;
+    assert_eq!((after.width, after.height), (120, 80));
+    assert_near(after.pixel(50, 50), [255, 255, 255, 255], "background");
+    Ok(())
+}
+
+#[test]
+fn a_commit_in_flight_during_a_resize_is_acknowledged_at_its_own_size() -> TestResult {
+    let mut stage = StageBuilder::default().child(square()).build()?;
+    stage.frame(0.0);
+    stage.frames();
+    stage.set(stage.child, LayerProp::TranslateX, 5.0);
+    stage.sync();
+    stage.frame(0.1);
+    assert_eq!(
+        sizes(&stage.frames()),
+        [(100, 100)],
+        "the earlier commit is not mistaken for the resize"
+    );
+    stage.resize(120, 80);
+    stage.frame(0.2);
+    assert_eq!(sizes(&stage.frames()), [(120, 80)]);
+    Ok(())
+}
+
+#[test]
+fn a_resize_while_detached_applies_when_a_target_attaches() -> TestResult {
+    let mut stage = StageBuilder::default().build()?;
+    stage.frame(0.0);
+    assert!(stage.detach(), "the release is confirmed");
+    stage.frames();
+    stage.resize(120, 80);
+    assert_eq!(sizes(&stage.frames()), [(120, 80)]);
+    stage.attach();
+    stage.frame(0.1);
+    let image = stage.image()?;
+    assert_eq!((image.width, image.height), (120, 80));
+    Ok(())
+}
+
+#[test]
+fn a_hidden_window_acknowledges_a_resize_without_drawing_it() -> TestResult {
+    let mut stage = StageBuilder::default().build()?;
+    stage.frame(0.0);
+    stage.frames();
+    stage.show(false);
+    stage.resize(120, 80);
+    let frames = stage.frames();
+    assert_eq!(sizes(&frames), [(120, 80)]);
+    assert!(frames.iter().all(|frame| frame.composite.is_none()));
+    Ok(())
+}
+
 fn stepping(keyframes: Keyframes) -> Result<Stage, Box<dyn Error>> {
     let mut stage = StageBuilder::default().child(square()).build()?;
     stage
@@ -370,4 +431,8 @@ fn sliding() -> Result<Stage, Box<dyn Error>> {
     (stage.layers).set_prop(stage.child, LayerProp::TranslateX, 40.0, true);
     stage.sync();
     Ok(stage)
+}
+
+fn sizes(frames: &[Frame]) -> Vec<(u32, u32)> {
+    frames.iter().map(|frame| frame.size).collect()
 }
