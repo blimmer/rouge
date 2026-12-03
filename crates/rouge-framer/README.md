@@ -66,6 +66,48 @@ local-artifacts-jobs = ["./rouge-macos-dist"]
 
 The macOS download is a disk image holding `<name>.app` next to a link to `/Applications`. The app is signed with the hardened runtime, then the disk image is signed, notarized and stapled. Publishing needs a Developer ID Application certificate exported as a `.p12` (`APPLE_CERTIFICATE_BASE64`, base64-encoded, and `APPLE_CERTIFICATE_PASSWORD`) and an App Store Connect API key for notarization (`APPLE_API_KEY`, `APPLE_KEY_ID`, `APPLE_ISSUER_ID`).
 
+## Updates
+
+Desktop apps can update themselves when the app opts in with `rouge`'s `updater` feature and `provide_updater(updates!())`, and `RougePublish` is told where updates live. Updates are off unless both are set. Packages built with the `check` channel never update.
+
+1. Run `ssh-keygen -t ed25519 -N "" -f rouge-update-key`. Save the contents of `rouge-update-key` as the `ROUGE_UPDATE_SECRET_KEY` secret in the `rouge-<platform>-preview` and `rouge-<platform>-production` environments. Never commit it.
+2. Pass the public key, the contents of `rouge-update-key.pub`, to `Updates` in `.framer/src/main.rs`:
+
+```rust,ignore
+RougePublish::new("com.example.myapp")
+    .icon("assets/app-icon.png")
+    .desktop(GitHubReleases)
+    .updates(Updates::github("ssh-ed25519 AAAA…"))
+```
+
+`Updates::github` needs the package's `repository` in `Cargo.toml` to be its `https://github.com/OWNER/REPO` URL. Each publish signs an app- and channel-specific manifest, attaches it to the versioned release alongside the package and checksum, then uploads it to a release tagged `<package>-updates`, replacing the previous `<platform>-<channel>.json`. A retry for an existing tag verifies its commit, signed manifest, and original package before publishing the feed. It does not replace the versioned download with a rebuild.
+
+To serve updates from your own host, such as S3 or a CDN, use `Updates::hosted` with an `https` base URL and add steps that upload `.rouge/out/updates/`. They run in each desktop job after publishing:
+
+```rust,ignore
+Updates::hosted("https://updates.example.com/myapp", "ssh-ed25519 AAAA…").upload(
+    Step::run("aws s3 sync .rouge/out/updates s3://my-bucket/myapp")
+        .env("AWS_ACCESS_KEY_ID", "${{ secrets.AWS_ACCESS_KEY_ID }}")
+        .env("AWS_SECRET_ACCESS_KEY", "${{ secrets.AWS_SECRET_ACCESS_KEY }}"),
+)
+```
+
+The manifest is `<platform>-<channel>.json` and each download is under `artifacts/<sha256>/`, both relative to the base URL. Do not sync with `--delete`, because the Linux and macOS jobs each upload only their own files.
+
+To rotate keys, add the new public key with `.trust(...)`, ship a release, then sign with the new secret key. `ROUGE_UPDATE_SECRET_KEY` may hold several private keys one after another; the manifest carries a signature from each.
+
+Set these GitHub variables, per environment if you like, to change what a publish offers. Each is optional.
+
+| Variable | Effect |
+| --- | --- |
+| `ROUGE_UPDATE_NOTES` | Release notes shown with the update. |
+| `ROUGE_UPDATE_ROLLOUT` | Fraction from 0 to 1 of installs that see the update. The fraction is signed into the manifest when the release is published. |
+| `ROUGE_UPDATE_MINIMUM_VERSION` | Installs older than this version must update, whatever the rollout. |
+
+The update is the download each release already publishes: the disk image on macOS and the `.tar.gz` on Linux. Updates cannot yet be combined with `.release_with_dist(...)`.
+
+Phones update through their stores. With `Updates` set, the Android project adds Google Play's in-app update library so the app can start Play's update flow.
+
 ## Run on the iOS Simulator
 
 Apps with `.ios(...)` get a `mise run ios-sim` task after Framer synthesis. Install [Mise](https://mise.jdx.dev) and run `mise trust` from your app’s checkout to use the task. Use an Apple Silicon Mac with full Xcode selected and a compatible iOS simulator runtime installed in Xcode.

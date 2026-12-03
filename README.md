@@ -128,6 +128,35 @@ let todos = persisted("todos", keyed_list(|todo: &Todo| todo.id));
 let remaining = memo(move || todos.with_values(|all| all.iter().filter(|t| !t.done).count()));
 ```
 
+### Update the app
+
+Turn on the `updater` feature:
+
+```toml
+rouge = { version = "0.1", features = ["updater"] }
+```
+
+Updates are off until a window calls `provide_updater`. `updates!()` reads the feed and public keys that `cargo rouge build` builds into packaged desktop apps, so development builds do not update. For a custom publisher, use `Updates::new(app_id, version).feed(url, channel, keys)`; the signed app ID and channel must match.
+
+```rust
+App::new().window(WindowOptions::default(), || {
+    provide_updater(updates!());
+    my_app()
+})
+```
+
+The updater checks when the app starts and every six hours; use `check_every` or `manual_checks` to change that, and `download_automatically` to download without asking. Read `status()` to show progress, call `install()` when an update is `Available`, and `relaunch()` once it is `Ready`. A ready update is also installed when the app quits.
+
+```rust
+let updater = use_updater().expect("the root view provides the updater");
+show(
+    move || matches!(updater.status().get(), UpdateStatus::Ready(_)),
+    move || button("Restart to update").on_click(move || updater.relaunch()),
+)
+```
+
+Desktop apps replace themselves in place; copies that cannot, such as Flatpak and Snap installs, report the update with `installable: false`. iOS apps open their App Store page and Android apps use Google Play's in-app updates. See `rouge-update` for how installs work and `rouge-framer` for publishing updates.
+
 ### Test a view
 
 `component_test()` makes a `TestUi` with the bundled fonts. It does not open a window.
