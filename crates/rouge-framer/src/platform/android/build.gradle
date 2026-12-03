@@ -51,7 +51,7 @@ android {
 dependencies {
     implementation 'androidx.appcompat:appcompat:@@APPCOMPAT@@'
     implementation 'androidx.games:games-activity:@@GAMES_ACTIVITY@@'
-    implementation 'androidx.webkit:webkit:@@WEBKIT@@'
+    implementation 'androidx.webkit:webkit:@@WEBKIT@@'@@UPDATES@@
 }
 
 ['Debug', 'Release'].each { variant ->

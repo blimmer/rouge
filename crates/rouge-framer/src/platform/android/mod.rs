@@ -16,6 +16,7 @@ const SUPPORTED_SDK: u32 = 30;
 const GAMES_ACTIVITY: &str = "4.4.0";
 const APPCOMPAT: &str = "1.7.0";
 const WEBKIT: &str = "1.18.0";
+const APP_UPDATE: &str = "2.1.0";
 const PLAY_TARGET_SDK: u32 = 36;
 const COMPILE_SDK: u32 = 37;
 const SDK_COMMAND_LINE_TOOLS: &str = "16111833";
@@ -280,6 +281,14 @@ impl Platform for Android {
             .replace("@@GAMES_ACTIVITY@@", GAMES_ACTIVITY)
             .replace("@@APPCOMPAT@@", APPCOMPAT)
             .replace("@@WEBKIT@@", WEBKIT)
+            .replace(
+                "@@UPDATES@@",
+                &config.updates.as_ref().map_or(String::new(), |_| {
+                    format!(
+                        "\n    implementation 'com.google.android.play:app-update:{APP_UPDATE}'"
+                    )
+                }),
+            )
             .replace("@@LIBRARY@@", &quoted(library.map_or("", String::as_str)))
             .replace("@@PACKAGE@@", &package);
         vec![
@@ -306,7 +315,16 @@ impl Platform for Android {
                     "android/src/main/java/{}/RougeActivity.java",
                     config.id.replace('.', "/")
                 ),
-                include_str!("RougeActivity.java").replace("@@ID@@", &config.id),
+                include_str!("RougeActivity.java")
+                    .replace("@@ID@@", &config.id)
+                    .replace(
+                        "@@UPDATES@@",
+                        if config.updates.is_some() {
+                            include_str!("updates.java")
+                        } else {
+                            ""
+                        },
+                    ),
             ),
             (
                 "android/proguard-rules.pro".to_owned(),

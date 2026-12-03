@@ -44,4 +44,4 @@ public class RougeActivity extends GameActivity {
         bars.setAppearanceLightStatusBars(light);
         bars.setAppearanceLightNavigationBars(light);
     }
-}
+@@UPDATES@@}
