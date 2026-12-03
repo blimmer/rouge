@@ -12,6 +12,7 @@ pub(crate) struct App {
     pub(crate) package: String,
     pub(crate) target: String,
     pub(crate) version: Version,
+    pub(crate) repository: Option<String>,
     pub(crate) lock: PathBuf,
 }
 
@@ -91,6 +92,7 @@ impl App {
             package: package.name.to_string(),
             target: cargo_target.name.clone(),
             version,
+            repository: package.repository.clone(),
             lock: metadata.workspace_root.join("Cargo.lock").into(),
         })
     }

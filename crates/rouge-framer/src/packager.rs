@@ -1,5 +1,6 @@
 use crate::app::App;
 use crate::error::{Result, ensure, invalid};
+use crate::updates::Updates;
 use crate::{RougePublish, secrets};
 use clap::ValueEnum;
 use std::env;
@@ -71,6 +72,7 @@ pub(crate) struct Build {
     pub(crate) root: PathBuf,
     pub(crate) out: PathBuf,
     pub(crate) cargo_target: PathBuf,
+    pub(crate) updates: Option<Updates>,
 }
 
 impl Packager {
@@ -152,6 +154,7 @@ impl Packager {
                 out.join(target.to_string())
             },
             root,
+            updates: self.config.updates.clone(),
         })
     }
 }
@@ -159,6 +162,13 @@ impl Packager {
 impl Build {
     pub(crate) fn publishing(&self) -> bool {
         self.channel != Channel::Check
+    }
+
+    pub(crate) fn updating(&self) -> Option<&Updates> {
+        let desktop = matches!(self.target, Target::Linux | Target::Macos);
+        self.updates
+            .as_ref()
+            .filter(|_| desktop && self.publishing())
     }
 
     pub(crate) fn isolated<'a>(&self, command: Cmd<'a>) -> Cmd<'a> {
@@ -174,11 +184,18 @@ impl Build {
         } else {
             (None, "debug")
         };
-        self.isolated(cmd!(
+        let mut command = self.isolated(cmd!(
             sh,
             "cargo build --locked {profile...} --package {package} --bin {binary} --target {triple}"
-        ))
-        .run()?;
+        ));
+        if let Some(updates) = self.updating() {
+            command = command
+                .env("ROUGE_UPDATE_APP", &self.app.id)
+                .env("ROUGE_UPDATE_CHANNEL", self.channel.to_string())
+                .env("ROUGE_UPDATE_FEED", updates.feed(self)?)
+                .env("ROUGE_UPDATE_KEYS", updates.keys()?);
+        }
+        command.run()?;
         Ok(self.cargo_target.join(triple).join(dir))
     }
 

@@ -3,12 +3,16 @@
 use framer::{DiskFs, Mode, Project};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use rouge_framer::Macos;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use rouge_framer::Updates;
 use rouge_framer::{
     Action, Channel, GitHubPages, GitHubReleases, Linux, Packager, PlayInternal, PublishError,
     RougePublish, Target, TestFlight, Web,
 };
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use rouge_framer::{Device, Ios, Orientation};
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use rouge_update::{Artifact, Manifest, PublicKey, SecretKey};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use serde_json::{Value, json};
 use std::env;
@@ -212,6 +216,103 @@ fn desktop_stages_its_verified_download_for_dist() -> Result {
                 Err(PublishError::Invalid(message)) if message.contains("app-1.0.0")
             ));
         }
+        Ok(())
+    })
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn linux_publishes_a_signed_update_manifest_to_github() -> Result {
+    in_app("linux_publishes_a_signed_update_manifest_to_github", |sh| {
+        update_fixture(sh)?;
+        let key = update_key()?;
+        let config = RougePublish::new(APP_ID)
+            .linux(GitHubReleases)
+            .updates(Updates::github(key.to_string()));
+        let packager = Packager::new(config, ".");
+        packager.run(Action::Build, Target::Linux)?;
+        assert_eq!(baked_feed(sh)?, "none|none");
+
+        let release = packager.channel(Channel::Production);
+        release.run(Action::Build, Target::Linux)?;
+        sh.write_file("fail-upload", "")?;
+        assert!(release.run(Action::Publish, Target::Linux).is_err());
+        sh.remove_path("fail-upload")?;
+        let (baked, uploaded, manifest) = publish_update(sh, &release, "linux-production.json")?;
+        assert!(uploaded.contains("release\ndownload\napp-linux-v1.0.0"));
+        let releases = "https://github.com/example/app/releases/download";
+        assert_eq!(
+            baked,
+            format!("{releases}/app-updates/linux-production.json|{key}")
+        );
+        let feed = sh
+            .current_dir()
+            .join(".rouge/out/updates/linux-production.json");
+        for expected in [
+            format!("--\n{ARCHIVE}\n{ARCHIVE}.sha256\n"),
+            "release\nview\napp-updates\n".into(),
+            "release\ncreate\napp-updates\n".into(),
+            "--latest=false\n".into(),
+            format!(
+                "release\nupload\napp-updates\n{}\n--clobber\n",
+                feed.display()
+            ),
+        ] {
+            assert!(uploaded.contains(&expected), "{uploaded}");
+        }
+        let checksum = sh.read_file(format!("app-linux-v1.0.0/{ARCHIVE}.sha256"))?;
+        assert_eq!(manifest.version.to_string(), "1.0.0");
+        assert_eq!(manifest.rollout, Some(0.5));
+        assert_eq!(
+            manifest.artifacts.get("linux-x86_64"),
+            Some(&Artifact {
+                url: format!("{releases}/app-linux-v1.0.0/{ARCHIVE}"),
+                size: fs::metadata(format!("app-linux-v1.0.0/{ARCHIVE}"))?.len(),
+                sha256: checksum.split_whitespace().take(1).collect(),
+            })
+        );
+        sh.write_file(format!("app-linux-v1.0.0/{ARCHIVE}"), "corrupt")?;
+        assert!(release.run(Action::Publish, Target::Linux).is_err());
+        Ok(())
+    })
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn linux_lays_out_hosted_updates_for_upload() -> Result {
+    in_app("linux_lays_out_hosted_updates_for_upload", |sh| {
+        update_fixture(sh)?;
+        let other = SecretKey::generate()?.public_key().to_string();
+        let updates = Updates::hosted("https://updates.example.com/app", other)
+            .trust(update_key()?.to_string());
+        let config = RougePublish::new(APP_ID)
+            .linux(GitHubReleases)
+            .updates(updates);
+        let release = Packager::new(config, ".").channel(Channel::Preview);
+        assert!(matches!(
+            release.run(Action::Publish, Target::Linux),
+            Err(PublishError::Invalid(_))
+        ));
+
+        let (baked, uploaded, manifest) = publish_update(sh, &release, "linux-preview.json")?;
+        let (feed, keys) = baked.split_once('|').ok_or("missing feed")?;
+        assert_eq!(feed, "https://updates.example.com/app/linux-preview.json");
+        assert_eq!(keys.split(',').count(), 2);
+        assert!(!uploaded.contains("app-updates"), "{uploaded}");
+        let artifact = manifest
+            .artifacts
+            .get("linux-x86_64")
+            .ok_or("missing artifact")?;
+        assert_eq!(
+            artifact.url,
+            format!("artifacts/{}/{ARCHIVE}", artifact.sha256)
+        );
+        assert_eq!(manifest.app, APP_ID);
+        assert_eq!(manifest.channel, "preview");
+        assert_eq!(
+            fs::read(format!(".rouge/out/updates/{}", artifact.url))?,
+            fs::read(format!(".rouge/out/linux/{ARCHIVE}"))?
+        );
         Ok(())
     })
 }
@@ -610,6 +711,10 @@ fn in_app(test: &str, run: impl FnOnce(&Shell) -> Result) -> Result {
     let path = env::join_paths([bin].into_iter().chain(env::split_paths(
         &env::var_os("PATH").ok_or("missing PATH")?,
     )))?;
+    let (keys, passphrase) = (tempdir()?, "");
+    let key = keys.path().join("key");
+    cmd!(sh, "ssh-keygen -q -t ed25519 -N {passphrase} -f {key}").run()?;
+    let update_secret = sh.read_file(key)?;
     let exe = env::current_exe()?;
     let name = format!("packager_test::{test}");
     let output = cmd!(sh, "{exe} --exact {name} --nocapture")
@@ -627,6 +732,10 @@ fn in_app(test: &str, run: impl FnOnce(&Shell) -> Result) -> Result {
         .env("APPLE_CERTIFICATE_PASSWORD", "test")
         .env("ANDROID_UPLOAD_STORE_PASSWORD", "test")
         .env("GH_TOKEN", "test")
+        .env("ROUGE_UPDATE_SECRET_KEY", update_secret)
+        .env("ROUGE_UPDATE_ROLLOUT", "0.5")
+        .env("GITHUB_RUN_ID", "7")
+        .env("GITHUB_RUN_ATTEMPT", "1")
         .env("GITHUB_REF_TYPE", "tag")
         .env("GITHUB_REF_NAME", "app-v1.0.0")
         .read()?;
@@ -636,6 +745,71 @@ fn in_app(test: &str, run: impl FnOnce(&Shell) -> Result) -> Result {
     } else {
         Err(format!("{name} did not run in the fixture app").into())
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const ARCHIVE: &str = "app-1.0.0-linux-x86_64.tar.gz";
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn update_key() -> std::result::Result<PublicKey, Box<dyn Error>> {
+    Ok(env::var("ROUGE_UPDATE_SECRET_KEY")?
+        .parse::<SecretKey>()?
+        .public_key())
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn update_fixture(sh: &Shell) -> Result {
+    sh.write_file(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname='app'\nversion='1.0.0'\nedition='2024'\nrepository='https://github.com/example/app'\n[lib]\ncrate-type=['cdylib']\n",
+    )?;
+    sh.write_file(
+        "src/main.rs",
+        r#"fn main() { print!("{}|{}", option_env!("ROUGE_UPDATE_FEED").unwrap_or("none"), option_env!("ROUGE_UPDATE_KEYS").unwrap_or("none")); }"#,
+    )?;
+    cmd!(sh, "git init --quiet").run()?;
+    commit(sh)?;
+    tool(
+        sh,
+        "gh",
+        r#"printf '%s\n' "$@" >> "$ROUGE_TEST_APP/upload"
+root="$ROUGE_TEST_APP"
+case "$1 $2" in
+    'api '*) git rev-parse HEAD ;;
+    'release create')
+        dest="$root/$3"
+        mkdir "$dest" || exit 1
+        if [ "$3" = app-updates ]; then exit 1; fi
+        while [ "$1" != -- ]; do shift; done
+        shift
+        cp "$@" "$dest/" ;;
+    'release view') test -d "$root/$3" && echo "https://example.com/$3" ;;
+    'release download') cp "$root/$3/"* "$5/" ;;
+    'release upload') test ! -f "$root/fail-upload" ;;
+esac"#,
+    )
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn baked_feed(sh: &Shell) -> std::result::Result<String, Box<dyn Error>> {
+    let binary = sh
+        .current_dir()
+        .join("target/x86_64-unknown-linux-gnu/release/app");
+    Ok(cmd!(sh, "{binary}").read()?)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn publish_update(
+    sh: &Shell,
+    release: &Packager,
+    feed: &str,
+) -> std::result::Result<(String, String, Manifest), Box<dyn Error>> {
+    release.run(Action::Build, Target::Linux)?;
+    let baked = baked_feed(sh)?;
+    release.run(Action::Publish, Target::Linux)?;
+    let signed = fs::read(format!(".rouge/out/updates/{feed}"))?;
+    let manifest = Manifest::verify(&signed, &[update_key()?])?;
+    Ok((baked, sh.read_file("upload")?, manifest))
 }
 
 fn generate(sh: &Shell, app: RougePublish) -> Result {

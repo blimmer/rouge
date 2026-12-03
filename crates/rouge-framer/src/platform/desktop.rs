@@ -1,10 +1,13 @@
 use crate::error::{Result, ensure, invalid};
 use crate::packager::Build;
+use crate::secrets::UPDATE;
+use crate::updates::Updates;
 use crate::workflow::{self, Ci, PUBLISHING};
-use crate::{Channel, ICON_PATH, Target, app_id, icon_path};
+use crate::{Channel, ICON_PATH, RougePublish, Target, app_id, icon_path};
 use framer::github::{Job, Step};
 use serde_json::json;
 use std::env;
+use std::path::Path;
 use xshell::cmd;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,7 +23,12 @@ pub(crate) struct Desktop {
 }
 
 impl Desktop {
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self, config: &RougePublish) -> Result<(), String> {
+        if config.updates.is_some() && self.dist_tag.is_some() {
+            return Err(
+                "updates are not yet supported for downloads released with dist; remove .release_with_dist(...) or .updates(...)".into(),
+            );
+        }
         if let Some(id) = &self.id
             && !app_id(id)
         {
@@ -87,24 +95,41 @@ pub(crate) fn job(
     runner: &str,
     setup: impl IntoIterator<Item = Step>,
     secrets: &[&str],
+    updates: Option<&Updates>,
 ) -> Job {
     let build = workflow::rouge(&format!("Package {target}"), "build", target);
     let job = ci
         .job(target, runner, 60, workflow::checkout())
         .permission("contents", "write");
-    setup
+    let mut publish = workflow::rouge("Publish download", "publish", target)
+        .condition(PUBLISHING)
+        .env("GH_TOKEN", "${{ github.token }}");
+    if updates.is_some() {
+        publish = workflow::secrets(publish, &[UPDATE]);
+        for name in UPDATE_VARIABLES {
+            publish = publish.env(name, format!("${{{{ vars.{name} }}}}"));
+        }
+    }
+    let job = setup
         .into_iter()
         .fold(job, Job::step)
         .step(workflow::secrets(build, secrets))
         .step(workflow::inspect(target, "*"))
-        .step(
-            workflow::rouge("Publish download", "publish", target)
-                .condition(PUBLISHING)
-                .env("GH_TOKEN", "${{ github.token }}"),
-        )
+        .step(publish);
+    updates
+        .into_iter()
+        .flat_map(Updates::upload_steps)
+        .cloned()
+        .map(|step| step.condition(PUBLISHING))
+        .fold(job, Job::step)
 }
 
 const RECEIPT: &str = ".release.json";
+const UPDATE_VARIABLES: [&str; 3] = [
+    "ROUGE_UPDATE_NOTES",
+    "ROUGE_UPDATE_ROLLOUT",
+    "ROUGE_UPDATE_MINIMUM_VERSION",
+];
 const DIST: &str = "dist";
 
 fn receipt(build: &Build, head: &str, checksum: &str) -> String {
@@ -178,11 +203,18 @@ pub(crate) fn publish(build: &Build, package: &str) -> Result<()> {
     let checksums = format!("{package}.sha256");
     sh.write_file(&checksums, format!("{checksum}\n"))?;
     let (tag, flags) = own_tag(build)?;
-    let link = cmd!(
-        sh,
-        "gh release create {tag} --title {tag} --generate-notes --target {head} {flags...} -- {package} {checksums}"
-    )
-    .read()?;
+    let create = |asset: Option<&Path>| -> Result<String> {
+        Ok(cmd!(sh, "gh release create {tag} --title {tag} --generate-notes --target {head} {flags...} -- {package} {checksums} {asset...}").read()?)
+    };
+    let link = match build.updating() {
+        Some(updates) => {
+            let sha256 = checksum.split_whitespace().next().unwrap_or_default();
+            updates.publish(build, package, sha256, &tag, &head, |manifest| {
+                create(Some(manifest))
+            })?
+        }
+        None => create(None)?,
+    };
     build.summarize(&format!("[Download the {platform} app]({link})"))
 }
 

@@ -4,8 +4,9 @@ use framer::{DiskFs, Mode, Project};
 use rouge_framer::{
     Action, Android, AndroidToolchain, Channel, Device, GitHubPages, GitHubReleases, Ios, Linux,
     Macos, Orientation, Packager, PlayInternal, PublishError, RougePublish, Target, TestFlight,
-    Web,
+    Updates, Web,
 };
+use rouge_update::SecretKey;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Error;
@@ -552,6 +553,106 @@ fn generates_a_gradle_project_that_builds_the_rust_library()
     Ok(())
 }
 
+#[test]
+fn update_publishing_signs_manifests_in_desktop_jobs() -> Result<(), Box<dyn std::error::Error>> {
+    let key = public_key()?;
+    let fs = render_preset(
+        RougePublish::new(APP_ID)
+            .icon("assets/icon.png")
+            .desktop(GitHubReleases)
+            .updates(
+                Updates::hosted("https://updates.example.com/app/", key.clone()).upload(
+                    Step::run("aws s3 sync .rouge/out/updates s3://bucket/app")
+                        .name("Upload updates"),
+                ),
+            ),
+    )?;
+    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
+    for target in ["linux", "macos"] {
+        let job = workflow_job(workflow, target)?;
+        let (_, after) = job
+            .split_once("name: Publish download")
+            .ok_or_else(|| missing("publish step"))?;
+        for expected in [
+            "ROUGE_UPDATE_SECRET_KEY: ${{ secrets.ROUGE_UPDATE_SECRET_KEY }}",
+            "ROUGE_UPDATE_ROLLOUT: ${{ vars.ROUGE_UPDATE_ROLLOUT }}",
+            "ROUGE_UPDATE_NOTES: ${{ vars.ROUGE_UPDATE_NOTES }}",
+            "ROUGE_UPDATE_MINIMUM_VERSION: ${{ vars.ROUGE_UPDATE_MINIMUM_VERSION }}",
+            "name: Upload updates",
+            "aws s3 sync .rouge/out/updates s3://bucket/app",
+        ] {
+            assert!(after.contains(expected), "missing {expected} in {job}");
+        }
+        let (build, _) = job
+            .split_once("name: Publish download")
+            .ok_or_else(|| missing("publish step"))?;
+        assert!(!build.contains("ROUGE_UPDATE_SECRET_KEY"));
+    }
+    let plain = render_preset(all_targets())?;
+    let plain = plain.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
+    assert!(!plain.contains("ROUGE_UPDATE"));
+    Ok(())
+}
+
+#[test]
+fn rejects_update_settings_rouge_cannot_publish() -> Result<(), Box<dyn std::error::Error>> {
+    let key = public_key()?;
+    let linux = |updates| {
+        RougePublish::new(APP_ID)
+            .linux(GitHubReleases)
+            .updates(updates)
+    };
+    for bad in [
+        linux(Updates::github("not a key")),
+        linux(Updates::github(key.clone()).trust("-----BEGIN OPENSSH PRIVATE KEY-----")),
+        linux(Updates::hosted("http://updates.example.com", key.clone())),
+        linux(Updates::github(key.clone()).upload(Step::run("true"))),
+        RougePublish::new(APP_ID)
+            .macos(Macos::new(GitHubReleases).release_with_dist("app-v"))
+            .updates(Updates::github(key.clone())),
+    ] {
+        assert!(matches!(
+            render_preset(bad),
+            Err(framer::FramerError::Invalid { .. })
+        ));
+    }
+    render_preset(linux(Updates::github(key).trust(public_key()?)).macos(GitHubReleases))?;
+    Ok(())
+}
+
+#[test]
+fn android_checks_play_for_updates_only_when_enabled() -> Result<(), Box<dyn std::error::Error>> {
+    let activity = "android/src/main/java/com/example/app/RougeActivity.java";
+    let enabled = render_preset(
+        RougePublish::new(APP_ID)
+            .android(PlayInternal)
+            .updates(Updates::github(public_key()?)),
+    )?;
+    let gradle = enabled
+        .get("android/build.gradle")
+        .ok_or_else(|| missing("android/build.gradle"))?;
+    assert!(gradle.contains("implementation 'com.google.android.play:app-update:2.1.0'"));
+    let java = enabled.get(activity).ok_or_else(|| missing(activity))?;
+    for method in [
+        "public int rougeCheckForUpdate()",
+        "public int rougeUpdateState()",
+        "public int rougeStartUpdate()",
+    ] {
+        assert!(java.contains(method), "missing {method}");
+    }
+    assert!(!java.contains("@@"));
+    let disabled = render_preset(RougePublish::new(APP_ID).android(PlayInternal))?;
+    let gradle = disabled
+        .get("android/build.gradle")
+        .ok_or_else(|| missing("android/build.gradle"))?;
+    assert!(!gradle.contains("app-update"));
+    assert!(!gradle.contains("@@"));
+    let java = disabled.get(activity).ok_or_else(|| missing(activity))?;
+    assert!(!java.contains("rougeStartUpdate"));
+    assert!(!java.contains("@@"));
+    Ok(())
+}
+
 const APP_ID: &str = "com.example.app";
 const WORKFLOW: &str = ".github/workflows/rouge-publish.yml";
 const DIST_WORKFLOW: &str = ".github/workflows/rouge-macos-dist.yml";
@@ -580,4 +681,8 @@ fn workflow_job<'a>(workflow: &'a str, id: &str) -> Result<&'a str, Error> {
         .map(str::len)
         .sum();
     Ok(&job[..len])
+}
+
+fn public_key() -> Result<String, Box<dyn std::error::Error>> {
+    Ok(SecretKey::generate()?.public_key().to_string())
 }

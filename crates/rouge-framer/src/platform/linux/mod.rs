@@ -58,8 +58,16 @@ impl Platform for Linux {
         Some(&self.desktop)
     }
 
-    fn job(&self, _config: &RougePublish) -> Job {
-        desktop::job(self.target(), &self.ci, RUNNER, [self.install()], &[])
+    fn job(&self, config: &RougePublish) -> Job {
+        let updates = config.updates.as_ref();
+        desktop::job(
+            self.target(),
+            &self.ci,
+            RUNNER,
+            [self.install()],
+            &[],
+            updates,
+        )
     }
 
     fn dist_job(&self) -> Option<Job> {
@@ -69,8 +77,8 @@ impl Platform for Linux {
             .map(|_| desktop::dist_job(self.target(), &self.ci, RUNNER, [self.install()], &[]))
     }
 
-    fn validate(&self, _config: &RougePublish) -> Result<(), String> {
-        self.desktop.validate()?;
+    fn validate(&self, config: &RougePublish) -> Result<(), String> {
+        self.desktop.validate(config)?;
         let named = |package: &&String| {
             !package.is_empty()
                 && package

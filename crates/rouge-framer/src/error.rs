@@ -2,6 +2,7 @@ use base64::DecodeError;
 use cargo_metadata::Error as MetadataError;
 use framer::FramerError;
 use plist::Error as PlistError;
+use rouge_update::UpdateError;
 use std::io;
 use thiserror::Error;
 use xshell::Error as ShellError;
@@ -25,6 +26,9 @@ pub enum PublishError {
 
     #[error(transparent)]
     Plist(#[from] PlistError),
+
+    #[error(transparent)]
+    Update(#[from] UpdateError),
 
     #[error("{name} is not valid base64: {source}")]
     Base64 { name: String, source: DecodeError },

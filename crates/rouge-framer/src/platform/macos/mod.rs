@@ -71,13 +71,14 @@ impl Platform for Macos {
         Some(&self.desktop)
     }
 
-    fn job(&self, _config: &RougePublish) -> Job {
+    fn job(&self, config: &RougePublish) -> Job {
         desktop::job(
             self.target(),
             &self.ci,
             RUNNER,
             self.signing_setup().map(|step| step.condition(PUBLISHING)),
             APPLE,
+            config.updates.as_ref(),
         )
     }
 
@@ -87,9 +88,9 @@ impl Platform for Macos {
         })
     }
 
-    fn validate(&self, _config: &RougePublish) -> Result<(), String> {
+    fn validate(&self, config: &RougePublish) -> Result<(), String> {
         self.bundle.toolchain.validate()?;
-        self.desktop.validate()?;
+        self.desktop.validate(config)?;
         match &self.minimum_os {
             Some(version) if os_version(version).is_none() => Err(format!(
                 "`{version}` is not a macOS version; use one such as 13.0"

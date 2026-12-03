@@ -5,6 +5,7 @@ mod error;
 mod packager;
 mod platform;
 mod secrets;
+mod updates;
 mod workflow;
 
 use clap::{Parser, value_parser};
@@ -20,6 +21,7 @@ pub use platform::{
 use std::env;
 use std::path::{Component as PathComponent, Path, PathBuf};
 use std::process::ExitCode;
+pub use updates::Updates;
 
 const ALIAS: &str = "run --quiet --locked --manifest-path .framer/Cargo.toml --";
 
@@ -89,6 +91,7 @@ pub struct RougePublish {
     macos: Option<Macos>,
     ios: Option<Ios>,
     android: Option<Android>,
+    updates: Option<Updates>,
 }
 
 impl RougePublish {
@@ -105,6 +108,7 @@ impl RougePublish {
             macos: None,
             ios: None,
             android: None,
+            updates: None,
         }
     }
 
@@ -162,6 +166,11 @@ impl RougePublish {
         self
     }
 
+    pub fn updates(mut self, updates: Updates) -> Self {
+        self.updates = Some(updates);
+        self
+    }
+
     fn platforms(&self) -> impl Iterator<Item = &dyn Platform> {
         let platforms: [Option<&dyn Platform>; 5] = [
             self.web.as_ref().map(|platform| platform as _),
@@ -203,6 +212,9 @@ impl RougePublish {
             && !icon_path(path)
         {
             return Err(invalid(ICON_PATH));
+        }
+        if let Some(updates) = &self.updates {
+            updates.validate().map_err(|message| invalid(&message))?;
         }
         self.platforms()
             .try_for_each(|platform| platform.validate(self))

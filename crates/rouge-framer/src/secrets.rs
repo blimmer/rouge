@@ -28,12 +28,13 @@ pub(crate) const ANDROID: &[&str] = &[
     "ANDROID_UPLOAD_KEY_PASSWORD",
 ];
 pub(crate) const PLAY_ACCOUNT: &str = "PLAY_SERVICE_ACCOUNT_JSON";
+pub(crate) const UPDATE: &str = "ROUGE_UPDATE_SECRET_KEY";
 
 pub(crate) fn all() -> impl Iterator<Item = &'static str> {
     APPLE
         .iter()
         .chain(ANDROID)
-        .chain([&IOS_PROFILE, &PLAY_ACCOUNT])
+        .chain([&IOS_PROFILE, &PLAY_ACCOUNT, &UPDATE])
         .copied()
         .chain(["GH_TOKEN", "GITHUB_TOKEN"])
 }
