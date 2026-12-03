@@ -25,6 +25,7 @@ use std::env::var;
 use std::mem::take;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 use tracing::trace_span;
 use tracing_chrome::FlushGuard;
@@ -37,6 +38,8 @@ use winit::event::{
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, SmolStr};
 use winit::window::{Icon, Window, WindowId};
+
+const SETTLE_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(crate) fn run(app: App) -> Result<(), AppError> {
     let bar = !app.menus.is_empty();
@@ -208,20 +211,65 @@ impl Runner {
         events.for_each(|event| deliver(&mut self.windows, &mut self.closing, event));
     }
 
-    fn settle(&mut self, window: LinkWindow, timeout: Duration) {
+    fn resized(&mut self, id: WindowId) {
+        self.pump();
+        let Some(state) = self
+            .windows
+            .iter_mut()
+            .find(|state| state.window.id() == id)
+        else {
+            return;
+        };
+        if state.occluded {
+            return state.window.request_redraw();
+        }
+        state.driver.borrow().hold();
+        state.step();
+        let window = state.driver.borrow().window();
+        self.settle(window);
+    }
+
+    fn settle(&mut self, window: LinkWindow) {
         let Some(compositor) = &mut self.compositor else {
             return;
         };
-        compositor.turn();
-        let deadline = Instant::now() + timeout;
-        while compositor.threaded()
-            && let Some(left) = deadline.checked_duration_since(Instant::now())
-            && let Ok(event) = compositor.events.recv_timeout(left)
-        {
+        let Some(index) = self
+            .windows
+            .iter()
+            .position(|state| state.driver.borrow().window() == window)
+        else {
+            return;
+        };
+        let deadline = Instant::now() + SETTLE_TIMEOUT;
+        let waiting = {
+            let driver = self.windows[index].driver.borrow();
+            driver.has_presented() && !driver.settled()
+        };
+        let mut settled = !waiting;
+        while !settled && let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let due = compositor.turn();
+            let event = if compositor.threaded() {
+                compositor.events.recv_timeout(left).ok()
+            } else {
+                compositor.events.try_recv().ok()
+            };
+            let Some(event) = event else {
+                match due.filter(|due| *due < deadline) {
+                    Some(due) => sleep(due.saturating_duration_since(Instant::now())),
+                    None => break,
+                }
+                continue;
+            };
             let presented = matches!(event, (id, CompositorEvent::Presented(_)) if id == window);
             deliver(&mut self.windows, &mut self.closing, event);
-            if presented {
-                break;
+            if !presented {
+                continue;
+            }
+            let state = &mut self.windows[index];
+            if state.driver.borrow().settled() {
+                settled = true;
+            } else {
+                state.step();
             }
         }
         self.pump();
@@ -336,6 +384,10 @@ impl ApplicationHandler<UserEvent> for Runner {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let resized = matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+        );
         let Some(state) = self
             .windows
             .iter_mut()
@@ -362,17 +414,9 @@ impl ApplicationHandler<UserEvent> for Runner {
                 }
             }
             event => {
-                let resized = matches!(
-                    event,
-                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
-                );
                 state.event(event);
-                if resized && !state.occluded {
-                    let (window, timeout) = {
-                        let driver = state.driver.borrow();
-                        (driver.window(), driver.interval() * 2)
-                    };
-                    self.settle(window, timeout);
+                if resized {
+                    self.resized(id);
                 }
             }
         }
@@ -522,14 +566,9 @@ impl WindowState {
     }
 
     fn resize(&mut self, physical: PhysicalSize<u32>, scale: f64) {
-        let resized = self
-            .driver
+        self.driver
             .borrow_mut()
             .resize((physical.width, physical.height), scale as f32);
-        if resized.is_some() && !self.occluded {
-            self.step();
-        }
-        self.window.request_redraw();
     }
 
     fn step(&mut self) {

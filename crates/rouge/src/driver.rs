@@ -95,6 +95,8 @@ pub(crate) struct Driver {
     pixels: (u32, u32),
     scale: f32,
     unsent: bool,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    shown: (u32, u32),
     max_texture: u32,
     frames: u64,
     exit_after_frames: Option<u64>,
@@ -162,6 +164,8 @@ impl Driver {
             pixels,
             scale,
             unsent: false,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            shown: (0, 0),
             max_texture: gpu.device.limits().max_texture_dimension_2d,
             frames: 0,
             exit_after_frames,
@@ -197,11 +201,6 @@ impl Driver {
         if self.config != before {
             self.send(Message::Configure(self.window, self.config));
         }
-    }
-
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    pub(crate) fn interval(&self) -> Duration {
-        self.config.interval
     }
 
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -277,6 +276,10 @@ impl Driver {
 
     pub(crate) fn handle(&mut self, event: CompositorEvent) {
         let presented = matches!(event, CompositorEvent::Presented(_));
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if let CompositorEvent::Presented(frame) = &event {
+            self.shown = frame.size;
+        }
         self.ui.handle(event);
         if !presented {
             return;
@@ -368,4 +371,21 @@ fn swapchain(
         }
     }
     Ok(config)
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+impl Driver {
+    pub(crate) fn hold(&self) {
+        if self.unsent {
+            self.send(Message::Resizing(self.window));
+        }
+    }
+
+    pub(crate) fn settled(&self) -> bool {
+        !self.unsent && self.shown == self.pixels
+    }
+
+    pub(crate) fn has_presented(&self) -> bool {
+        self.frames > 0
+    }
 }
