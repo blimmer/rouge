@@ -45,13 +45,28 @@ impl Platform for Ios {
 
     #[cfg(feature = "open-url")]
     fn open_url(url: &str) -> Result<(), IoError> {
-        open::that(url)
+        open_url_with_result(url, |_| {})
     }
 
     #[cfg(feature = "persist")]
     fn default_config_dir(name: &str) -> Option<PathBuf> {
         home_dir().map(|home| home.join("Library/Application Support").join(name))
     }
+}
+
+#[cfg(feature = "open-url")]
+#[allow(unsafe_code)]
+pub(crate) fn open_url_with_result(url: &str, completion: impl Fn(bool) + 'static) -> Result<(), IoError> {
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSDictionary, NSURL};
+    use objc2_ui_kit::UIApplication;
+
+    let main = MainThreadMarker::new().ok_or_else(|| IoError::other("open URLs on the main thread"))?;
+    let url = NSURL::URLWithString(&NSString::from_str(url)).ok_or_else(|| IoError::other("invalid URL"))?;
+    let done = RcBlock::new(move |opened: Bool| completion(opened.as_bool()));
+    unsafe { UIApplication::sharedApplication(main).openURL_options_completionHandler(&url, &NSDictionary::new(), Some(&done)); }
+    Ok(())
 }
 
 impl WinitPlatform for Ios {

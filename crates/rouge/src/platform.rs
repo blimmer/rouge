@@ -7,6 +7,8 @@ cfg_select! {
     target_os = "android" => {
         mod android;
         pub(crate) use android::Android as Current;
+        #[cfg(feature = "updater")]
+        pub(crate) use android::call_activity;
         pub use android::{AndroidApp, Error};
     }
     _ => {
@@ -195,3 +197,6 @@ fn menu_root(menus: Vec<Menu>, root: AnyView) -> AnyView {
         .child(div().flex_1().min_h(0.0).root_host().child(root))
         .into_any()
 }
+
+#[cfg(all(feature = "updater", target_os = "ios"))]
+pub(crate) use ios::open_url_with_result;

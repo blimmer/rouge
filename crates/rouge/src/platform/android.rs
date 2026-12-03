@@ -12,6 +12,8 @@ use jni::objects::{JObject, JString, JValue};
 use jni::refs::Global;
 use jni::sys::jobject;
 use jni::{Env, JavaVM, jni_sig, jni_str};
+#[cfg(feature = "updater")]
+use jni::{JValueOwned, strings::JNIStr};
 use rouge_core::{Appearance, Clipboard, PasteRequest};
 use rouge_render::Edges;
 #[cfg(feature = "open-url")]
@@ -338,5 +340,18 @@ fn java<T>(call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> JniResult<T>) -> Jni
     JavaVM::singleton()?.attach_current_thread(|env| {
         let activity = unsafe { env.as_cast_raw::<Global<JObject<'_>>>(&raw)? };
         call(env, &activity)
+    })
+}
+
+#[cfg(feature = "updater")]
+pub(crate) fn call_activity(method: &'static JNIStr) -> JniResult<i32> {
+    java(|env, activity| {
+        let result = env
+            .call_method(activity, method, jni_sig!("()I"), &[])
+            .and_then(JValueOwned::i);
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        result
     })
 }
