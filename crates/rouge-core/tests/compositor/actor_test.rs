@@ -408,6 +408,18 @@ fn a_hidden_window_acknowledges_a_resize_without_drawing_it() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_window_paces_its_next_frame_within_the_interval() -> TestResult {
+    let mut stage = sliding()?;
+    stage.frame(0.0);
+    let wake = stage.actor.next_wake(0.001);
+    assert!(
+        wake.is_some_and(|at| (0.001..0.01).contains(&at)),
+        "not {wake:?}"
+    );
+    Ok(())
+}
+
 fn stepping(keyframes: Keyframes) -> Result<Stage, Box<dyn Error>> {
     let mut stage = StageBuilder::default().child(square()).build()?;
     stage

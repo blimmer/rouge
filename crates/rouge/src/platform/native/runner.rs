@@ -154,10 +154,12 @@ impl Runner {
         };
         let title = options.title;
         let engine = web_engine(window.clone());
+        let monitor = monitor_interval(&window);
+        let interval = monitor.unwrap_or(Duration::from_secs_f64(1.0 / 60.0));
         let setup = Setup {
             pixels: (physical.width, physical.height),
             scale: window.scale_factor() as f32,
-            interval: refresh_interval(&window),
+            interval,
             epoch: compositor.epoch,
             appearance: Current::appearance(&window),
             input: if Current::MOBILE {
@@ -190,6 +192,7 @@ impl Runner {
             input,
             access,
             occluded: false,
+            known_interval: monitor.is_some(),
             wheel: Wheel::default(),
             touch: PrimaryTouch::default(),
             modifiers: Modifiers::NONE,
@@ -348,6 +351,9 @@ impl ApplicationHandler<UserEvent> for Runner {
                 self.windows.retain(|state| state.window.id() != id);
             }
             WindowEvent::RedrawRequested => {
+                if !state.known_interval {
+                    state.refresh_interval();
+                }
                 if !state.occluded {
                     state.step();
                 }
@@ -388,6 +394,7 @@ struct WindowState {
     input: <Current as WinitPlatform>::Input,
     access: Adapter,
     occluded: bool,
+    known_interval: bool,
     wheel: Wheel,
     touch: PrimaryTouch,
     modifiers: Modifiers,
@@ -506,10 +513,12 @@ impl WindowState {
     }
 
     fn refresh_interval(&mut self) {
-        let interval = refresh_interval(&self.window);
-        self.driver
-            .borrow_mut()
-            .configure(|config| config.interval = interval);
+        if let Some(interval) = monitor_interval(&self.window) {
+            self.known_interval = true;
+            self.driver
+                .borrow_mut()
+                .configure(|config| config.interval = interval);
+        }
     }
 
     fn resize(&mut self, physical: PhysicalSize<u32>, scale: f64) {
@@ -609,9 +618,7 @@ fn deliver(
     }
 }
 
-fn refresh_interval(window: &Window) -> Duration {
-    let millihertz = Current::refresh_millihertz(window)
-        .filter(|rate| *rate > 0)
-        .unwrap_or(60_000);
-    Duration::from_secs_f64(1000.0 / f64::from(millihertz))
+fn monitor_interval(window: &Window) -> Option<Duration> {
+    let millihertz = Current::refresh_millihertz(window).filter(|rate| *rate > 0)?;
+    Some(Duration::from_secs_f64(1000.0 / f64::from(millihertz)))
 }

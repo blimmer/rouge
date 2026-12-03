@@ -1,4 +1,5 @@
 use super::commit::Frame;
+use super::pacing::FramePacing;
 use super::{Commit, Compositor, CompositorEvent, SurfaceOp};
 use crate::timing::CompositeTiming;
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,10 +46,10 @@ struct Window {
     renderer: Renderer,
     target: Option<Target>,
     config: WindowConfig,
+    pacing: FramePacing,
     clear: Color,
     scale: f32,
     size: (u32, u32),
-    presented: Option<f64>,
     change: Option<f64>,
     owed: bool,
     surfaced: bool,
@@ -58,7 +59,7 @@ struct Window {
 impl Window {
     fn follow(&mut self) {
         let model = self.compositor.model();
-        self.change = model.next_change(self.presented.unwrap_or(model.time()));
+        self.change = model.next_change(self.pacing.presented().unwrap_or(model.time()));
     }
 
     fn shown(&self) -> bool {
@@ -74,13 +75,7 @@ impl Window {
         } else {
             self.change
         };
-        change.map(|at| at.max(self.due_at()))
-    }
-
-    fn due_at(&self) -> f64 {
-        self.presented.map_or(f64::NEG_INFINITY, |at| {
-            at + self.config.interval.as_secs_f64() * 0.75
-        })
+        change.map(|at| at.max(self.pacing.due_at()))
     }
 
     fn acknowledge(
@@ -181,10 +176,10 @@ impl CompositorActor {
                     renderer,
                     target: Some(target),
                     config,
+                    pacing: FramePacing::new(config.interval),
                     clear: Color::TRANSPARENT,
                     scale: 1.0,
                     size,
-                    presented: None,
                     change: None,
                     owed: false,
                     surfaced: false,
@@ -197,6 +192,7 @@ impl CompositorActor {
                 };
                 let hidden = window.config.visible && !config.visible;
                 window.config = config;
+                window.pacing.set_interval(config.interval);
                 if hidden {
                     self.events.extend(window.acknowledge(None));
                 }
@@ -221,7 +217,7 @@ impl CompositorActor {
                 };
                 window.target = Some(target);
                 window.fit(&self.gpu);
-                window.presented = None;
+                window.pacing.reset();
                 window.unshown = true;
                 window.follow();
             }
@@ -262,7 +258,7 @@ impl CompositorActor {
         if resized {
             (window.size, window.scale) = (size, scale);
             window.fit(&self.gpu);
-            window.presented = None;
+            window.pacing.reset();
             window.unshown = true;
         }
         window.owed = true;
@@ -353,7 +349,6 @@ impl CompositorActor {
         let Some(target) = window.target.as_mut() else {
             return;
         };
-        window.presented = Some(now);
         let started = Instant::now();
         let model = window.compositor.model();
         window.change = model.next_change(now);
@@ -394,6 +389,8 @@ impl CompositorActor {
             present = began.elapsed();
             window.unshown = false;
         }
+        let presented = now + (acquiring + present).as_secs_f64();
+        window.pacing.record(presented, encode);
         window.surfaced = false;
         self.stats = window.renderer.stats();
         trace!(target: "rouge::render", stats = ?self.stats, memory = ?window.renderer.memory());

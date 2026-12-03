@@ -3,6 +3,7 @@ mod commit;
 mod layers;
 mod link;
 mod model;
+mod pacing;
 #[cfg(not(target_arch = "wasm32"))]
 mod thread;
 
