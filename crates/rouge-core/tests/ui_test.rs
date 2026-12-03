@@ -12,8 +12,7 @@ use rouge_core::{
     window_size, zoom,
 };
 use rouge_reactive::{
-    Runtime, Signal, effect, provide_context, resource, signal, sleep, spawn, spawn_blocking,
-    use_context,
+    Runtime, Signal, effect, provide_context, resource, signal, spawn, spawn_blocking, use_context,
 };
 use std::time::{Duration, Instant};
 
@@ -881,15 +880,18 @@ fn pass_through_elements_let_pointer_events_reach_what_is_behind_them() {
 fn spawned_tasks_and_resources_update_the_ui_when_polled() -> TestResult {
     let _rt = Runtime::new().enter();
     let id = signal(1u32);
+    let (release, gate) = std::sync::mpsc::channel::<()>();
     let mut ui = TestUi::new(move || {
         let user = resource(
             move || id.get(),
             |id| async move { spawn_blocking(move || id * 10).await.unwrap_or(0) },
         );
         let width = signal(10.0f32);
+        let opened = spawn_blocking(move || gate.recv().is_ok());
         spawn(async move {
-            sleep(Duration::from_millis(1)).await;
-            width.set(60.0);
+            if opened.await.unwrap_or(false) {
+                width.set(60.0);
+            }
         });
         div()
             .size_full()
@@ -902,7 +904,8 @@ fn spawned_tasks_and_resources_update_the_ui_when_polled() -> TestResult {
             ui.bounds(1.0, 15.0).ok().map(|b| b.size.width),
         )
     };
-    assert_eq!(widths(&mut ui).1, Some(10.0), "nothing has resolved yet");
+    assert_eq!(widths(&mut ui).1, Some(10.0), "the task waits for the gate");
+    release.send(())?;
     ui.wait_until(|ui| widths(ui) == (Some(10.0), Some(60.0)));
     assert_eq!(
         widths(&mut ui),
