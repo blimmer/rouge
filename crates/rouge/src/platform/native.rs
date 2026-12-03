@@ -12,10 +12,12 @@ use rouge_core::{
     Appearance, Clipboard, Cursor, Key, Menu, Modifiers, PointerButton, ResizeEdge,
     TouchPhase as UiTouchPhase, Ui, WindowCommand,
 };
-use rouge_render::{Edges, Point, Size};
+use rouge_render::{Edges, Point, Presenter, Size};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
+use wgpu::Surface;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{KeyEvent, MouseButton, MouseScrollDelta, TouchPhase};
 use winit::event_loop::EventLoopProxy;
@@ -61,8 +63,18 @@ impl Input for WinitInput {
     }
 }
 
+pub(crate) type Handed = ((u32, u32), Box<dyn FnOnce(bool) + Send>);
+
 pub(crate) trait WinitPlatform: Platform + Sized {
     type Input: Input;
+
+    fn presenter(
+        _surface: &Surface<'static>,
+        _frames: Sender<Handed>,
+        _sync: bool,
+    ) -> Option<Box<dyn Presenter>> {
+        None
+    }
 
     fn new(menus: &[Menu], waker: &EventLoopProxy<UserEvent>) -> Result<Self, AppError>;
 

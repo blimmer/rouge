@@ -94,6 +94,11 @@ objc2 = "0.6.3"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData"] }
 
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColor"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSNull", "NSString"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-graphics", "CALayer", "CAMetalLayer", "CATransaction"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 rouge = { path = ".", features = ["persist", "webview"] }
 tempfile.workspace = true

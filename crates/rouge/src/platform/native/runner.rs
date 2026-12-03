@@ -1,6 +1,6 @@
 use super::{
-    Input, UserEvent, Wheel, WheelGesture, WinitPlatform, appearance, cursor_icon, logical_point,
-    modifiers, named_key, pointer_button, touch_phase, window_command,
+    Handed, Input, UserEvent, Wheel, WheelGesture, WinitPlatform, appearance, cursor_icon,
+    logical_point, modifiers, named_key, pointer_button, touch_phase, window_command,
 };
 use crate::app::{App, AppError, RootFn, WindowOptions};
 use crate::changes::Tracked;
@@ -18,18 +18,19 @@ use rouge_core::{
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
 use rouge_reactive::set_tokio;
-use rouge_render::{Gpu, Handoff, Point, Presenter, Presenting, Target, TargetFrame, Warmup};
+use rouge_render::{Gpu, Handoff, Point, Presenter, Presenting, TargetFrame, Warmup};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::env::var;
 use std::mem::take;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use tracing::trace_span;
+use tracing::{trace, trace_span};
 use tracing_chrome::FlushGuard;
-use wgpu::{Instance, InstanceDescriptor};
+use wgpu::{Instance, InstanceDescriptor, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{
@@ -139,6 +140,8 @@ impl Runner {
         };
         let connecting = connect(&mut self.gpu, instance, window.clone(), &self.warmup);
         let (gpu, surface) = block_on(connecting)?;
+        let (handed, frames) = channel();
+        let inner = Current::presenter(&surface, handed, self.profile.resize_sync);
         let waker = self.waker.clone();
         let wake = move || {
             let _ = waker.send_event(None);
@@ -185,7 +188,11 @@ impl Runner {
             Current::clipboard(),
             move || window_root(title, bar, chrome, root, engine),
         )?;
-        driver.attach(present_target(compositor, target, &window));
+        let presenter = HostPresenter {
+            notify: (!compositor.threaded()).then(|| window.clone()),
+            inner,
+        };
+        driver.attach(target.with_presenter(presenter));
         let driver = Rc::new(RefCell::new(driver));
         let input = <Current as WinitPlatform>::Input::attach(&window, &driver, &self.waker);
         self.windows.push(WindowState {
@@ -199,6 +206,7 @@ impl Runner {
             wheel: Wheel::default(),
             touch: PrimaryTouch::default(),
             modifiers: Modifiers::NONE,
+            frames,
         });
         if let Some(state) = self.windows.last_mut() {
             state.sync_environment();
@@ -206,13 +214,17 @@ impl Runner {
         Ok(())
     }
 
-    fn pump(&mut self) {
+    fn pump(&mut self, in_transaction: bool) -> bool {
         let events = self.compositor.iter().flat_map(|c| c.events.try_iter());
-        events.for_each(|event| deliver(&mut self.windows, &mut self.closing, event));
+        let mut applied = false;
+        for event in events {
+            applied |= deliver(&mut self.windows, &mut self.closing, event, in_transaction);
+        }
+        applied
     }
 
     fn resized(&mut self, id: WindowId) {
-        self.pump();
+        self.pump(true);
         let Some(state) = self
             .windows
             .iter_mut()
@@ -261,7 +273,7 @@ impl Runner {
                 continue;
             };
             let presented = matches!(event, (id, CompositorEvent::Presented(_)) if id == window);
-            deliver(&mut self.windows, &mut self.closing, event);
+            deliver(&mut self.windows, &mut self.closing, event, true);
             if !presented {
                 continue;
             }
@@ -272,7 +284,7 @@ impl Runner {
                 state.step();
             }
         }
-        self.pump();
+        self.pump(true);
     }
 
     fn process_window_commands(&mut self, event_loop: &ActiveEventLoop, only: Option<WindowId>) {
@@ -345,7 +357,9 @@ impl ApplicationHandler<UserEvent> for Runner {
             state.sync_environment();
         }
         let mut deadline = self.compositor.as_mut().and_then(Compositing::turn);
-        self.pump();
+        if self.pump(false) {
+            deadline = self.compositor.as_mut().and_then(Compositing::turn);
+        }
         let now = Instant::now();
         for state in self.windows.iter_mut().filter(|state| !state.occluded) {
             let due = state.driver.borrow_mut().frame_due(now);
@@ -442,6 +456,7 @@ struct WindowState {
     wheel: Wheel,
     touch: PrimaryTouch,
     modifiers: Modifiers,
+    frames: Receiver<Handed>,
 }
 
 impl WindowState {
@@ -576,6 +591,29 @@ impl WindowState {
         self.publish(update);
     }
 
+    fn apply(&mut self, in_transaction: bool) -> bool {
+        let timing = if in_transaction {
+            "transaction"
+        } else {
+            "outside"
+        };
+        let driver = self.driver.borrow();
+        let mut applied = false;
+        for (size, apply) in self.frames.try_iter() {
+            let outcome = if driver.superseded(size) {
+                drop(apply);
+                "dropped"
+            } else {
+                apply(in_transaction);
+                timing
+            };
+            trace!(target: "rouge::resize", window = ?driver.window(), ?size, outcome, "geometry frame");
+            driver.applied();
+            applied = true;
+        }
+        applied
+    }
+
     fn publish(&mut self, update: Option<TreeUpdate>) {
         if let Some(update) = update {
             self.access.update_if_active(|| update);
@@ -630,44 +668,55 @@ impl WindowState {
 }
 
 struct HostPresenter {
-    notify: Arc<Window>,
+    notify: Option<Arc<Window>>,
+    inner: Option<Box<dyn Presenter>>,
 }
 
 impl Presenter for HostPresenter {
-    fn present(&mut self, gpu: &Gpu, frame: TargetFrame, _presenting: Presenting) -> Handoff {
-        self.notify.pre_present_notify();
+    fn acquiring(&mut self, surface: &Surface<'static>, frame: Presenting) {
+        if let Some(inner) = &mut self.inner {
+            inner.acquiring(surface, frame);
+        }
+    }
+
+    fn present(&mut self, gpu: &Gpu, frame: TargetFrame, presenting: Presenting) -> Handoff {
+        if let Some(window) = &self.notify {
+            window.pre_present_notify();
+        }
+        if let Some(inner) = &mut self.inner {
+            return inner.present(gpu, frame, presenting);
+        }
         frame.present(gpu);
         Handoff::Shown
     }
-}
-
-fn present_target(compositor: &Compositing, target: Target, window: &Arc<Window>) -> Target {
-    if compositor.threaded() {
-        return target;
-    }
-    target.with_presenter(HostPresenter {
-        notify: window.clone(),
-    })
 }
 
 fn deliver(
     windows: &mut [WindowState],
     closing: &mut Vec<(LinkWindow, Arc<Window>)>,
     (id, event): (LinkWindow, CompositorEvent),
-) {
+    in_transaction: bool,
+) -> bool {
     if event == CompositorEvent::Closed {
-        return closing.retain(|(window, _)| *window != id);
+        closing.retain(|(window, _)| *window != id);
+        return false;
     }
-    if let Some(state) = windows
+    let Some(state) = windows
         .iter_mut()
         .find(|state| state.driver.borrow().window() == id)
-    {
-        let mut driver = state.driver.borrow_mut();
-        driver.handle(event);
-        if driver.frame_due(Instant::now()).is_some() {
-            state.window.request_redraw();
-        }
+    else {
+        return false;
+    };
+    let handed = matches!(
+        event,
+        CompositorEvent::Presented(_) | CompositorEvent::Handed
+    );
+    state.driver.borrow_mut().handle(event);
+    let applied = handed && state.apply(in_transaction);
+    if (state.driver.borrow_mut().frame_due(Instant::now())).is_some() {
+        state.window.request_redraw();
     }
+    applied
 }
 
 fn monitor_interval(window: &Window) -> Option<Duration> {

@@ -24,6 +24,8 @@ pub(crate) struct ProfileSettings {
     pub(crate) trace: Option<String>,
     pub(crate) present_mode: Option<PresentMode>,
     pub(crate) exit_after_frames: Option<u64>,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(crate) resize_sync: bool,
 }
 
 impl ProfileSettings {
@@ -33,6 +35,8 @@ impl ProfileSettings {
             trace: setting("rouge_profile"),
             present_mode: setting("rouge_present_mode").and_then(|mode| present_mode(&mode)),
             exit_after_frames: setting("rouge_exit_after_frames").and_then(|n| n.parse().ok()),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            resize_sync: setting("rouge_resize_sync").is_none_or(|sync| sync != "off"),
         }
     }
 }

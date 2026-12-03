@@ -2,21 +2,24 @@
 mod text_input;
 
 use super::Platform;
-use super::native::{UserEvent, WinitPlatform, run};
+use super::apple::TransactionPresenter;
+use super::native::{Handed, UserEvent, WinitPlatform, run};
 use crate::app::{App, AppError};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIPasteboard, UITraitEnvironment, UIUserInterfaceStyle, UIView};
 use rouge_core::{Appearance, Clipboard, ClipboardMedia, Menu, PasteRequest, Ui};
-use rouge_render::Edges;
+use rouge_render::{Edges, Presenter};
 #[cfg(feature = "persist")]
 use std::env::home_dir;
 #[cfg(feature = "open-url")]
 use std::io::Error as IoError;
 #[cfg(feature = "persist")]
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 use thiserror::Error;
+use wgpu::Surface;
 use winit::dpi::PhysicalSize;
 use winit::event_loop::EventLoopProxy;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -53,6 +56,15 @@ impl Platform for Ios {
 
 impl WinitPlatform for Ios {
     type Input = text_input::TextInput;
+
+    fn presenter(
+        surface: &Surface<'static>,
+        frames: Sender<Handed>,
+        sync: bool,
+    ) -> Option<Box<dyn Presenter>> {
+        let presenter = TransactionPresenter::new(surface, frames, sync);
+        Some(Box::new(presenter))
+    }
 
     fn new(_menus: &[Menu], _waker: &EventLoopProxy<UserEvent>) -> Result<Self, AppError> {
         Ok(Ios)

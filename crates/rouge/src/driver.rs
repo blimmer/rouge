@@ -375,6 +375,10 @@ fn swapchain(
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 impl Driver {
+    pub(crate) fn applied(&self) {
+        self.send(Message::Applied(self.window));
+    }
+
     pub(crate) fn hold(&self) {
         if self.unsent {
             self.send(Message::Resizing(self.window));
@@ -383,6 +387,10 @@ impl Driver {
 
     pub(crate) fn settled(&self) -> bool {
         !self.unsent && self.shown == self.pixels
+    }
+
+    pub(crate) fn superseded(&self, size: (u32, u32)) -> bool {
+        self.unsent || size != self.pixels
     }
 
     pub(crate) fn has_presented(&self) -> bool {

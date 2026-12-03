@@ -1,6 +1,7 @@
 use super::Platform;
+use super::apple::TransactionPresenter;
 use super::native::clipboard::DesktopClipboard;
-use super::native::{UserEvent, WinitInput, WinitPlatform, run};
+use super::native::{Handed, UserEvent, WinitInput, WinitPlatform, run};
 use crate::app::{App, AppError};
 use muda::accelerator::{Key as NativeKey, KeyAccelerator, Modifiers};
 use muda::{
@@ -10,6 +11,7 @@ use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSImage, NSView};
 use objc2_foundation::NSData;
 use rouge_core::{Chord, Clipboard, Key, Menu, MenuItem, Ui};
+use rouge_render::Presenter;
 use std::collections::HashMap;
 #[cfg(feature = "persist")]
 use std::env::home_dir;
@@ -17,8 +19,10 @@ use std::env::home_dir;
 use std::io::Error as IoError;
 #[cfg(feature = "persist")]
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 use thiserror::Error;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use wgpu::Surface;
 use winit::event::KeyEvent;
 use winit::event_loop::EventLoopProxy;
 use winit::keyboard::Key as WinitKey;
@@ -62,6 +66,15 @@ impl Platform for MacOs {
 
 impl WinitPlatform for MacOs {
     type Input = WinitInput;
+
+    fn presenter(
+        surface: &Surface<'static>,
+        frames: Sender<Handed>,
+        sync: bool,
+    ) -> Option<Box<dyn Presenter>> {
+        let presenter = TransactionPresenter::new(surface, frames, sync);
+        Some(Box::new(presenter))
+    }
 
     fn new(menus: &[Menu], waker: &EventLoopProxy<UserEvent>) -> Result<Self, AppError> {
         let menus = NativeMenus::new(menus.to_vec(), waker.clone()).map_err(Error::Menu)?;

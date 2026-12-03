@@ -16,6 +16,8 @@ cfg_select! {
             Wheel, WheelGesture, appearance, cursor_icon, logical_point, logical_size, modifiers,
             named_key, pointer_button, scroll_delta, touch_phase,
         };
+        #[cfg(any(target_os = "ios", target_os = "macos"))]
+        mod apple;
         cfg_select! {
             target_os = "ios" => {
                 mod ios;
