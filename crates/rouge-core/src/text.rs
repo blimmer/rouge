@@ -1,6 +1,9 @@
 pub(crate) mod access;
 
-use parley::fontique::{Blob, GenericFamily};
+use parley::fontique::{
+    Blob, Collection, CollectionOptions, FallbackKey, FamilyId, GenericFamily,
+    Script as FontiqueScript, SourceCache,
+};
 use parley::{
     Affinity, Alignment, AlignmentOptions, BoundingBox, Cluster, Cursor, FontContext, FontData,
     FontFamily, FontStyle, FontWeight, IndentOptions, Layout, LayoutContext, Line, LineHeight,
@@ -642,8 +645,86 @@ impl TextLayout {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Script([u8; 4]);
+
+impl Script {
+    pub const fn new(tag: [u8; 4]) -> Self {
+        Script(tag)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Font {
+    data: Cow<'static, [u8]>,
+    system_ui: bool,
+    emoji: bool,
+    scripts: Vec<Script>,
+}
+
+impl Font {
+    pub fn new(data: impl Into<Cow<'static, [u8]>>) -> Self {
+        Font {
+            data: data.into(),
+            system_ui: false,
+            emoji: false,
+            scripts: Vec::new(),
+        }
+    }
+
+    pub fn system_ui(mut self) -> Self {
+        self.system_ui = true;
+        self
+    }
+
+    pub fn emoji(mut self) -> Self {
+        self.emoji = true;
+        self
+    }
+
+    pub fn fallback_for(mut self, scripts: impl IntoIterator<Item = Script>) -> Self {
+        for script in scripts {
+            if !self.scripts.contains(&script) {
+                self.scripts.push(script);
+            }
+        }
+        self
+    }
+
+    fn key(&self) -> (u64, usize) {
+        let mut hasher = FxHasher::default();
+        self.data.hash(&mut hasher);
+        (hasher.finish(), self.data.len())
+    }
+}
+
+impl From<&'static [u8]> for Font {
+    fn from(data: &'static [u8]) -> Self {
+        Font::new(data)
+    }
+}
+
+impl<const N: usize> From<&'static [u8; N]> for Font {
+    fn from(data: &'static [u8; N]) -> Self {
+        Font::new(data.as_slice())
+    }
+}
+
+impl From<Vec<u8>> for Font {
+    fn from(data: Vec<u8>) -> Self {
+        Font::new(data)
+    }
+}
+
+impl From<Cow<'static, [u8]>> for Font {
+    fn from(data: Cow<'static, [u8]>) -> Self {
+        Font::new(data)
+    }
+}
+
 pub struct TextSystem {
     fonts: FontContext,
+    registered: FxHashMap<(u64, usize), Vec<FamilyId>>,
     layouts: LayoutContext<u16>,
     scaler: ScaleContext,
     cache: ShapeCache,
@@ -675,15 +756,7 @@ impl Sub for TextStats {
 
 impl Default for TextSystem {
     fn default() -> Self {
-        TextSystem {
-            fonts: FontContext::default(),
-            layouts: LayoutContext::default(),
-            scaler: ScaleContext::default(),
-            cache: ShapeCache::default(),
-            spaces: FxHashMap::default(),
-            plain: Rc::new([SpanStyle::default()]),
-            stats: TextStats::default(),
-        }
+        TextSystem::with_system_fonts(true)
     }
 }
 
@@ -692,29 +765,62 @@ impl TextSystem {
         TextSystem::default()
     }
 
+    pub fn with_system_fonts(system_fonts: bool) -> Self {
+        let options = CollectionOptions {
+            shared: false,
+            system_fonts,
+        };
+        TextSystem {
+            fonts: FontContext {
+                collection: Collection::new(options),
+                source_cache: SourceCache::default(),
+            },
+            registered: FxHashMap::default(),
+            layouts: LayoutContext::default(),
+            scaler: ScaleContext::default(),
+            cache: ShapeCache::default(),
+            spaces: FxHashMap::default(),
+            plain: Rc::new([SpanStyle::default()]),
+            stats: TextStats::default(),
+        }
+    }
+
     pub fn stats(&self) -> TextStats {
         self.stats
     }
 
-    pub fn add_font(&mut self, data: impl Into<Cow<'static, [u8]>>) -> Vec<String> {
+    pub fn add_font(&mut self, font: impl Into<Font>) -> Vec<String> {
+        let font = font.into();
         self.cache = ShapeCache::default();
         self.spaces.clear();
-        let blob = Blob::new(Arc::new(data.into()));
-        let families = self.fonts.collection.register_fonts(blob, None);
+        let key = font.key();
         let collection = &mut self.fonts.collection;
-        if collection
-            .generic_families(GenericFamily::SystemUi)
-            .next()
-            .is_none()
-        {
-            collection.set_generic_families(
-                GenericFamily::SystemUi,
-                families.first().map(|(id, _)| *id).into_iter(),
-            );
+        let families = self.registered.entry(key).or_insert_with(|| {
+            let blob = Blob::new(Arc::new(font.data.clone()));
+            let mut ids = Vec::new();
+            for (id, _) in collection.register_fonts(blob, None) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            ids
+        });
+        let roles = [
+            (font.system_ui, GenericFamily::SystemUi),
+            (font.emoji, GenericFamily::Emoji),
+        ];
+        for (_, generic) in roles.into_iter().filter(|(wanted, _)| *wanted) {
+            let missing = missing(families, collection.generic_families(generic));
+            collection.append_generic_families(generic, missing.into_iter());
+        }
+        for script in &font.scripts {
+            let key = FallbackKey::new(FontiqueScript::from_bytes(script.0), None);
+            let missing = missing(families, collection.fallback_families(key));
+            collection.append_fallbacks(key, missing.into_iter());
         }
         families
-            .into_iter()
-            .filter_map(|(id, _)| self.fonts.collection.family_name(id).map(str::to_owned))
+            .iter()
+            .filter_map(|id| collection.family_name(*id).map(str::to_owned))
             .collect()
     }
 
@@ -1178,4 +1284,13 @@ fn tab_stops(text: &str, tab_size: u8, mut space: impl FnMut(usize) -> f32) -> V
         }
     }
     stops
+}
+
+fn missing(families: &[FamilyId], present: impl Iterator<Item = FamilyId>) -> Vec<FamilyId> {
+    let present: Vec<_> = present.collect();
+    families
+        .iter()
+        .copied()
+        .filter(|id| !present.contains(id))
+        .collect()
 }

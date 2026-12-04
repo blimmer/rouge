@@ -1,6 +1,7 @@
 use crate::style::UiStyle;
-use rouge_core::PropFrom;
+use rouge_core::{Font, PropFrom};
 use std::borrow::Cow;
+use std::iter::once;
 
 pub const UI_FONT: &str = "Inter";
 pub const CODE_FONT: &str = "Lilex";
@@ -53,6 +54,7 @@ const FACES: [&[u8]; 8] = [
     include_bytes!("../assets/fonts/lilex/Lilex-BoldItalic.ttf"),
 ];
 
-pub fn bundled_fonts() -> impl Iterator<Item = &'static [u8]> {
-    FACES.into_iter()
+pub fn bundled_fonts() -> impl Iterator<Item = Font> {
+    let [inter, rest @ ..] = FACES;
+    once(Font::new(inter).system_ui()).chain(rest.map(Font::new))
 }

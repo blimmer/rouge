@@ -1,9 +1,10 @@
 use crate::platform::{Current, Error as PlatformError, Options, Platform};
 #[cfg(not(target_arch = "wasm32"))]
 use rouge_core::ThreadError;
-use rouge_core::{AnyView, Decorations, Menu, ShaderEffect, View, Warmup};
+use rouge_core::{AnyView, Decorations, Font, Menu, ShaderEffect, View, Warmup};
 use rouge_render::{GpuError, Size};
 use rouge_widgets::{bundled_effects, bundled_fonts};
+#[cfg(not(target_arch = "wasm32"))]
 use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
 use std::env::var_os;
@@ -114,7 +115,8 @@ pub struct App {
     pub(crate) menus: Vec<Menu>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) icon: Option<Cow<'static, [u8]>>,
-    pub(crate) fonts: Vec<Cow<'static, [u8]>>,
+    pub(crate) fonts: Vec<Font>,
+    pub(crate) system_fonts: bool,
     pub(crate) warmup: Warmup,
     #[cfg(feature = "tokio-rt")]
     pub(crate) tokio: Option<Handle>,
@@ -128,7 +130,8 @@ impl Default for App {
             menus: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             icon: None,
-            fonts: bundled_fonts().map(Cow::Borrowed).collect(),
+            fonts: bundled_fonts().collect(),
+            system_fonts: true,
             warmup: bundled_effects(Warmup::builtin()),
             #[cfg(feature = "tokio-rt")]
             tokio: None,
@@ -154,11 +157,13 @@ impl App {
         self
     }
 
-    pub fn fonts<T: Into<Cow<'static, [u8]>>>(
-        mut self,
-        fonts: impl IntoIterator<Item = T>,
-    ) -> Self {
+    pub fn fonts<T: Into<Font>>(mut self, fonts: impl IntoIterator<Item = T>) -> Self {
         self.fonts.extend(fonts.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn system_fonts(mut self, enabled: bool) -> Self {
+        self.system_fonts = enabled;
         self
     }
 

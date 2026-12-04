@@ -1,5 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 
+use rouge::core::text::TextSystem;
 use rouge::core::view;
 use rouge::core::{
     Appearance, Cursor, InputKind, Key, Point, Rect, Size, Styled, Ui, div, image, text,
@@ -45,12 +46,13 @@ fn cursors_map_to_css_cursor_names() {
 #[wasm_bindgen_test]
 fn bundled_font_shapes_on_the_first_ui_frame() {
     let _entered = Runtime::new().enter();
-    let font = include_bytes!("../fixtures/inter-subset.ttf");
+    let mut fonts = TextSystem::with_system_fonts(false);
+    fonts.add_font(include_bytes!("../fixtures/inter-subset.ttf"));
     let mut ui = Ui::with_input(
         Size::new(160.0, 40.0),
         InputKind::default(),
         Appearance::Light,
-        [font.as_slice()],
+        fonts,
         || view! { <text font="Inter">"Rouge"</text> },
     );
     assert!(ui.update());

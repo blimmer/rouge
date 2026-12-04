@@ -13,7 +13,7 @@ use crate::occlusion::Occlusions;
 use crate::outline::Outline;
 use crate::presentation::{InputKind, Presentation, Presented, WidthClass};
 use crate::style::Dirty;
-use crate::text::TextSystem;
+use crate::text::{Font, TextSystem};
 use crate::theme::Theme;
 use crate::timing::{FrameObservers, FrameTiming};
 use crate::tree::edit::EditOp;
@@ -30,10 +30,8 @@ use rouge_reactive::{
 use rouge_render::{Color, Edges, Point, Rect, Size};
 use rouge_theme::UiPalette;
 use std::any::{Any, TypeId};
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::iter::empty;
 use std::mem::take;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -220,24 +218,20 @@ impl Ui {
             size,
             InputKind::default(),
             Appearance::Light,
-            empty::<&'static [u8]>(),
+            TextSystem::new(),
             root,
         )
     }
 
-    pub fn with_input<T: View, U: Into<Cow<'static, [u8]>>>(
+    pub fn with_input<T: View>(
         size: Size,
         input: InputKind,
         appearance: Appearance,
-        fonts: impl IntoIterator<Item = U>,
+        mut text_system: TextSystem,
         root: impl FnOnce() -> T,
     ) -> Ui {
         let queue = Queue::default();
         let mut tree = Tree::new(size, queue.clone());
-        let mut text_system = TextSystem::new();
-        for font in fonts {
-            text_system.add_font(font);
-        }
         let scope = Scope::root();
         let viewport = size;
         let device_scale = scope.run(|| signal(1.0));
@@ -525,8 +519,8 @@ impl Ui {
         commands
     }
 
-    pub fn add_font(&mut self, data: impl Into<Cow<'static, [u8]>>) -> Vec<String> {
-        self.text_system.add_font(data)
+    pub fn add_font(&mut self, font: impl Into<Font>) -> Vec<String> {
+        self.text_system.add_font(font)
     }
 
     fn drag_scroll_at(&self, now: f64) -> Option<(LayerId, f32)> {

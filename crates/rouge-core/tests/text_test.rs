@@ -1,7 +1,7 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::text::{
-    GlyphImage, Granularity, Movement, SUBPIXEL_BUCKETS, SpanStyle, TextLayout, TextStyle,
-    TextSystem, TextWrap, WrapIndent, byte_offset, utf16_offset,
+    Font, GlyphImage, Granularity, Movement, SUBPIXEL_BUCKETS, Script, SpanStyle, TextLayout,
+    TextStyle, TextSystem, TextWrap, WrapIndent, byte_offset, utf16_offset,
 };
 use rouge_core::{
     Canvas, Color, ImageFormat, Point, Styled, TextAlign, TextRun, canvas, div, editable,
@@ -605,6 +605,43 @@ fn truncated() -> TextStyle {
     }
 }
 
+#[test]
+fn a_text_system_without_system_fonts_draws_only_the_fonts_it_was_given() {
+    let mut text = TextSystem::with_system_fonts(false);
+    assert_eq!(inked(&text.layout("Rouge", &style(16.0), None)), 0);
+    assert_eq!(text.add_font(INTER), ["Inter"]);
+    assert_eq!(inked(&text.layout("Rouge", &family("Inter"), None)), 5);
+    assert_eq!(
+        inked(&text.layout("Rouge", &style(16.0), None)),
+        0,
+        "registering a font does not make it the system-ui font"
+    );
+}
+
+#[test]
+fn a_system_ui_font_backs_the_default_family() {
+    let mut text = TextSystem::with_system_fonts(false);
+    text.add_font(Font::new(INTER).system_ui());
+    assert_eq!(inked(&text.layout("Rouge", &style(16.0), None)), 5);
+}
+
+#[test]
+fn a_script_fallback_fills_glyphs_the_requested_family_lacks() {
+    let mut text = TextSystem::with_system_fonts(false);
+    assert_eq!(inked(&text.layout("Rouge", &family("Missing"), None)), 0);
+    text.add_font(Font::new(INTER).fallback_for([Script::new(*b"Latn")]));
+    assert_eq!(inked(&text.layout("Rouge", &family("Missing"), None)), 5);
+}
+
+#[test]
+fn registering_a_font_again_keeps_its_families_and_adds_the_new_roles() {
+    let mut text = TextSystem::with_system_fonts(false);
+    let first = text.add_font(INTER);
+    let again = text.add_font(Font::new(INTER).system_ui());
+    assert_eq!(first, again);
+    assert_eq!(inked(&text.layout("Rouge", &style(16.0), None)), 5);
+}
+
 fn first_glyph_x(layout: &TextLayout) -> f32 {
     let xs = glyphs(layout).into_iter().map(|(_, x)| x);
     xs.fold(f32::INFINITY, f32::min)
@@ -696,4 +733,19 @@ fn paragraph(tint: Signal<Color>) -> Canvas {
     canvas(move |painter| painter.run(run(painter.size().width)))
         .w(140.0)
         .measure(move |measure, width| measure.text(&run(width)).max().y)
+}
+
+const INTER: &[u8] = include_bytes!("fixtures/inter-subset.ttf");
+
+fn inked(layout: &TextLayout) -> usize {
+    let mut inked = 0;
+    layout.for_each_glyph(|glyph| inked += usize::from(glyph.glyph_id != 0));
+    inked
+}
+
+fn family(name: &'static str) -> TextStyle {
+    TextStyle {
+        family: name.into(),
+        ..style(16.0)
+    }
 }

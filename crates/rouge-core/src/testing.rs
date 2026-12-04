@@ -9,6 +9,7 @@ use crate::inspect::{
 };
 use crate::outline::{Outline, OutlineNode};
 use crate::presentation::InputKind;
+use crate::text::{Font, TextSystem};
 use crate::theme::{Palette, Theme};
 use crate::tree::FrameStats;
 use crate::ui::{Ui, Wake};
@@ -21,7 +22,6 @@ use rouge_render::{
     Color, Command, Point, Rect, RenderMemory, RenderStats, Size, Surfaces, Target, Warmup,
 };
 use rouge_theme::UiPalette;
-use std::borrow::Cow;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::fs::{create_dir_all, write};
 use std::iter::from_fn;
@@ -64,7 +64,8 @@ pub struct TestUiBuilder {
     setup: Vec<Box<dyn FnOnce()>>,
     menus: Vec<Menu>,
     palette: Option<Palette>,
-    fonts: Vec<Cow<'static, [u8]>>,
+    fonts: Vec<Font>,
+    system_fonts: bool,
     size: Size,
     scale: f32,
     clear: Color,
@@ -81,6 +82,7 @@ impl Default for TestUiBuilder {
             menus: Vec::new(),
             palette: None,
             fonts: Vec::new(),
+            system_fonts: true,
             size: Size::new(200.0, 100.0),
             scale: 1.0,
             clear: Color::TRANSPARENT,
@@ -118,11 +120,13 @@ impl TestUiBuilder {
         self
     }
 
-    pub fn fonts<T: Into<Cow<'static, [u8]>>>(
-        mut self,
-        fonts: impl IntoIterator<Item = T>,
-    ) -> Self {
+    pub fn fonts<T: Into<Font>>(mut self, fonts: impl IntoIterator<Item = T>) -> Self {
         self.fonts.extend(fonts.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn system_fonts(mut self, enabled: bool) -> Self {
+        self.system_fonts = enabled;
         self
     }
 
@@ -158,7 +162,11 @@ impl TestUiBuilder {
     pub fn build_with<T: View, U>(self, root: impl FnOnce() -> (T, U)) -> (TestUi, U) {
         let mut extra = None;
         let (palette, input) = (self.palette, self.input);
-        let mut ui = Ui::with_input(self.size, input, self.appearance, self.fonts, || {
+        let mut text = TextSystem::with_system_fonts(self.system_fonts);
+        for font in self.fonts {
+            text.add_font(font);
+        }
+        let mut ui = Ui::with_input(self.size, input, self.appearance, text, || {
             if let Some(palette) = palette {
                 Theme::current().set(palette);
             }

@@ -3,13 +3,13 @@ use crate::platform::warn;
 use crate::profile::{Profile, ProfileSettings};
 use crate::proof::with_proof_mark;
 use rouge_core::access::TreeUpdate;
+use rouge_core::text::TextSystem;
 use rouge_core::{
-    AnyView, Appearance, Clipboard, CompositorActor, CompositorEvent, InputKind, Mailbox, Menu,
-    Message, Ui, Wake, WindowCommand, WindowConfig, WindowId,
+    AnyView, Appearance, Clipboard, CompositorActor, CompositorEvent, Font, InputKind, Mailbox,
+    Menu, Message, Ui, Wake, WindowCommand, WindowConfig, WindowId,
 };
 use rouge_reactive::take_stale_reads;
 use rouge_render::{Gpu, Point, Size, Surfaces, Target, Warmup};
-use std::borrow::Cow;
 use std::mem::take;
 use std::sync::mpsc::Sender;
 #[cfg(target_os = "android")]
@@ -50,7 +50,8 @@ pub(crate) struct Setup<'a> {
     pub(crate) appearance: Appearance,
     pub(crate) input: InputKind,
     pub(crate) menus: &'a [Menu],
-    pub(crate) fonts: &'a [Cow<'static, [u8]>],
+    pub(crate) fonts: &'a [Font],
+    pub(crate) system_fonts: bool,
     pub(crate) profile: &'a ProfileSettings,
 }
 
@@ -127,6 +128,7 @@ impl Driver {
             input,
             menus,
             fonts,
+            system_fonts,
             profile,
         } = setup;
         let proof = profile.proof;
@@ -141,7 +143,11 @@ impl Driver {
         let config = swapchain(gpu, &surface, (width, height), present_mode, None)?;
         let pixels = (config.width, config.height);
         let logical = Size::new(pixels.0 as f32 / scale, pixels.1 as f32 / scale);
-        let mut ui = Ui::with_input(logical, input, appearance, fonts.iter().cloned(), root);
+        let mut text = TextSystem::with_system_fonts(system_fonts);
+        for font in fonts {
+            text.add_font(font.clone());
+        }
+        let mut ui = Ui::with_input(logical, input, appearance, text, root);
         ui.set_epoch(epoch);
         ui.resize(pixels, scale);
         ui.set_clipboard(clipboard);

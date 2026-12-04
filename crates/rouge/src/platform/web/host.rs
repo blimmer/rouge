@@ -8,12 +8,11 @@ use crate::platform::{LINE_SCROLL, css_cursor, default_menus, web_engine, window
 use crate::profile::{ProfileSettings, subscribe};
 use js_sys::{Array, Error as JsError, Function, Reflect};
 use rouge_core::{
-    Appearance, EditAction, Events, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Point,
+    Appearance, EditAction, Events, Font, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Point,
     PointerButton, TouchPhase, Ui, WindowCommand, WindowId, mailbox,
 };
 use rouge_reactive::Runtime;
 use rouge_render::{Gpu, Warmup};
-use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::mem::{forget, replace, take};
 use std::rc::{Rc, Weak};
@@ -310,7 +309,7 @@ impl Host {
         menus: &[Menu],
         bar: bool,
         backends: Backends,
-        fonts: &[Cow<'static, [u8]>],
+        fonts: &[Font],
         warmup: &Warmup,
         settings: &ProfileSettings,
     ) -> Result<Rc<Host>, AppError> {
@@ -354,6 +353,7 @@ impl Host {
                 input: input_kind(&window),
                 menus,
                 fonts,
+                system_fonts: false,
                 profile: settings,
             };
             let (mut driver, target) = Driver::open(

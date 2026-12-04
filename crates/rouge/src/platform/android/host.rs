@@ -21,14 +21,13 @@ use raw_window_handle::{
 use rouge_core::access::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use rouge_core::text::{byte_offset, utf16_offset};
 use rouge_core::{
-    CompositorEvent, ContentType, EditTransaction, EnterKey, InputKind, Key, KeyEvent, Menu,
+    CompositorEvent, ContentType, EditTransaction, EnterKey, Font, InputKind, Key, KeyEvent, Menu,
     Modifiers, TouchPhase, WindowCommand, WindowId,
 };
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
 use rouge_reactive::set_tokio;
 use rouge_render::{Edges, Gpu, Point, Warmup};
-use std::borrow::Cow;
 use std::env::var;
 use std::mem::take;
 use std::ops::Range;
@@ -65,6 +64,7 @@ pub(super) fn run(app: App, android: AndroidApp) -> Result<Exit, AppError> {
         pending: app.windows.into_iter().next(),
         menus: default_menus(app.menus),
         fonts: app.fonts,
+        system_fonts: app.system_fonts,
         warmup: app.warmup,
         profile,
         window: None,
@@ -411,7 +411,8 @@ struct Host {
     compositor: Option<Compositing>,
     pending: Option<(WindowOptions, RootFn)>,
     menus: Vec<Menu>,
-    fonts: Vec<Cow<'static, [u8]>>,
+    fonts: Vec<Font>,
+    system_fonts: bool,
     warmup: Warmup,
     profile: ProfileSettings,
     window: Option<Window>,
@@ -504,6 +505,7 @@ impl Host {
             input: InputKind::Touch,
             menus: &self.menus,
             fonts: &self.fonts,
+            system_fonts: self.system_fonts,
             profile: &self.profile,
         };
         let title = options.title;

@@ -2,12 +2,11 @@ use crate::controls::Controls;
 use crate::error::StoriesError;
 use crate::frame::Frame;
 use crate::workbench::Workbench;
-use rouge::core::{AnyView, Palette, Size, UiPalette, View};
+use rouge::core::{AnyView, Font, Palette, Size, UiPalette, View};
 use rouge::persist::Storage;
 #[cfg(not(target_arch = "wasm32"))]
 use rouge::persist::app_storage;
 use rouge::{App, WindowOptions};
-use std::borrow::Cow;
 use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::env::{args, var_os};
@@ -36,7 +35,7 @@ impl Story {
 pub struct Stories {
     pub(crate) title: String,
     pub(crate) list: Vec<Story>,
-    pub(crate) fonts: Vec<Cow<'static, [u8]>>,
+    pub(crate) fonts: Vec<Font>,
     pub(crate) palettes: (Palette, Palette),
     pub(crate) wrap: Option<Wrap>,
     pub(crate) storage: Option<Rc<dyn Storage>>,
@@ -96,10 +95,7 @@ impl Stories {
         self
     }
 
-    pub fn fonts<T: Into<Cow<'static, [u8]>>>(
-        mut self,
-        fonts: impl IntoIterator<Item = T>,
-    ) -> Self {
+    pub fn fonts<T: Into<Font>>(mut self, fonts: impl IntoIterator<Item = T>) -> Self {
         self.fonts.extend(fonts.into_iter().map(Into::into));
         self
     }

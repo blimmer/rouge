@@ -12,7 +12,7 @@ use accesskit_winit::{Adapter, WindowEvent as AccessEvent};
 use pollster::block_on;
 use rouge_core::access::TreeUpdate;
 use rouge_core::{
-    CompositorEvent, Decorations, FileDropPhase, ImeEvent, InputKind, Key, KeyEvent, Menu,
+    CompositorEvent, Decorations, FileDropPhase, Font, ImeEvent, InputKind, Key, KeyEvent, Menu,
     Modifiers, WindowCommand, WindowId as LinkWindow,
 };
 use rouge_reactive::Runtime;
@@ -74,6 +74,7 @@ pub(crate) fn run(app: App) -> Result<(), AppError> {
         menus,
         bar,
         fonts: app.fonts,
+        system_fonts: app.system_fonts,
         warmup: app.warmup,
         profile,
         windows: Vec::new(),
@@ -100,7 +101,8 @@ struct Runner {
     window_icon: Option<Icon>,
     menus: Vec<Menu>,
     bar: bool,
-    fonts: Vec<Cow<'static, [u8]>>,
+    fonts: Vec<Font>,
+    system_fonts: bool,
     warmup: Warmup,
     profile: ProfileSettings,
     windows: Vec<WindowState>,
@@ -177,6 +179,7 @@ impl Runner {
             },
             menus: &self.menus,
             fonts: &self.fonts,
+            system_fonts: self.system_fonts,
             profile: &self.profile,
         };
         let id = LinkWindow(self.next_window);
