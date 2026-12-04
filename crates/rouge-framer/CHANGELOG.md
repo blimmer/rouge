@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/jcarver989/rouge/compare/rouge-framer-v0.9.1...rouge-framer-v0.10.0) - 2026-12-04
+
+### Added
+
+- *(rouge-framer)* Add Google Play in-app updates to Android projects
+- *(rouge-framer)* Publish signed updates for desktop apps
+
+### Other
+
+- Describe app updates
+
 ## [0.9.1](https://github.com/jcarver989/rouge/compare/rouge-framer-v0.9.0...rouge-framer-v0.9.1) - 2026-12-01
 
 ### Other

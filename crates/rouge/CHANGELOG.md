@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/jcarver989/rouge/compare/rouge-v0.9.1...rouge-v0.10.0) - 2026-12-04
+
+### Added
+
+- *(rouge)* Check the App Store and Google Play for updates
+- *(rouge)* Add an updater for desktop apps
+- *(rouge-render)* [**breaking**] Hand off resize frames through a presenter
+- *(rouge-core)* Pace frames using measured encode time
+- *(rouge)* Free render memory on memory warnings and in the background
+- *(rouge-core)* [**breaking**] Start in the system appearance and follow it with the root theme
+- [**breaking**] Build effect pipelines at startup and catch pipelines built mid-frame ([#37](https://github.com/jcarver989/rouge/pull/37))
+
+### Fixed
+
+- *(rouge)* Present Apple resize frames in the window transaction
+- *(rouge)* Wait for the matching frame during native resize
+- *(rouge-core)* [**breaking**] Commit window geometry with its layout
+- *(rouge-render)* [**breaking**] Evict the glyph atlas when it fills up and draw color emoji ([#35](https://github.com/jcarver989/rouge/pull/35))
+
+### Other
+
+- Describe app updates
+- *(rouge)* Check live resize frames on screen
+- *(rouge)* Drop per-example theme following now the root theme does it
+
 ## [0.9.1](https://github.com/jcarver989/rouge/compare/rouge-v0.9.0...rouge-v0.9.1) - 2026-12-01
 
 ### Other

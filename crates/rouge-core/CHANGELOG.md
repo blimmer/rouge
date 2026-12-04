@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.9.1...rouge-core-v0.10.0) - 2026-12-04
+
+### Added
+
+- *(rouge-render)* [**breaking**] Hand off resize frames through a presenter
+- *(rouge-core)* Pace frames using measured encode time
+- *(rouge-core)* [**breaking**] Wake the compositor to free expired caches and trim on request
+- *(rouge-core)* [**breaking**] Start in the system appearance and follow it with the root theme
+- [**breaking**] Build effect pipelines at startup and catch pipelines built mid-frame ([#37](https://github.com/jcarver989/rouge/pull/37))
+
+### Fixed
+
+- *(rouge-core)* [**breaking**] Commit window geometry with its layout
+- *(rouge-render)* [**breaking**] Evict the glyph atlas when it fills up and draw color emoji ([#35](https://github.com/jcarver989/rouge/pull/35))
+
+### Other
+
+- *(rouge-core)* Gate the spawned task instead of racing a 1ms sleep
+- Describe app updates
+
 ## [0.9.1](https://github.com/jcarver989/rouge/compare/rouge-core-v0.9.0...rouge-core-v0.9.1) - 2026-12-01
 
 ### Other

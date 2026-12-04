@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/jcarver989/rouge/compare/rouge-reactive-v0.9.1...rouge-reactive-v0.10.0) - 2026-12-04
+
+### Added
+
+- *(rouge-reactive)* Reconcile a keyed list with new values
+
+### Fixed
+
+- *(rouge-render)* [**breaking**] Evict the glyph atlas when it fills up and draw color emoji ([#35](https://github.com/jcarver989/rouge/pull/35))
+
+### Other
+
+- Describe app updates
+
 ## [0.9.1](https://github.com/jcarver989/rouge/compare/rouge-reactive-v0.9.0...rouge-reactive-v0.9.1) - 2026-12-01
 
 ### Other

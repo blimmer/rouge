@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/jcarver989/rouge/compare/rouge-widgets-v0.9.1...rouge-widgets-v0.10.0) - 2026-12-04
+
+### Added
+
+- [**breaking**] Build effect pipelines at startup and catch pipelines built mid-frame ([#37](https://github.com/jcarver989/rouge/pull/37))
+
+### Fixed
+
+- *(rouge-render)* [**breaking**] Evict the glyph atlas when it fills up and draw color emoji ([#35](https://github.com/jcarver989/rouge/pull/35))
+
+### Other
+
+- Describe app updates
+
 ## [0.9.1](https://github.com/jcarver989/rouge/compare/rouge-widgets-v0.9.0...rouge-widgets-v0.9.1) - 2026-12-01
 
 ### Other
