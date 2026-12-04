@@ -3,7 +3,7 @@
 use crate::common::TestResult;
 use rouge::core::testing::{TestUi, TestUiBuilder};
 use rouge::prelude::*;
-use rouge::widgets::bundled_fonts;
+use rouge::widgets::standalone_fonts;
 use rouge_bench::scenarios::{Case, row_table};
 
 #[test]
@@ -33,7 +33,8 @@ fn table_clicks_preserve_row_contents_and_key_order() -> TestResult {
     let mut ui = TestUiBuilder::default()
         .size(800.0, 1100.0)
         .scale(1.0)
-        .fonts(bundled_fonts())
+        .system_fonts(false)
+        .fonts(standalone_fonts())
         .build(|| row_table(12));
     ui.click_text("Create")?;
     let created = rows(&mut ui)?;

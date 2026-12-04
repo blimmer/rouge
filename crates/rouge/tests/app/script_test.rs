@@ -1,7 +1,11 @@
 use crate::shared::counter_view::counter;
 use rouge::core::testing::TestResult;
+#[cfg(feature = "emoji-font")]
+use rouge::core::{decode_image, text};
 use rouge::{App, AppError, WindowOptions};
 use std::assert_matches;
+#[cfg(feature = "emoji-font")]
+use std::fs::read;
 use tempfile::tempdir;
 
 #[test]
@@ -38,6 +42,25 @@ fn a_script_that_fails_keeps_what_ran_and_why_it_stopped() -> TestResult {
         App::new().run_script("idle", None),
         Err(AppError::Script(_))
     );
+    Ok(())
+}
+
+#[cfg(feature = "emoji-font")]
+#[test]
+fn a_script_draws_emoji_from_the_bundled_font_without_system_fonts() -> TestResult {
+    let dir = tempdir()?;
+    let party = || text("🎉").text_size(48.0);
+    let app = App::new().window(WindowOptions::default().size(120.0, 80.0), party);
+    let transcript = app.run_script("shot party", Some(dir.path().to_owned()))?;
+    assert!(transcript.passed(), "{transcript}");
+    let shot = decode_image(&read(dir.path().join("party.png"))?)?;
+    let colourful = shot
+        .pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|&[r, g, b, a]| a > 128 && r.max(g).max(b) - r.min(g).min(b) > 96);
+    assert!(colourful);
     Ok(())
 }
 

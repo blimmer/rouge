@@ -5,7 +5,7 @@ use rouge::core::testing::{TestUi, TestUiBuilder};
 use rouge::core::{FrameTiming, Wake};
 use rouge::prelude::*;
 use rouge::render::{RenderStats, Warmup};
-use rouge::widgets::{bundled_effects, bundled_fonts};
+use rouge::widgets::{bundled_effects, standalone_fonts};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,8 @@ impl Bench {
             .size(SIZE.width, SIZE.height)
             .scale(2.0)
             .clear(Color::BLACK)
-            .fonts(bundled_fonts())
+            .system_fonts(false)
+            .fonts(standalone_fonts())
             .warm(bundled_effects(Warmup::builtin()))
             .build_with(root);
         ui.advance(FRAME);

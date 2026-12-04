@@ -2,6 +2,7 @@ use super::{App, AppError};
 use crate::platform::{default_menus, window_root};
 use rouge_core::testing::{TestUiBuilder, Transcript};
 use rouge_reactive::Runtime;
+use rouge_widgets::standalone_fonts;
 use std::env::var_os;
 use std::ffi::OsStr;
 use std::fs::read_to_string as read_file;
@@ -33,6 +34,8 @@ impl App {
         let title = options.title;
         let mut ui = TestUiBuilder::default()
             .size(options.size.width, options.size.height)
+            .system_fonts(false)
+            .fonts(standalone_fonts())
             .fonts(take(&mut self.fonts))
             .menus(default_menus(take(&mut self.menus)))
             .warm(take(&mut self.warmup))

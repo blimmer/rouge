@@ -17,7 +17,7 @@ use rouge::persist::MemoryStorage;
 use rouge::prelude::*;
 use rouge::webview::testing::FakeEngine;
 use rouge::webview::{PageCommand, WebViewEvent, provide_web_engine};
-use rouge::widgets::bundled_fonts;
+use rouge::widgets::standalone_fonts;
 use rouge::widgets::tokens::MotionScale;
 use std::error::Error;
 use std::rc::Rc;
@@ -404,7 +404,8 @@ fn the_web_view_example_exchanges_messages_with_its_artifact() -> TestResult {
 fn example<T: View>(width: f32, height: f32, root: impl FnOnce() -> T) -> TestUi {
     TestUiBuilder::default()
         .size(width, height)
-        .fonts(bundled_fonts())
+        .system_fonts(false)
+        .fonts(standalone_fonts())
         .build(root)
 }
 
