@@ -27,6 +27,23 @@ pub struct OutlineNode {
 }
 
 impl OutlineNode {
+    fn travel(&self, later: &OutlineNode) -> Option<f32> {
+        let placed = OutlineNode {
+            depth: later.depth,
+            bounds: later.bounds,
+            scroll: later.scroll,
+            ..self.clone()
+        };
+        let scrolled = self.scroll.zip(later.scroll);
+        let scrolled = scrolled.map_or([0.0; 2], |(from, to)| (to - from).to_array());
+        let (from, to) = (self.bounds.to_array(), later.bounds.to_array());
+        let moved = from.iter().zip(to).map(|(from, to)| to - from);
+        let furthest = moved
+            .chain(scrolled)
+            .fold(0.0, |most: f32, by| most.max(by.abs()));
+        (placed == *later).then_some(furthest)
+    }
+
     pub fn is_interactive(&self) -> bool {
         self.actions
             .iter()
@@ -285,6 +302,19 @@ pub struct OutlineDiff {
 impl OutlineDiff {
     pub fn is_empty(&self) -> bool {
         self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+    }
+
+    pub fn beyond(mut self, slack: f32) -> OutlineDiff {
+        if slack > 0.0 {
+            self.changed
+                .retain(|(before, after)| before.travel(after).is_none_or(|by| by > slack));
+        }
+        self
+    }
+
+    pub fn is_motion(&self) -> bool {
+        let moved = |(before, after): &(OutlineNode, OutlineNode)| before.travel(after).is_some();
+        self.added.is_empty() && self.removed.is_empty() && self.changed.iter().all(moved)
     }
 }
 
