@@ -1,9 +1,68 @@
 use crate::support::{Kinds, Rng, TestResult, block, outline, source};
 use rouge_editor::testing::Peer;
 use rouge_editor::{
-    Atom, Attrs, BlockId, Document, EditError, HistoryMode, Node, Place, Point, Selection,
+    Atom, Attrs, BlockId, Document, EditError, HistoryMode, Mark, Node, Place, Point, Selection,
     Utf16Point,
 };
+
+#[test]
+fn toggling_a_partly_marked_selection_marks_all_of_it_then_clears_it() -> TestResult {
+    let kinds = Kinds::new()?;
+    let doc = kinds.document([kinds.paragraph("one two"), kinds.paragraph("three")])?;
+    let mut scene = Peer::builder(doc).build()?;
+    scene.edit(|tx| tx.add_mark(0..3, Mark::new(kinds.bold)))?;
+    scene.edit(|tx| {
+        tx.select(Selection::range(0, 13));
+        Ok(())
+    })?;
+    assert_eq!(scene.editor.active_marks(scene.view)?, []);
+
+    scene.edit(|tx| tx.toggle_mark(Mark::new(kinds.bold)))?;
+    assert_eq!(
+        scene.editor.active_marks(scene.view)?,
+        [Mark::new(kinds.bold)]
+    );
+    assert_eq!(scene.mark_spans(kinds.bold), [(0, 7), (8, 13)]);
+
+    scene.edit(|tx| tx.toggle_mark(Mark::new(kinds.bold)))?;
+    assert_eq!(scene.doc().marks(0..13), []);
+    Ok(())
+}
+
+#[test]
+fn toggling_a_mark_at_the_caret_changes_the_stored_marks_only() -> TestResult {
+    let kinds = Kinds::new()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("ab")])?)
+        .caret(1)
+        .build()?;
+    let update = scene.edit(|tx| tx.toggle_mark(Mark::new(kinds.italic)))?;
+    assert!(update.patch().is_empty());
+    assert_eq!(
+        scene.editor.stored_marks(scene.view)?,
+        Some([Mark::new(kinds.italic)].as_slice())
+    );
+    assert_eq!(
+        scene.editor.active_marks(scene.view)?,
+        [Mark::new(kinds.italic)]
+    );
+    Ok(())
+}
+
+#[test]
+fn toggling_a_kind_retypes_every_selected_block_and_back() -> TestResult {
+    let kinds = Kinds::new()?;
+    let doc = kinds.document([kinds.paragraph("a"), kinds.paragraph("b")])?;
+    let mut scene = Peer::builder(doc).build()?;
+    scene.edit(|tx| {
+        tx.select(Selection::range(0, 3));
+        tx.toggle_kind(kinds.item)
+    })?;
+    assert_eq!(scene.doc().common_kind(0..3), Some(kinds.item));
+
+    scene.edit(|tx| tx.toggle_kind(kinds.item))?;
+    assert_eq!(scene.doc().common_kind(0..3), Some(kinds.paragraph));
+    Ok(())
+}
 
 #[test]
 fn replacements_accept_offsets_points_and_utf16_points() -> TestResult {

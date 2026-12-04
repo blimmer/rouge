@@ -138,7 +138,7 @@ impl Update {
 #[derive(Clone)]
 struct ViewState {
     selection: Selection<Anchor>,
-    stored_marks: Vec<Mark>,
+    stored_marks: Option<Vec<Mark>>,
 }
 
 #[derive(Clone, Debug)]
@@ -253,7 +253,7 @@ impl Editor {
         let selection = selection.normalized(&self.doc)?.to_anchors(&self.doc)?;
         let id = ViewId(self.next_view);
         self.next_view += 1;
-        let stored_marks = Vec::new();
+        let stored_marks = None;
         self.views.insert(
             id,
             ViewState {
@@ -277,9 +277,14 @@ impl Editor {
         Ok(&state.selection)
     }
 
-    pub fn stored_marks(&self, view: ViewId) -> Result<&[Mark], EditError> {
+    pub fn stored_marks(&self, view: ViewId) -> Result<Option<&[Mark]>, EditError> {
         let state = self.views.get(&view).ok_or(EditError::UnknownView)?;
-        Ok(&state.stored_marks)
+        Ok(state.stored_marks.as_deref())
+    }
+
+    pub fn active_marks(&self, view: ViewId) -> Result<Vec<Mark>, EditError> {
+        let selection = self.selection(view)?;
+        Ok(self.doc.active_marks(&selection, self.stored_marks(view)?))
     }
 
     pub fn edit(
@@ -288,51 +293,78 @@ impl Editor {
         f: impl FnOnce(&mut Transaction) -> Result<(), EditError>,
     ) -> Result<Update, EditError> {
         let state = self.views.get(&view).ok_or(EditError::UnknownView)?;
-        let mut transaction = Transaction::new(self.doc.clone());
+        let mut transaction = Transaction::for_view(
+            self.doc.clone(),
+            state.selection.clone(),
+            state.stored_marks.clone(),
+        );
         f(&mut transaction)?;
         for filter in &self.filters {
             filter.filter(&mut transaction)?;
         }
-        if transaction.stored_marks.is_none() {
-            transaction.apply_stored(&state.stored_marks);
-        }
         let inserted = transaction.inserted();
         let history = transaction.history;
-        let (selection, stored_marks) = (
+        let (selection, stored_marks, checkpoint) = (
             transaction.selection.take(),
             transaction.stored_marks.take(),
+            transaction.checkpoint.take(),
         );
-        let (ops, inverse) = (take(&mut transaction.ops), take(&mut transaction.inverse));
+        let (ops, mut inverse) = (take(&mut transaction.ops), take(&mut transaction.inverse));
         let next = transaction.into_document();
-        let selection = selection
-            .map(|selection| selection?.resolve(&next)?.to_anchors(&next))
-            .transpose()?;
+        let anchored = |selection: Option<Result<Selection<Anchor>, EditError>>| {
+            selection
+                .map(|selection| selection?.resolve(&next)?.to_anchors(&next))
+                .transpose()
+        };
+        let selection = anchored(selection)?;
+        let checkpoint = checkpoint.filter(|at| at.inverse > 0 && at.inverse < inverse.len());
+        let split = checkpoint.as_ref().map_or(0, |at| at.inverse);
+        let middle = anchored(checkpoint.and_then(|at| at.selection))?;
 
-        let mut views = Vec::with_capacity(self.views.len());
+        let (mut first, mut second) = (Vec::new(), Vec::with_capacity(self.views.len()));
         for (&id, state) in &mut self.views {
             let restore = state.selection.clone();
             if id == view {
                 if let Some(marks) = &stored_marks {
-                    state.stored_marks.clone_from(marks);
+                    state.stored_marks = Some(marks.clone());
                 } else if selection.is_some() && !inserted {
-                    state.stored_marks.clear();
+                    state.stored_marks = None;
                 }
                 if let Some(selection) = &selection {
                     state.selection.clone_from(selection);
                 }
             }
-            let expect = state.selection.clone();
-            views.push(Recorded {
+            let between = middle
+                .clone()
+                .filter(|_| id == view)
+                .unwrap_or(restore.clone());
+            first.push(Recorded {
                 view: id,
                 restore,
-                expect,
+                expect: between.clone(),
+            });
+            second.push(Recorded {
+                view: id,
+                restore: between,
+                expect: state.selection.clone(),
             });
         }
-        let changes: Vec<Change> = inverse.into_iter().rev().flatten().collect();
-        let transaction = (history != HistoryMode::Skip && !changes.is_empty()).then(|| {
-            let merge = history == HistoryMode::Merge;
-            self.history.record(changes, view, views, merge)
-        });
+        let later: Vec<Change> = inverse
+            .split_off(split)
+            .into_iter()
+            .rev()
+            .flatten()
+            .collect();
+        let earlier: Vec<Change> = inverse.into_iter().rev().flatten().collect();
+        let mut merge = history == HistoryMode::Merge;
+        let mut transaction = None;
+        for (changes, views) in [(earlier, first), (later, second)] {
+            if history != HistoryMode::Skip && !changes.is_empty() {
+                transaction = Some(self.history.record(changes, view, views, merge));
+                merge = false;
+            }
+        }
+        self.history.sealed |= split > 0;
         let mut update = self.commit(next, &ops, Some(view), Origin::Local);
         update.transaction = transaction;
         Ok(update)

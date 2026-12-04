@@ -13,9 +13,9 @@ use crate::text::{
 use crate::ui::Wake;
 use crate::view::Patch;
 use rouge_editor::{
-    AttrValue, Attrs, Bias, BlockId, Document, EditError, Editor as Model, HistoryMode, LineEnding,
-    MarkSpec, Point as TextPoint, ReplicaId, Selection, SelectionGoal, SelectionRange,
-    TransactionId, Update, ViewId,
+    ATOM_CHAR, AtomSpec, AttrValue, Attrs, Bias, BlockId, Document, EditError, Editor as Model,
+    Fragment, HistoryMode, LineEnding, MarkSpec, Point as TextPoint, ReplicaId, Schema, Selection,
+    SelectionGoal, SelectionRange, TransactionId, Update, ViewId,
 };
 use rouge_reactive::{Signal, batch};
 use rouge_render::{Color, Point, Rect};
@@ -23,6 +23,7 @@ use std::cmp::Ordering;
 use std::mem::take;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub(crate) const CARET_WIDTH: f32 = 1.5;
 const CARET_HALF_PERIOD: f64 = 0.5;
@@ -31,11 +32,18 @@ const CARET_IDLE: f64 = 10.0;
 pub(crate) type TextHandler = Rc<dyn Fn(&str)>;
 pub(crate) type MediaHandler = Rc<dyn Fn(ClipboardMedia)>;
 pub(crate) type MarkStyle = Rc<dyn Fn(&MarkSpec, &Attrs) -> Option<SpanStyle>>;
+pub(crate) type AtomStyle = Rc<dyn Fn(&AtomSpec, &Attrs) -> Option<SpanStyle>>;
 pub(crate) type Spans = Vec<(Range<usize>, SpanStyle)>;
 
 const PEER_COLORS: [u32; 6] = [
     0xf3_8b_a8, 0xa6_e3_a1, 0x89_b4_fa, 0xfa_b3_87, 0xcb_a6_f7, 0x94_e2_d5,
 ];
+
+pub(crate) struct Copied {
+    text: String,
+    fragment: Fragment,
+    schema: Arc<Schema>,
+}
 
 pub(crate) enum EditOp {
     Sync,
@@ -349,7 +357,7 @@ impl TextData {
     fn pull(
         &mut self,
         model: &Model,
-        style: Option<&MarkStyle>,
+        styles: (Option<&MarkStyle>, Option<&AtomStyle>),
         selection: SelectionRange,
         upstream: bool,
         compose: Option<&Range<usize>>,
@@ -368,7 +376,7 @@ impl TextData {
                 self.content = doc.text().chunks_in(span.clone()).collect();
                 pulled = Pulled::Content;
             }
-            let marks = mark_spans(doc, &span, style);
+            let marks = mark_spans(doc, &span, styles);
             if marks != leaf.marks {
                 leaf.marks = marks;
                 self.style.spans = leaf.styled_spans();
@@ -436,6 +444,7 @@ pub(crate) struct EditScope {
     pub caret_color: Option<Color>,
     pub on_paste: Option<MediaHandler>,
     pub mark_style: Option<MarkStyle>,
+    pub atom_style: Option<AtomStyle>,
     pub(super) caret_hidden: bool,
     pub(super) activity: f64,
     compose: Option<Range<usize>>,
@@ -815,7 +824,8 @@ impl Tree {
 
     fn sync_edit(&mut self, id: ElementId, bound: &Bound, local: bool) -> Option<Synced> {
         let scope = self.scope(id)?;
-        let (style, compose) = (scope.mark_style.clone(), scope.compose.clone());
+        let (marks, atoms) = (scope.mark_style.clone(), scope.atom_style.clone());
+        let compose = scope.compose.clone();
         let (held, affinity, signal) = (scope.held, scope.upstream, scope.selection_signal);
         let leaves = self.edit_leaves(id);
         let (synced, pulls) = bound.read(|model, link| {
@@ -823,8 +833,8 @@ impl Tree {
             let upstream = affinity == Some(selection.head);
             let pull = |(leaf, _): &(ElementId, bool)| {
                 let text = self.elements.get_mut(*leaf)?.kind.text_mut()?;
-                let style = style.as_ref();
-                let pulled = text.pull(model, style, selection, upstream, compose.as_ref());
+                let styles = (marks.as_ref(), atoms.as_ref());
+                let pulled = text.pull(model, styles, selection, upstream, compose.as_ref());
                 Some((*leaf, pulled))
             };
             let pulls: Vec<_> = leaves.iter().filter_map(pull).collect();
@@ -953,7 +963,7 @@ impl Tree {
             scope.typing = false;
         }
         (scope.activity, scope.caret_hidden, scope.revealing) = (time, false, false);
-        let multiline = scope.multiline;
+        let (multiline, atom_style) = (scope.multiline, scope.atom_style.clone());
         let (composing, composed) = (scope.composition.is_some(), scope.compose.is_some());
         let composition = scope
             .composition
@@ -1042,8 +1052,16 @@ impl Tree {
             }
             EditOp::Copy | EditOp::Cut if range.is_empty() => {}
             EditOp::Copy | EditOp::Cut => {
-                let copied: String = doc.text_for_range(range.clone()).collect();
+                let copied = shown_text(&doc, range.clone(), atom_style.as_ref());
                 self.clipboard.write(&copied);
+                self.copied = rich(bound)
+                    .then(|| doc.slice(range.clone()).ok())
+                    .flatten()
+                    .map(|fragment| Copied {
+                        text: copied,
+                        fragment,
+                        schema: doc.schema().clone(),
+                    });
                 if matches!(op, EditOp::Cut) {
                     change = erase(range.clone());
                 }
@@ -1057,6 +1075,23 @@ impl Tree {
             }
             EditOp::Insert(text) => {
                 change = Some(EditTransaction::new().replace(target, sanitize(text, multiline)));
+            }
+            EditOp::PasteText(text)
+                if rich(bound)
+                    && self.copied.as_ref().is_some_and(|copied| {
+                        copied.text == text && Arc::ptr_eq(&copied.schema, doc.schema())
+                    }) =>
+            {
+                let fragment = self.copied.as_ref().map(|copied| copied.fragment.clone());
+                if let Some(fragment) = fragment {
+                    let pasted = bound
+                        .write(|model, link| paste(model, link.view, range.clone(), &fragment))
+                        .flatten();
+                    if pasted.is_some() {
+                        self.sync_edit(id, bound, true);
+                    }
+                }
+                return self.settle(id, true, system);
             }
             EditOp::PasteText(text) => {
                 change = Some(sanitize(text, multiline))
@@ -1249,12 +1284,32 @@ impl Tree {
     }
 
     pub(crate) fn copy_text(&mut self, text: &str) {
+        self.copied = None;
         self.clipboard.write(text);
     }
 
     pub(crate) fn caret_area(&self) -> Option<Rect> {
         self.caret_rect(self.focused?)
     }
+}
+
+fn rich(bound: &Bound) -> bool {
+    matches!(bound.store, Store::Shared(_)) && bound.link.block.is_none()
+}
+
+fn paste(
+    model: &mut Model,
+    view: ViewId,
+    range: Range<usize>,
+    fragment: &Fragment,
+) -> Option<Update> {
+    model
+        .edit(view, |tx| {
+            let end = tx.paste(range, fragment)?;
+            tx.select(Selection::caret(end));
+            Ok(())
+        })
+        .ok()
 }
 
 fn same_text(doc: &Document, other: &Document, block: Option<BlockId>) -> bool {
@@ -1284,15 +1339,41 @@ fn peer_color(replica: ReplicaId, metadata: &Attrs) -> Color {
     Color::rgb(PEER_COLORS[index])
 }
 
-fn mark_spans(doc: &Document, span: &Range<usize>, style: Option<&MarkStyle>) -> Spans {
-    let marks = doc.marks(span.clone()).into_iter();
-    let styled = marks.filter_map(|ranged| {
+fn mark_spans(
+    doc: &Document,
+    span: &Range<usize>,
+    (marks, atoms): (Option<&MarkStyle>, Option<&AtomStyle>),
+) -> Spans {
+    let styled = doc.marks(span.clone()).into_iter().filter_map(|ranged| {
         let (spec, attrs) = (doc.schema().mark(ranged.value.kind)?, &ranged.value.attrs);
-        let style = style.map_or_else(|| default_mark_style(spec), |style| style(spec, attrs));
+        let style = marks.map_or_else(|| default_mark_style(spec), |style| style(spec, attrs));
         let local = ranged.range.start - span.start..ranged.range.end - span.start;
         Some((local, style?))
     });
-    styled.collect()
+    let atoms = doc
+        .atoms(span.clone())
+        .into_iter()
+        .filter_map(|(at, atom)| {
+            let style = atoms?(doc.schema().atom(atom.kind)?, &atom.attrs)?;
+            let local = at - span.start;
+            Some((local..local + ATOM_CHAR.len_utf8(), style))
+        });
+    styled.chain(atoms).collect()
+}
+
+fn shown_text(doc: &Document, range: Range<usize>, atoms: Option<&AtomStyle>) -> String {
+    let mut text: String = doc.text_for_range(range.clone()).collect();
+    for (at, atom) in doc.atoms(range.clone()).into_iter().rev() {
+        let spec = doc.schema().atom(atom.kind);
+        let style = atoms
+            .zip(spec)
+            .and_then(|(style, spec)| style(spec, &atom.attrs));
+        if let Some(shown) = style.and_then(|style| style.replacement) {
+            let at = at - range.start;
+            text.replace_range(at..at + ATOM_CHAR.len_utf8(), &shown);
+        }
+    }
+    text
 }
 
 fn default_mark_style(spec: &MarkSpec) -> Option<SpanStyle> {

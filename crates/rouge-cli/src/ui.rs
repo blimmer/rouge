@@ -46,6 +46,11 @@ enum Verb {
             help = "Run only if the journal is still at this turn, so nothing happened unseen"
         )]
         at: Option<u64>,
+        #[arg(
+            long,
+            help = "Act as the user: input is lifted into user turns and steps do not wait for calm"
+        )]
+        as_user: bool,
     },
     #[command(about = "Print past turns: the last 20, the last N, or all after --since")]
     History {
@@ -156,14 +161,18 @@ impl Ui {
         let at = None;
         match self.verb {
             Verb::Ls => Ok(()),
-            Verb::Do { steps, at } => {
+            Verb::Do { steps, at, as_user } => {
                 let steps = if steps == ["-"] {
                     stdin().lock().lines().collect::<Result<Vec<_>, _>>()?
                 } else {
                     steps
                 };
                 let steps = steps.iter().flat_map(|step| split(step)).collect();
-                link.call(Command::Do { steps, at })
+                link.call(Command::Do {
+                    steps,
+                    at,
+                    user: as_user,
+                })
             }
             Verb::History { last, since } => {
                 let last = last.or(since.is_none().then_some(HISTORY));
@@ -195,7 +204,8 @@ impl Ui {
                 for line in stdin().lock().lines() {
                     let steps = split(&line?);
                     if !steps.is_empty() {
-                        match link.call(Command::Do { steps, at }) {
+                        let user = false;
+                        match link.call(Command::Do { steps, at, user }) {
                             Ok(()) | Err(UiError::Failed) => {}
                             Err(UiError::Refused(error)) => eprintln!("rouge: {error}"),
                             Err(error) => return Err(error),

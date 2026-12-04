@@ -2,10 +2,11 @@ use crate::EditError;
 use crate::document::Document;
 use crate::editor::{Editor, Filter, Update, ViewId};
 use crate::id::ReplicaId;
+use crate::schema::MarkId;
 use crate::selection::Selection;
 use crate::session::{Message, Session};
 use crate::sync::PeerPresence;
-use crate::transaction::Transaction;
+use crate::transaction::{HistoryMode, Transaction};
 use std::collections::BTreeMap;
 use std::iter::once;
 use std::mem::take;
@@ -281,6 +282,28 @@ impl Peer {
         self.edit(|tx| tx.replace(at..at, text))
     }
 
+    pub fn type_text(&mut self, text: &str) -> Result<(), EditError> {
+        for c in text.chars() {
+            let at = self.caret()?;
+            self.edit(|tx| {
+                tx.history(HistoryMode::Merge);
+                tx.replace(at..at, c.encode_utf8(&mut [0; 4]))?;
+                tx.select(Selection::caret(at + c.len_utf8()));
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn mark_spans(&self, mark: MarkId) -> Vec<(usize, usize)> {
+        let doc = self.doc();
+        let marks = doc.marks(0..doc.text().len_bytes()).into_iter();
+        marks
+            .filter(|ranged| ranged.value.kind == mark)
+            .map(|ranged| (ranged.range.start, ranged.range.end))
+            .collect()
+    }
+
     pub fn undo(&mut self) -> Option<Update> {
         self.editor.undo(self.view)
     }
@@ -380,5 +403,20 @@ impl Cluster {
 
     pub fn texts(&self) -> Vec<String> {
         self.peers.iter().map(Peer::text).collect()
+    }
+}
+
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        if bound == 0 {
+            0
+        } else {
+            (self.0 as usize) % bound
+        }
     }
 }

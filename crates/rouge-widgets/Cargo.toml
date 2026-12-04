@@ -16,15 +16,15 @@ all-features = true
 
 [features]
 default = ["all-languages"]
-all-languages = ["rouge-syntax?/all-languages", "rouge-markdown?/all-languages"]
-markdown = ["syntax", "dep:rouge-markdown"]
+all-languages = ["rouge-syntax?/all-languages"]
+markdown = ["syntax"]
 syntax = ["dep:rouge-syntax"]
 emoji-font = []
 webview = ["dep:rouge-webview"]
 
 [dependencies]
 rouge-core.workspace = true
-rouge-markdown = { workspace = true, default-features = false, optional = true }
+rouge-markdown = { workspace = true, default-features = false, features = ["editor"] }
 rouge-reactive.workspace = true
 rouge-syntax = { workspace = true, default-features = false, optional = true }
 rouge-theme.workspace = true

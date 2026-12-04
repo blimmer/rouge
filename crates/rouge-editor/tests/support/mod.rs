@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use rouge_editor::testing::Cluster;
+pub(crate) use rouge_editor::testing::Rng;
 use rouge_editor::{
     Allowed, AtomKindId, AtomSpec, AttrKind, AttrSpec, BlockId, Document, EditError, KindId,
     KindSpec, MarkId, MarkSpec, Node, ReplicaId, Schema, SchemaError, TextModel,
@@ -75,21 +76,6 @@ impl Kinds {
         nodes: impl IntoIterator<Item = Node>,
     ) -> Result<Document, EditError> {
         Document::new(ReplicaId::new(1), self.schema.clone(), nodes)
-    }
-}
-
-pub(crate) struct Rng(pub(crate) u64);
-
-impl Rng {
-    pub(crate) fn below(&mut self, bound: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        if bound == 0 {
-            0
-        } else {
-            (self.0 as usize) % bound
-        }
     }
 }
 

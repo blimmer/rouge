@@ -77,7 +77,9 @@ impl Journal {
     pub fn open(&mut self, ui: &Ui, actor: Actor, step: String) -> u64 {
         self.lifted(ui.time(), true);
         self.close(ui);
-        self.before = Some(ui.snapshot());
+        let before = ui.snapshot();
+        self.lifter.rebase(&before);
+        self.before = Some(before);
         self.opened = Some(ui.time());
         self.push(actor, step)
     }
@@ -92,6 +94,7 @@ impl Journal {
         let now = ui.time();
         let acted = self.lifted(now, flush);
         match self.opened {
+            Some(_) if self.lifter.pending() => acted,
             Some(at) if flush || ui.activity() != Wake::Now || now - at >= SETTLE => {
                 self.close(ui);
                 true

@@ -68,6 +68,47 @@ fn focus_that_a_press_moves_lands_on_that_press() -> TestResult {
 }
 
 #[test]
+fn a_press_held_while_a_turn_settles_starts_its_turn_where_that_turn_ended() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let (mut ui, label) = labelled();
+    settle(&mut ui, false);
+    ui.journaled(|journal, ui| journal.open(ui, Actor::Agent, "idle".to_owned()));
+    let status = ui.center_of("status")?;
+    ui.pointer_moved(status);
+    ui.pointer_down(PointerButton::Primary);
+    label.set("Done".to_owned());
+    ui.advance(1.0);
+    settle(&mut ui, false);
+    ui.pointer_up(PointerButton::Primary);
+    settle(&mut ui, true);
+    let turns = shown(&ui);
+    assert_eq!(turns.len(), 2);
+    assert!(turns[0].starts_with("#1 [agent] idle"));
+    assert!(turns[1].starts_with("#2 [user] click status\n") && turns[1].contains("-> \"Done\""));
+    Ok(())
+}
+
+#[test]
+fn an_agent_turn_opened_during_a_press_keeps_the_journal_in_order() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let (mut ui, label) = labelled();
+    settle(&mut ui, false);
+    let status = ui.center_of("status")?;
+    ui.pointer_moved(status);
+    ui.pointer_down(PointerButton::Primary);
+    label.set("Done".to_owned());
+    ui.advance(0.0);
+    ui.journaled(|journal, ui| journal.open(ui, Actor::Agent, "idle".to_owned()));
+    ui.pointer_up(PointerButton::Primary);
+    settle(&mut ui, true);
+    let turns = shown(&ui);
+    assert_eq!(turns.len(), 2);
+    assert!(turns[0].starts_with("#1 [agent] idle"));
+    assert!(turns[1].starts_with("#2 [user] click status"));
+    Ok(())
+}
+
+#[test]
 fn an_element_that_only_moves_makes_no_app_turn_and_a_small_move_no_change() {
     let _rt = Runtime::new().enter();
     let top = signal(0.0);

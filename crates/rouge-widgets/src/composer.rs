@@ -1,27 +1,192 @@
 use crate::completion::{Token, Trigger};
 use crate::components::{ControlSize, IconButton, icon_button};
+use crate::fonts::FontRole;
 use crate::icon::{Icon, IconName};
 use crate::material::{Material, MaterialExt};
 use crate::picker::{SearchPicker, SearchPickerEvent, SearchPickerHandle, search_picker};
 use crate::popover::POPPED;
 use crate::progress::separator;
 use crate::tokens::{
-    COMPLETION_WIDTH, COMPOSER_MIN_HEIGHT, ICON_SIZE, Pace, ROW_HEIGHT, Radius, Space,
+    COMPLETION_WIDTH, COMPOSER_MIN_HEIGHT, HAIRLINE, ICON_SIZE, Pace, ROW_HEIGHT, Radius, Space,
+    TINT_ALPHA,
 };
 use crate::typography::UiStyles;
 use crate::util::{TestId, chrome, entry, is_touch};
-use rouge_core::{
-    AnyView, Apply, BuildCx, Cursor, DelegateStyle, Div, Editable, FocusPolicy, IntoProp, Key,
-    Modifiers, Prop, Role, StyleDelta, Styled, View, component, div, dynamic, focus_handle, pct,
-    show, text, view,
+use rouge_core::editor::{
+    ATOM_STR, AtomSpec, Attrs, BlockId, Document, EditError, Editor, Fragment, HistoryMode, KindId,
+    Mark, MarkId, MarkSpec, ReplicaId, Selection, Transaction, ViewId,
 };
-use rouge_reactive::{Callback, Memo, Signal, batch, effect, memo, signal};
+use rouge_core::{
+    AnyView, Apply, BackgroundShape, BuildCx, Cursor, DelegateStyle, Div, Editable,
+    EditableDocument, FocusHandle, FocusPolicy, IntoProp, Key, KeyEvent, Modifiers, Prop, Role,
+    SpanStyle, StyleDelta, Styled, Theme, Underline, View, component, div, dynamic, editable,
+    editable_document, focus_handle, pct, scroll, show, text, view,
+};
+use rouge_markdown::RichText;
+use rouge_reactive::{Callback, Memo, Signal, Stored, batch, effect, memo, signal, stored};
 use rouge_theme::ButtonVariant;
-use std::ops::Range;
 use std::rc::Rc;
 
+#[derive(Clone, Copy)]
+pub struct ComposerDraft {
+    editor: Signal<Editor>,
+    view: ViewId,
+    rich: Stored<RichText>,
+}
+
+impl ComposerDraft {
+    pub fn new(rich: RichText) -> Self {
+        let doc = Document::empty(ReplicaId::new(1), rich.schema().clone());
+        Self::with_document(rich, doc).expect("an empty draft takes a caret at its start")
+    }
+
+    pub fn from_markdown(rich: RichText, markdown: &str) -> Result<Self, EditError> {
+        let doc = rich.document(ReplicaId::new(1), markdown)?;
+        Self::with_document(rich, doc)
+    }
+
+    fn with_document(rich: RichText, doc: Document) -> Result<Self, EditError> {
+        let end = doc.text().len_bytes();
+        let mut model = Editor::new(doc).with_filter(rich.rules());
+        let view = model.attach(Selection::caret(end))?;
+        Ok(Self {
+            editor: signal(model),
+            view,
+            rich: stored(rich),
+        })
+    }
+
+    pub fn editor(&self) -> Signal<Editor> {
+        self.editor
+    }
+
+    pub fn view(&self) -> ViewId {
+        self.view
+    }
+
+    pub fn rich(&self) -> RichText {
+        self.rich.get()
+    }
+
+    pub fn markdown(&self) -> String {
+        let doc = self.editor.with(|model| model.document().clone());
+        self.rich.with(|rich| rich.markdown(&doc))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.editor.with(|model| blank(model.document()))
+    }
+
+    pub fn set_markdown(&self, markdown: &str) -> Result<(), EditError> {
+        let fragment = self.rich.with(|rich| rich.fragment(markdown));
+        self.reset(&fragment)
+    }
+
+    pub fn clear(&self) {
+        let _ = self.reset(&Fragment::default());
+    }
+
+    fn reset(self, fragment: &Fragment) -> Result<(), EditError> {
+        let paragraph = self.rich.with(|rich| rich.paragraph);
+        let head = fragment.nodes().first();
+        let (kind, attrs, depth) = head.map_or((paragraph, Attrs::new(), 0), |node| {
+            (node.kind(), node.attrs().clone(), node.depth())
+        });
+        let reset = |model: &mut Editor| {
+            let result = model.edit(self.view, |tx| {
+                tx.history(HistoryMode::Skip);
+                tx.replace(0..tx.doc().text().len_bytes(), "")?;
+                let first = tx
+                    .doc()
+                    .block_at(0)
+                    .ok_or(EditError::InvalidStructure)?
+                    .id();
+                tx.retype(first, kind, attrs)?;
+                tx.set_depth(first, depth)?;
+                let end = tx.paste(0..0, fragment)?;
+                tx.select(Selection::caret(end));
+                Ok(())
+            });
+            model.clear_history();
+            result.map(|_| ())
+        };
+        self.editor
+            .try_update(reset)
+            .unwrap_or(Err(EditError::UnknownView))
+    }
+
+    fn edit(self, f: impl FnOnce(&mut Transaction) -> Result<(), EditError>) {
+        self.editor.update(|model| {
+            let _ = model.edit(self.view, f);
+        });
+    }
+
+    fn apply(self, tool: Tool) {
+        self.edit(|tx| match tool {
+            Tool::Mark(mark) | Tool::Link(mark) => tx.toggle_mark(Mark::new(mark)),
+            Tool::Kind(kind) => tx.toggle_kind(kind),
+            Tool::Code(mark, block) => {
+                let range = tx.selection()?.primary().range();
+                let doc = tx.doc();
+                let first = doc.block_containing(range.start)?;
+                let last = doc.block_containing(range.end)?;
+                if first.id() != last.id() || first.kind() == block {
+                    tx.toggle_kind(block)
+                } else {
+                    tx.toggle_mark(Mark::new(mark))
+                }
+            }
+        });
+    }
+
+    fn link(self, href: &str) {
+        let mark = self.rich.with(|rich| rich.link_mark(href));
+        self.edit(|tx| {
+            let selected = tx.selection()?.primary().range();
+            if !selected.is_empty() {
+                return tx.add_mark(selected, mark);
+            }
+            let at = selected.start;
+            tx.replace(at..at, href)?;
+            tx.add_mark(at..at + href.len(), mark)?;
+            tx.select(Selection::caret(at + href.len()));
+            Ok(())
+        });
+    }
+
+    fn active_marks(self) -> Vec<MarkId> {
+        self.editor.with(|model| {
+            let marks = model.active_marks(self.view).unwrap_or_default();
+            marks.into_iter().map(|mark| mark.kind).collect()
+        })
+    }
+
+    fn active_kind(self) -> Option<KindId> {
+        self.editor.with(|model| {
+            let range = model.selection(self.view).ok()?.primary().range();
+            model.document().common_kind(range)
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ComposerMessage {
+    document: Document,
+    rich: RichText,
+}
+
+impl ComposerMessage {
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    pub fn markdown(&self) -> String {
+        self.rich.markdown(&self.document)
+    }
+}
+
 pub struct Composer {
-    draft: Signal<String>,
+    draft: ComposerDraft,
     placeholder: Option<String>,
     busy: Prop<bool>,
     attached: Prop<bool>,
@@ -32,7 +197,7 @@ pub struct Composer {
     trailing: Vec<AnyView>,
     triggers: Vec<Trigger>,
     read_only: Option<String>,
-    on_send: Callback<(String,)>,
+    on_send: Callback<(ComposerMessage,)>,
     on_stop: Callback,
     on_escape: Callback,
     test_id: Option<String>,
@@ -40,7 +205,7 @@ pub struct Composer {
 }
 
 #[component]
-pub fn composer(draft: Signal<String>) -> Composer {
+pub fn composer(draft: ComposerDraft) -> Composer {
     Composer {
         draft,
         placeholder: None,
@@ -112,7 +277,7 @@ impl Composer {
         self
     }
 
-    pub fn on_send(mut self, on_send: impl Into<Callback<(String,)>>) -> Self {
+    pub fn on_send(mut self, on_send: impl Into<Callback<(ComposerMessage,)>>) -> Self {
         self.on_send = on_send.into();
         self
     }
@@ -130,6 +295,85 @@ impl Composer {
 
 chrome!(Composer);
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Mark(MarkId),
+    Kind(KindId),
+    Code(MarkId, KindId),
+    Link(MarkId),
+}
+
+type Shortcut = Option<(&'static str, bool)>;
+
+impl Tool {
+    fn all(rich: &RichText) -> [(IconName, &'static str, Tool, Shortcut); 7] {
+        [
+            (
+                IconName::Bold,
+                "Bold",
+                Tool::Mark(rich.bold),
+                Some(("b", false)),
+            ),
+            (
+                IconName::Italic,
+                "Italic",
+                Tool::Mark(rich.italic),
+                Some(("i", false)),
+            ),
+            (
+                IconName::Strikethrough,
+                "Strikethrough",
+                Tool::Mark(rich.strike),
+                Some(("x", true)),
+            ),
+            (
+                IconName::Link,
+                "Link",
+                Tool::Link(rich.link),
+                Some(("k", false)),
+            ),
+            (IconName::List, "List", Tool::Kind(rich.bullet), None),
+            (IconName::TextQuote, "Quote", Tool::Kind(rich.quote), None),
+            (
+                IconName::Code,
+                "Code",
+                Tool::Code(rich.code, rich.code_block),
+                Some(("e", false)),
+            ),
+        ]
+    }
+
+    fn shortcut(rich: &RichText, event: &KeyEvent) -> Option<Tool> {
+        let Key::Character(key) = &event.key else {
+            return None;
+        };
+        if !event.modifiers.command() || event.modifiers.alt {
+            return None;
+        }
+        let pressed = (key.to_ascii_lowercase(), event.modifiers.shift);
+        let tools = Self::all(rich).into_iter();
+        tools
+            .filter_map(|(_, _, tool, keys)| Some((tool, keys?)))
+            .find(|(_, (key, shift))| (*key, *shift) == (pressed.0.as_str(), pressed.1))
+            .map(|(tool, _)| tool)
+    }
+
+    fn active(self, marks: &[MarkId], kind: Option<KindId>) -> bool {
+        match self {
+            Tool::Mark(mark) | Tool::Link(mark) => marks.contains(&mark),
+            Tool::Kind(block) => kind == Some(block),
+            Tool::Code(mark, block) => kind == Some(block) || marks.contains(&mark),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LinkPrompt {
+    open: Signal<bool>,
+    url: Signal<String>,
+    focus: FocusHandle,
+}
+
 impl View for Composer {
     fn build(self, cx: &mut BuildCx<'_>) {
         let id = self.test_id;
@@ -144,30 +388,47 @@ impl View for Composer {
             self.style.apply(root).build(cx);
             return;
         }
-        let (draft, on_send, on_stop, on_escape) =
-            (self.draft, self.on_send, self.on_stop, self.on_escape);
-        let (focus, selection, touch) = (focus_handle(), signal(0..0), is_touch());
+        let draft = self.draft;
+        let (on_send, on_stop, on_escape) = (self.on_send, self.on_stop, self.on_escape);
+        let (focus, touch) = (focus_handle(), is_touch());
         let busy = memo(move || self.busy.get());
         let attached = memo(move || self.attached.get());
-        let empty = memo(move || draft.with(|draft| draft.trim().is_empty()) && !attached.get());
+        let blank = memo(move || draft.editor.with(|model| blank(model.document())));
+        let empty = memo(move || blank.get() && !attached.get());
         let send = move || {
             if busy.get_untracked() || empty.get_untracked() {
                 return;
             }
-            let said = draft.get_untracked().trim().to_owned();
-            batch(|| {
-                draft.set(String::new());
-                selection.set(0..0);
-            });
-            on_send.call(said);
+            let doc = draft
+                .editor
+                .with_untracked(|model| model.document().clone());
+            let rich = draft.rich();
+            let document = trimmed(doc, rich.code_block);
+            draft.clear();
+            on_send.call(ComposerMessage { document, rich });
         };
-        let menu = Menu::new(draft, selection, Rc::from(self.triggers));
-        let field = entry(draft, focus, None, self.placeholder.as_deref())
-            .multiline()
-            .min_rows(1)
-            .max_rows(MAX_ROWS)
+        let prompt = LinkPrompt {
+            open: signal(false),
+            url: signal(String::new()),
+            focus: focus_handle(),
+        };
+        let use_tool = move |tool: Tool| match tool {
+            Tool::Link(link) if !draft.active_marks().contains(&link) => {
+                prompt.open.set(true);
+                prompt.focus.focus();
+            }
+            tool => draft.apply(tool),
+        };
+        let menu = Menu::new(draft, Rc::from(self.triggers));
+        let single = memo(move || {
+            draft
+                .editor
+                .with(|model| model.document().block_count() == 1)
+        });
+        let hint = self.placeholder.clone();
+        let field = editable_document((draft.editor, draft.view))
+            .track_focus(focus)
             .submit_on_enter(!touch)
-            .selection(selection)
             .on_submit(move |_| {
                 if !menu.accept() {
                     send();
@@ -184,23 +445,32 @@ impl View for Composer {
                             on_escape.is_set()
                         }
                     }
-                    _ => false,
+                    _ => {
+                        let tool = draft.rich.with(|rich| Tool::shortcut(rich, event));
+                        tool.map(use_tool).is_some()
+                    }
                 };
                 if handled {
                     event.stop_propagation();
                 }
             })
-            .when_some(self.placeholder, |field, hint| {
-                field.placeholder(hint, Role::TextMuted)
-            })
-            .when_some(id.part("input"), Editable::test_id);
+            .mark_style(mark_style())
+            .atom_style(mention_style(draft))
+            .flex()
+            .col()
+            .w_full()
+            .min_w(0.0)
+            .when_some(self.placeholder, EditableDocument::access_label)
+            .when_some(id.part("input"), EditableDocument::test_id)
+            .blocks(move |block| line(draft, block, hint.clone(), single));
+        let field = scroll().w_full().max_h(FIELD_MAX_HEIGHT).child(field);
         let action = send_button(busy, empty, on_stop, id.clone(), send);
         let formatting = signal(false);
         let tools = self.toolbar.then(|| {
             let id = id.part("tool");
             show(
                 move || formatting.get(),
-                move || toolbar(draft, selection, id.clone()),
+                move || toolbar(draft, use_tool, id.clone()),
             )
         });
         let format = self.toolbar.then(|| {
@@ -210,6 +480,13 @@ impl View for Composer {
                 .on_click(move || formatting.toggle())
                 .when_some(id.part("format"), IconButton::test_id)
         });
+        let link_row = {
+            let id = id.part("link");
+            show(
+                move || prompt.open.get(),
+                move || link_field(draft, prompt, focus, id.clone()),
+            )
+        };
         let chips = self.chips.map(|chips| {
             view! { <div flex flex_wrap items_center gap=Space::X1>{chips}</div> }
         });
@@ -227,6 +504,7 @@ impl View for Composer {
                  on_pointer_down={move |_| focus.focus()}>
                 {chips}
                 {tools}
+                {link_row}
                 <div px=Space::X1 pt=Space::X1 min_w=0.0>{field}</div>
                 {bar}
             </div>
@@ -242,6 +520,118 @@ impl View for Composer {
             </div>
         };
         self.style.apply(root).build(cx);
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum Shape {
+    Plain,
+    Marker(String, usize),
+    Quote,
+    Code,
+}
+
+fn shape_of(rich: &RichText, doc: &Document, id: BlockId) -> Shape {
+    let Ok(block) = doc.block(id) else {
+        return Shape::Plain;
+    };
+    match block.kind() {
+        kind if kind == rich.bullet => Shape::Marker("•".to_owned(), block.depth()),
+        kind if kind == rich.ordered => {
+            Shape::Marker(format!("{}.", rich.ordinal(doc, &block)), block.depth())
+        }
+        kind if kind == rich.quote => Shape::Quote,
+        kind if kind == rich.code_block => Shape::Code,
+        _ => Shape::Plain,
+    }
+}
+
+fn line(draft: ComposerDraft, id: BlockId, hint: Option<String>, single: Memo<bool>) -> impl View {
+    let shape = memo(move || {
+        let doc = draft.editor.with(|model| model.document().clone());
+        draft.rich.with(|rich| shape_of(rich, &doc, id))
+    });
+    dynamic(move || {
+        let field = view! { <editable value=id w_full body color=Role::Text/> }.when_some(
+            hint.clone(),
+            |field, hint| {
+                let shown = move || {
+                    if single.get() {
+                        hint.clone()
+                    } else {
+                        String::new()
+                    }
+                };
+                field.placeholder(shown, Role::TextMuted)
+            },
+        );
+        match shape.get() {
+            Shape::Plain => field.into_any(),
+            Shape::Marker(label, depth) => view! {
+                <div flex items_start gap=Space::X2 w_full pl={Space::X4.px() * depth as f32}>
+                    <text body muted min_w=Space::X4>{label}</text>
+                    <div flex_1 min_w=0.0>{field}</div>
+                </div>
+            }
+            .into_any(),
+            Shape::Quote => view! {
+                <div w_full border_l=2.0 border_color=Role::Border pl=Space::X2>{field}</div>
+            }
+            .into_any(),
+            Shape::Code => {
+                let field = field.font(FontRole::Code.name());
+                let ink = Theme::current().color(Role::Text);
+                let tint = move || ink.get().with_alpha(CODE_TINT);
+                view! { <div w_full bg=tint px=Space::X2>{field}</div> }.into_any()
+            }
+        }
+    })
+}
+
+fn mark_style() -> impl Fn(&MarkSpec, &Attrs) -> Option<SpanStyle> + 'static {
+    let theme = Theme::current();
+    let (accent, ink) = (
+        theme.get_untracked().accent,
+        theme.color(Role::Text).get_untracked(),
+    );
+    let code_font = FontRole::Code.name();
+    move |spec, _| {
+        let mut style = SpanStyle::default();
+        match spec.name() {
+            "bold" => style.weight = Some(600.0),
+            "italic" => style.italic = Some(true),
+            "strike" => style.strikethrough = Some(true),
+            "code" => {
+                style.background = Some(ink.with_alpha(INLINE_CODE_TINT));
+                style.background_shape = Some(PILL);
+                style.family = Some(code_font.clone());
+            }
+            "link" => {
+                style.color = Some(accent);
+                style.underline = Some(Underline {
+                    color: accent,
+                    thickness: 1.0,
+                });
+            }
+            _ => return None,
+        }
+        Some(style)
+    }
+}
+
+fn mention_style(
+    draft: ComposerDraft,
+) -> impl Fn(&AtomSpec, &Attrs) -> Option<SpanStyle> + 'static {
+    let accent = Theme::current().get_untracked().accent;
+    move |_, attrs| {
+        Some(SpanStyle {
+            color: Some(accent),
+            background: Some(accent.with_alpha(TINT_ALPHA)),
+            background_shape: Some(PILL),
+            weight: Some(500.0),
+            replacement: Some(draft.rich.with(|rich| rich.label(attrs).into())),
+            ..SpanStyle::default()
+        })
     }
 }
 
@@ -288,17 +678,14 @@ struct Menu {
 }
 
 impl Menu {
-    fn new(
-        draft: Signal<String>,
-        selection: Signal<Range<usize>>,
-        triggers: Rc<[Trigger]>,
-    ) -> Self {
+    fn new(draft: ComposerDraft, triggers: Rc<[Trigger]>) -> Self {
         let dismissed = signal(None::<usize>);
         let typed = {
             let triggers = triggers.clone();
             memo(move || {
-                let cursor = selection.get().end;
-                draft.with(|text| Token::at(text, cursor, &triggers))
+                draft
+                    .editor
+                    .with(|model| caret_token(model, draft.view, &triggers))
             })
         };
         effect(move || {
@@ -312,17 +699,31 @@ impl Menu {
                 .get()
                 .filter(|token| dismissed.get() != Some(token.range.start))
         });
-        let inserts = signal(Vec::<String>::new());
+        let inserts = signal(Vec::<(String, String)>::new());
+        let chosen = triggers.clone();
         let picker = SearchPickerHandle::new(Vec::new(), move |event| {
             let (SearchPickerEvent::Chose(index), Some(token)) = (event, token.get_untracked())
             else {
                 return;
             };
-            let inserted = inserts.with_untracked(|inserts| format!("{} ", inserts[index]));
-            let caret = token.range.start + inserted.len();
-            batch(|| {
-                draft.update(|draft| draft.replace_range(token.range, &inserted));
-                selection.set(caret..caret);
+            let Some((id, label)) = inserts.with_untracked(|inserts| inserts.get(index).cloned())
+            else {
+                return;
+            };
+            let trigger = &chosen[token.trigger];
+            let shown = format!("{}{label}", trigger.character);
+            let atom = draft.rich.with(|rich| rich.mention_atom(&id, &shown));
+            let (start, mention) = (token.range.start, trigger.mention);
+            draft.edit(|tx| {
+                if mention {
+                    tx.replace(token.range, " ")?;
+                    tx.insert_atom(start, atom)?;
+                    tx.select(Selection::caret(start + ATOM_STR.len() + 1));
+                } else {
+                    tx.replace(token.range, &format!("{id} "))?;
+                    tx.select(Selection::caret(start + id.len() + 1));
+                }
+                Ok(())
             });
         })
         .max_matches(MAX_MATCHES);
@@ -331,13 +732,24 @@ impl Menu {
         effect(move || {
             let Some(trigger) = source.get() else { return };
             let items = (offered[trigger].items)();
-            inserts.set(items.iter().map(|item| item.id().to_owned()).collect());
+            inserts.set(
+                items
+                    .iter()
+                    .map(|item| (item.id().to_owned(), item.label().to_owned()))
+                    .collect(),
+            );
             picker.set_items(items);
         });
         effect(move || {
             if let Some(token) = token.get() {
-                let query = draft.with_untracked(|text| token.query(text).to_owned());
-                picker.query().set(query);
+                let query = draft.editor.with_untracked(|model| {
+                    let word: String = model
+                        .document()
+                        .text_for_range(token.range.clone())
+                        .collect();
+                    word.chars().skip(1).collect::<String>()
+                });
+                batch(|| picker.query().set(query));
             }
         });
         let empty = memo(move || {
@@ -399,50 +811,39 @@ impl Menu {
     }
 }
 
-type Edit = fn(&str, Range<usize>) -> (String, Range<usize>);
+fn caret_token(model: &Editor, view: ViewId, triggers: &[Trigger]) -> Option<Token> {
+    let caret = model.selection(view).ok()?.primary();
+    if !caret.is_caret() {
+        return None;
+    }
+    let doc = model.document();
+    let start = doc.block_containing(caret.head).ok()?.range().start;
+    let text: String = doc.text_for_range(start..caret.head).collect();
+    let token = Token::at(&text, text.len(), triggers)?;
+    Some(Token {
+        trigger: token.trigger,
+        range: start + token.range.start..start + token.range.end,
+    })
+}
 
-const TOOLS: [(IconName, &str, Edit); 7] = [
-    (IconName::Bold, "Bold", |text, range| {
-        wrap(text, range, "**", "**")
-    }),
-    (IconName::Italic, "Italic", |text, range| {
-        wrap(text, range, "_", "_")
-    }),
-    (IconName::Strikethrough, "Strikethrough", |text, range| {
-        wrap(text, range, "~~", "~~")
-    }),
-    (IconName::Link, "Link", link),
-    (IconName::List, "List", |text, range| {
-        prefix_lines(text, range, "- ")
-    }),
-    (IconName::TextQuote, "Quote", |text, range| {
-        prefix_lines(text, range, "> ")
-    }),
-    (IconName::Code, "Code", |text, range| {
-        wrap(text, range, "`", "`")
-    }),
-];
-
-fn toolbar(draft: Signal<String>, selection: Signal<Range<usize>>, id: Option<String>) -> Div {
-    let tools = TOOLS
+fn toolbar(
+    draft: ComposerDraft,
+    use_tool: impl Fn(Tool) + Copy + 'static,
+    id: Option<String>,
+) -> Div {
+    let marks = memo(move || draft.active_marks());
+    let kind = memo(move || draft.active_kind());
+    let all = draft.rich.with(Tool::all);
+    let tools = all
         .into_iter()
         .enumerate()
-        .flat_map(|(index, (icon, label, change))| {
+        .flat_map(|(index, (icon, label, tool, _))| {
             let button = icon_button(icon, label.to_owned())
                 .control_size(ControlSize::Small)
                 .focus_policy(FocusPolicy::None)
-                .on_click(move || {
-                    let (text, range) = draft.with_untracked(|text| {
-                        change(text, clamp(text, selection.get_untracked()))
-                    });
-                    batch(|| {
-                        draft.set(text);
-                        selection.set(range);
-                    });
-                })
-                .when_some(id.part(label.to_lowercase()), |button, id| {
-                    button.test_id(id)
-                });
+                .selected(move || marks.with(|marks| tool.active(marks, kind.get())))
+                .on_click(move || use_tool(tool))
+                .when_some(id.part(label.to_lowercase()), IconButton::test_id);
             let rule = (index == INLINE_TOOLS).then(|| {
                 separator()
                     .vertical()
@@ -461,50 +862,91 @@ fn toolbar(draft: Signal<String>, selection: Signal<Range<usize>>, id: Option<St
     }
 }
 
-fn clamp(text: &str, range: Range<usize>) -> Range<usize> {
-    let bound = |at: usize| text.floor_char_boundary(at.min(text.len()));
-    let (start, end) = (
-        bound(range.start.min(range.end)),
-        bound(range.start.max(range.end)),
-    );
-    start..end
-}
-
-fn wrap(text: &str, range: Range<usize>, open: &str, close: &str) -> (String, Range<usize>) {
-    let mut marked = String::with_capacity(text.len() + open.len() + close.len());
-    marked.push_str(&text[..range.start]);
-    marked.push_str(open);
-    marked.push_str(&text[range.clone()]);
-    marked.push_str(close);
-    marked.push_str(&text[range.end..]);
-    (marked, range.start + open.len()..range.end + open.len())
-}
-
-fn link(text: &str, range: Range<usize>) -> (String, Range<usize>) {
-    let (marked, label) = wrap(text, range, "[", "]()");
-    let caret = label.end + 2;
-    (marked, caret..caret)
-}
-
-fn prefix_lines(text: &str, range: Range<usize>, prefix: &str) -> (String, Range<usize>) {
-    let first = text[..range.start]
-        .rfind('\n')
-        .map_or(0, |newline| newline + 1);
-    let mut marked = String::with_capacity(text.len() + prefix.len());
-    marked.push_str(&text[..first]);
-    let mut added = 0;
-    for (index, line) in text[first..range.end].split('\n').enumerate() {
-        if index > 0 {
-            marked.push('\n');
-        }
-        marked.push_str(prefix);
-        marked.push_str(line);
-        added += prefix.len();
+fn link_field(
+    draft: ComposerDraft,
+    prompt: LinkPrompt,
+    field: FocusHandle,
+    id: Option<String>,
+) -> impl View {
+    let close = move || {
+        batch(|| {
+            prompt.open.set(false);
+            prompt.url.set(String::new());
+        });
+        field.focus();
+    };
+    let input = entry(prompt.url, prompt.focus, None, Some("Link"))
+        .autofocus()
+        .placeholder("Paste a link and press Enter", Role::TextMuted)
+        .on_submit(move |typed| {
+            let href = typed.trim();
+            if !href.is_empty() {
+                draft.link(href);
+            }
+            close();
+        })
+        .on_key_down(move |event| {
+            if event.key == Key::Escape {
+                close();
+                event.stop_propagation();
+            }
+        })
+        .when_some(id, Editable::test_id);
+    view! {
+        <div flex items_center gap=Space::X2 px=Space::X1>
+            {Icon::new(IconName::Link, Role::TextMuted)}
+            <div flex_1 min_w=0.0>{input}</div>
+        </div>
     }
-    marked.push_str(&text[range.end..]);
-    (marked, range.start + prefix.len()..range.end + added)
 }
 
-const MAX_ROWS: usize = 6;
+fn blank(doc: &Document) -> bool {
+    doc.text()
+        .chunks_in(0..doc.text().len_bytes())
+        .all(|chunk| chunk.trim().is_empty())
+}
+
+fn trimmed(doc: Document, code_block: KindId) -> Document {
+    let mut model = Editor::new(doc);
+    let Ok(view) = model.attach(Selection::caret(0)) else {
+        return model.document().clone();
+    };
+    let _ = model.edit(view, |tx| {
+        let doc = tx.doc();
+        let (text, len) = (doc.text().to_string(), doc.text().len_bytes());
+        let end = text.trim_end().len();
+        let start = (len - text.trim_start().len()).min(end);
+        let (first, last) = (doc.block_containing(start)?, doc.block_containing(end)?);
+        let start = if first.kind() == code_block {
+            first.range().start
+        } else {
+            start
+        };
+        let end = if last.kind() == code_block {
+            last.range().end
+        } else {
+            end
+        };
+        let (kind, attrs, depth) = (first.kind(), first.attrs(), first.depth());
+        tx.replace(end..len, "")?;
+        tx.replace(0..start, "")?;
+        let head = tx
+            .doc()
+            .block_at(0)
+            .ok_or(EditError::InvalidStructure)?
+            .id();
+        tx.retype(head, kind, attrs)?;
+        tx.set_depth(head, depth)
+    });
+    model.document().clone()
+}
+
+const FIELD_MAX_HEIGHT: f32 = 6.0 * 20.0;
 const MAX_MATCHES: usize = 50;
 const INLINE_TOOLS: usize = 3;
+const CODE_TINT: f32 = 0.04;
+const INLINE_CODE_TINT: f32 = 0.07;
+const PILL: BackgroundShape = BackgroundShape {
+    radius: Radius::Inner.px(),
+    outset: 2.0 * HAIRLINE,
+};

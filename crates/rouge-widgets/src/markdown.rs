@@ -746,6 +746,7 @@ fn mark_style(
         }),
         strikethrough: marks.contains(Marks::STRIKETHROUGH).then_some(true),
         family: code.then(code_font),
+        replacement: None,
     }
 }
 

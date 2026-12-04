@@ -3,7 +3,7 @@ use rouge::core::view;
 use rouge::core::{Div, Styled, div};
 use rouge::markdown::MarkdownStream;
 use rouge::reactive::{Signal, keyed_list, signal, sleep, spawn};
-use rouge::widgets::{Message, composer, transcript};
+use rouge::widgets::{ComposerDraft, ComposerMessage, Message, RichText, composer, transcript};
 use std::time::Duration;
 
 const REPLY: &str = "Try **Soft Machinery** by Ines Okafor.\n\n\
@@ -27,8 +27,13 @@ fn chat(status: Signal<String>) -> Cell {
         stream.finish();
     });
     thread.push((0, Message::assistant(opening)));
-    let (draft, busy, generation) = (signal(String::new()), signal(false), signal(0usize));
-    let send = move |said: String| {
+    let (draft, busy, generation) = (
+        ComposerDraft::new(RichText::new()),
+        signal(false),
+        signal(0usize),
+    );
+    let send = move |said: ComposerMessage| {
+        let said = said.markdown();
         let reply = signal(MarkdownStream::new());
         thread.push((thread.len(), Message::user(said)));
         thread.push((thread.len(), Message::assistant(reply)));

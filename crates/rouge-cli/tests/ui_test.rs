@@ -39,7 +39,35 @@ fn do_sends_the_steps_and_prints_every_turn_of_the_reply() -> TestResult {
     let steps = ["click add", "type \"a;b\"", "idle"]
         .map(str::to_owned)
         .to_vec();
-    assert_eq!(app.asked()?, Asked::Do { steps, at: None });
+    let (at, user) = (None, false);
+    assert_eq!(app.asked()?, Asked::Do { steps, at, user });
+    Ok(())
+}
+
+#[test]
+fn do_as_user_asks_the_app_to_lift_the_steps_into_user_turns() -> TestResult {
+    let reply = Reply {
+        seq: 1,
+        turns: vec![turn(1, Actor::User, "scroll list 0 -80", "~ list", None)],
+        ..Reply::default()
+    };
+    let app = FakeAppBuilder::default().reply(reply).build()?;
+    let output = app.rouge(&[
+        "ui",
+        "do",
+        "--as-user",
+        "scroll list 0 -40; scroll list 0 -40",
+    ])?;
+    assert_eq!(
+        String::from_utf8(output.stdout)?,
+        "#1 [user] scroll list 0 -80\n  ~ list\n"
+    );
+    assert!(output.status.success());
+    let steps = ["scroll list 0 -40", "scroll list 0 -40"]
+        .map(str::to_owned)
+        .to_vec();
+    let (at, user) = (None, true);
+    assert_eq!(app.asked()?, Asked::Do { steps, at, user });
     Ok(())
 }
 
@@ -74,6 +102,7 @@ fn a_failed_step_and_a_refused_request_both_exit_with_an_error() -> TestResult {
     let guarded = Asked::Do {
         steps: vec!["click add".to_owned()],
         at: Some(1),
+        user: false,
     };
     assert_eq!(app.asked()?, guarded);
     Ok(())

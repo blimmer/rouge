@@ -6,7 +6,8 @@ use crate::marks::{ATOM_CHAR, Atom, Mark, MarkOp, Ranged, project};
 use crate::node::{Fragment, Node};
 use crate::position::{Anchor, Bias, Edit, Patch, Point, ToOffset, Utf16Point};
 use crate::rope::{Chunks, Rope, TextDimension};
-use crate::schema::{KindId, MarkId, Schema, TextModel};
+use crate::schema::{KindId, MarkId, MarkSpec, Schema, TextModel};
+use crate::selection::Selection;
 use crate::sync::{Change, Op, Span, SyncBatch};
 use crate::text_crdt::TextCrdt;
 use crate::transaction::Transaction;
@@ -232,6 +233,109 @@ impl Document {
             }
         }
         out
+    }
+
+    pub fn marks_at(&self, at: impl ToOffset) -> Vec<Mark> {
+        let at = at.clip_offset(self, Bias::Left);
+        self.inherited(at..at)
+    }
+
+    pub fn active_marks(&self, selection: &Selection, stored: Option<&[Mark]>) -> Vec<Mark> {
+        let primary = selection.primary();
+        if primary.is_caret() {
+            return stored.map_or_else(|| self.marks_at(primary.head), <[Mark]>::to_vec);
+        }
+        let pieces: Vec<(KindId, Range<usize>)> = selection
+            .ranges()
+            .iter()
+            .flat_map(|range| self.text_pieces(range.range()))
+            .collect();
+        let mut candidates: Vec<Mark> = Vec::new();
+        for (_, piece) in &pieces {
+            for ranged in self.marks(piece.clone()) {
+                if !candidates.contains(&ranged.value) {
+                    candidates.push(ranged.value);
+                }
+            }
+        }
+        candidates.retain(|mark| {
+            let mut allowed = pieces
+                .iter()
+                .filter(|(kind, _)| self.schema.allows_mark(*kind, mark.kind))
+                .peekable();
+            allowed.peek().is_some() && allowed.all(|(_, piece)| self.covers(piece.clone(), mark))
+        });
+        candidates
+    }
+
+    pub fn common_kind<T: ToOffset>(&self, range: Range<T>) -> Option<KindId> {
+        let mut kinds = self
+            .blocks_in(self.clip_range(&range))
+            .map(|block| block.kind());
+        let first = kinds.next()?;
+        kinds.all(|kind| kind == first).then_some(first)
+    }
+
+    pub(crate) fn blocks_in(&self, range: Range<usize>) -> impl Iterator<Item = BlockRef<'_>> {
+        let lines = self.line_of(range.start)..=self.line_of(range.end);
+        lines.filter_map(|index| self.block_at(index))
+    }
+
+    pub(crate) fn inherited(&self, range: Range<usize>) -> Vec<Mark> {
+        let Ok(block) = self.block_containing(range.start) else {
+            return Vec::new();
+        };
+        if range.start <= block.range().start {
+            return Vec::new();
+        }
+        let before = self.clip_offset(range.start - 1, Bias::Left)..range.start;
+        let after = (range.end < block.range().end)
+            .then(|| range.end..self.clip_offset(range.end + 1, Bias::Right));
+        let following = after.map_or_else(Vec::new, |after| self.marks(after));
+        self.marks(before)
+            .into_iter()
+            .map(|ranged| ranged.value)
+            .filter(|mark| {
+                self.schema
+                    .mark(mark.kind)
+                    .is_some_and(MarkSpec::is_inclusive)
+                    || following.iter().any(|next| next.value == *mark)
+            })
+            .collect()
+    }
+
+    pub(crate) fn covers(&self, range: Range<usize>, mark: &Mark) -> bool {
+        let mut at = range.start;
+        let mut spans: Vec<Range<usize>> = self
+            .marks(range.clone())
+            .into_iter()
+            .filter(|ranged| ranged.value == *mark)
+            .map(|ranged| ranged.range)
+            .collect();
+        spans.sort_by_key(|span| span.start);
+        for span in spans {
+            if span.start > at {
+                return false;
+            }
+            at = at.max(span.end);
+        }
+        at >= range.end
+    }
+
+    pub(crate) fn text_pieces(&self, range: Range<usize>) -> Vec<(KindId, Range<usize>)> {
+        if range.is_empty() {
+            return Vec::new();
+        }
+        self.blocks_in(range.clone())
+            .map(|block| {
+                let span = block.range();
+                (
+                    block.kind(),
+                    span.start.max(range.start)..span.end.min(range.end),
+                )
+            })
+            .filter(|(_, piece)| !piece.is_empty())
+            .collect()
     }
 
     pub fn atoms<T: ToOffset>(&self, range: Range<T>) -> Vec<(usize, Atom)> {

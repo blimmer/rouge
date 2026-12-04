@@ -4853,6 +4853,7 @@ version = "0.11.1"
 dependencies = [
  "linkify",
  "pulldown-cmark",
+ "rouge-editor",
  "rouge-syntax",
  "serde",
  "unicase",

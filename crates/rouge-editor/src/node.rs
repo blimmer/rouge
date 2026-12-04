@@ -40,6 +40,14 @@ impl Node {
         &self.text
     }
 
+    pub fn attrs(&self) -> &Attrs {
+        &self.attrs
+    }
+
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
     pub fn text(mut self, text: impl Into<String>) -> Self {
         let text = text.into();
         self.text = match LineEnding::normalize(&text) {
@@ -64,6 +72,11 @@ impl Node {
             self.text.insert_str(byte, ATOM_STR);
             self.atoms.push((byte, atom));
         }
+        self
+    }
+
+    pub fn at_depth(mut self, depth: usize) -> Self {
+        self.depth = depth;
         self
     }
 

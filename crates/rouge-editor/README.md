@@ -168,6 +168,39 @@ The history records only the local edits of this editor. Thus an undo cannot rem
 
 `Update::transaction` gives the `TransactionId` of the undo step that holds the change. A merged change gives the identifier of the step that it joined. `Editor::rollback(id)` undoes that step and removes it from the history, but only if it is still the last step. Use it to cancel a composition from an input method.
 
+`tx.checkpoint()` divides one transaction into two undo steps. The changes before the checkpoint are the first step, and the changes after it are the second step. A filter that turns typed text into a format can use a checkpoint. Then the first undo removes only the format and keeps the typed text.
+
+### Marks while typing
+
+The editor decides the marks of all text that a local transaction types. The marks of the anchors alone do not decide them.
+
+- If the view has stored marks, the typed text gets exactly those marks.
+- If the view has no stored marks, the typed text gets the marks of the character before it. A mark that is not inclusive continues only if the character after the text also has it. Text at the start of a block gets no marks.
+- If the transaction adds or removes a mark on the typed text, the editor keeps that change.
+
+The stored marks stay while the person types. They go when the caret moves for another reason. A line break keeps the marks of the line above it for the next typed text. `Editor::stored_marks(view)` gives `None` if the view has no stored marks.
+
+`tx.toggle_mark(mark)` adds the mark to the selection, or removes it if all of the selected text already has it. With a caret, it changes only the stored marks, so the next typed text starts or stops the mark. `tx.toggle_kind(kind)` changes all selected blocks to that kind, or back to the default kind if all of them already have it. `Editor::active_marks(view)` and `Document::active_marks` give the marks of the whole selection, or the marks that the caret will type. `Document::common_kind(range)` gives the kind if all blocks in the range have the same kind.
+
+```rust
+let mut editor = Editor::new(Document::new(ReplicaId::new(1), schema, [Node::new(paragraph)])?);
+let view = editor.attach(Selection::caret(0))?;
+editor.edit(view, |tx| tx.toggle_mark(Mark::new(bold)))?;
+editor.edit(view, |tx| {
+    tx.replace(0..0, "loud")?;
+    tx.select(Selection::caret(4));
+    Ok(())
+})?;
+editor.edit(view, |tx| tx.toggle_mark(Mark::new(bold)))?;
+editor.edit(view, |tx| {
+    tx.replace(4..4, " quiet")?;
+    tx.select(Selection::caret(10));
+    Ok(())
+})?;
+let marks = editor.document().marks(0..10);
+assert_eq!(marks[0].range, 0..4);
+```
+
 ## Positions that move with the text
 
 A byte offset is correct for only one snapshot. An `Anchor` identifies a byte by its identity. `anchor_before` stays with the byte before the position, and `anchor_after` stays with the byte after it. You can convert an anchor to an offset in any later snapshot.

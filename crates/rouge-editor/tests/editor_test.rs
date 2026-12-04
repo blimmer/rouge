@@ -8,9 +8,9 @@ use rouge_editor::{
 #[test]
 fn merged_typing_undoes_as_one_group_until_the_group_is_sealed() -> TestResult {
     let mut scene = Peer::builder(source("")).build()?;
-    typed(&mut scene, "ab", HistoryMode::Merge)?;
+    scene.type_text("ab")?;
     scene.editor.seal_history();
-    typed(&mut scene, "cd", HistoryMode::Merge)?;
+    scene.type_text("cd")?;
     assert_eq!(scene.text(), "abcd");
 
     assert_eq!(
@@ -46,7 +46,7 @@ fn transactions_keep_their_id_through_merges_undo_and_redo() -> TestResult {
 fn rollback_only_undoes_the_named_transaction_while_it_is_the_latest() -> TestResult {
     let mut scene = Peer::builder(source("")).build()?;
     let first = typed_once(&mut scene, "a", HistoryMode::Separate)?.ok_or("recorded")?;
-    typed(&mut scene, "b", HistoryMode::Separate)?;
+    typed_once(&mut scene, "b", HistoryMode::Separate)?;
     assert!(scene.editor.rollback(first).is_none());
     assert_eq!(scene.text(), "ab");
     scene.undo();
@@ -182,13 +182,111 @@ fn stored_marks_style_the_next_typed_text_until_the_caret_moves() -> TestResult 
         Ok(())
     })?;
     assert_eq!(scene.doc().marks(0..3)[0].range, 1..2);
-    assert_eq!(scene.editor.stored_marks(scene.view)?.len(), 1);
+    assert_eq!(
+        scene.editor.stored_marks(scene.view)?.map(<[Mark]>::len),
+        Some(1)
+    );
 
     scene.edit(|tx| {
         tx.select(Selection::caret(0));
         Ok(())
     })?;
-    assert_eq!(scene.editor.stored_marks(scene.view)?, []);
+    assert_eq!(scene.editor.stored_marks(scene.view)?, None);
+    Ok(())
+}
+
+#[test]
+fn turning_a_mark_off_at_the_end_of_its_run_keeps_the_next_text_plain() -> TestResult {
+    let kinds = Kinds::new()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("")])?).build()?;
+    scene.edit(|tx| tx.toggle_mark(Mark::new(kinds.bold)))?;
+    scene.type_text("ab")?;
+    scene.edit(|tx| tx.toggle_mark(Mark::new(kinds.bold)))?;
+    scene.type_text("cd")?;
+    assert_eq!(scene.mark_spans(kinds.bold), [(0, 2)]);
+
+    scene.edit(|tx| {
+        tx.select(Selection::caret(0));
+        Ok(())
+    })?;
+    scene.edit(|tx| {
+        tx.select(Selection::caret(4));
+        Ok(())
+    })?;
+    scene.type_text("e")?;
+    assert_eq!(scene.text(), "abcde");
+    assert_eq!(scene.mark_spans(kinds.bold), [(0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn typing_inside_or_after_an_inclusive_mark_inherits_it() -> TestResult {
+    let kinds = Kinds::new()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("ab cd")])?)
+        .caret(2)
+        .build()?;
+    scene.edit(|tx| tx.add_mark(0..2, Mark::new(kinds.bold)))?;
+    scene.type_text("X")?;
+    assert_eq!(scene.mark_spans(kinds.bold), [(0, 3)]);
+    assert_eq!(
+        scene.editor.active_marks(scene.view)?,
+        [Mark::new(kinds.bold)]
+    );
+    Ok(())
+}
+
+#[test]
+fn marks_added_by_the_same_transaction_survive_on_inserted_text() -> TestResult {
+    let kinds = Kinds::new()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("")])?).build()?;
+    scene.edit(|tx| {
+        tx.replace(0..0, "hey")?;
+        tx.add_mark(0..3, Mark::new(kinds.italic))?;
+        tx.select(Selection::caret(3));
+        Ok(())
+    })?;
+    assert_eq!(scene.mark_spans(kinds.italic), [(0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn splitting_a_block_carries_the_inherited_marks_to_the_new_line() -> TestResult {
+    let kinds = Kinds::new()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("a")])?)
+        .caret(1)
+        .build()?;
+    scene.edit(|tx| tx.add_mark(0..1, Mark::new(kinds.bold)))?;
+    assert_eq!(scene.editor.stored_marks(scene.view)?, None);
+    scene.type_text("\nb")?;
+    assert_eq!(scene.text(), "a\nb");
+    assert_eq!(scene.mark_spans(kinds.bold), [(0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_checkpoint_splits_one_edit_into_two_undo_steps() -> TestResult {
+    let kinds = Kinds::new()?;
+    let mut scene = Peer::builder(kinds.document([kinds.paragraph("*a")])?)
+        .caret(2)
+        .build()?;
+    scene.edit(|tx| {
+        tx.history(HistoryMode::Merge);
+        tx.replace(2..2, "*")?;
+        tx.select(Selection::caret(3));
+        tx.checkpoint();
+        tx.replace(2..3, "")?;
+        tx.replace(0..1, "")?;
+        tx.add_mark(0..1, Mark::new(kinds.italic))
+    })?;
+    assert_eq!(scene.text(), "a");
+    assert_eq!(scene.caret()?, 1);
+
+    scene.undo();
+    assert_eq!((scene.text().as_str(), scene.caret()?), ("*a*", 3));
+    assert_eq!(scene.doc().marks(0..3), []);
+
+    scene.undo();
+    assert_eq!((scene.text().as_str(), scene.caret()?), ("*a", 2));
     Ok(())
 }
 
@@ -251,19 +349,6 @@ impl Filter for NoDigits {
             Ok(())
         }
     }
-}
-
-fn typed(scene: &mut Peer, text: &str, mode: HistoryMode) -> TestResult {
-    for c in text.chars() {
-        let at = scene.caret()?;
-        scene.edit(|tx| {
-            tx.history(mode);
-            tx.replace(at..at, c.encode_utf8(&mut [0; 4]))?;
-            tx.select(Selection::caret(at + c.len_utf8()));
-            Ok(())
-        })?;
-    }
-    Ok(())
 }
 
 fn typed_once(

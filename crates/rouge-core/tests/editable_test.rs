@@ -5,8 +5,9 @@ mod editor;
 
 use rouge_core::Wake;
 use rouge_core::editor::{
-    Attrs, Document, Edit, EditError, Editor, HistoryMode, KindSpec, Mark, MarkSpec, Node, Patch,
-    PeerPresence, ReplicaId, Schema, Selection, SelectionGoal, TextModel, ViewId,
+    Atom, AtomKindId, AtomSpec, AttrKind, AttrSpec, Attrs, Document, Edit, EditError, Editor,
+    HistoryMode, KindSpec, Mark, MarkId, MarkSpec, Node, Patch, PeerPresence, ReplicaId, Schema,
+    Selection, SelectionGoal, TextModel, ViewId,
 };
 use rouge_core::testing::{
     BLUE, RED, TestResult, TestUi, TestUiBuilder, WHITE, assert_near, counter,
@@ -18,7 +19,10 @@ use rouge_core::{
 };
 use rouge_reactive::{Runtime, Signal, signal};
 use rouge_render::headless::Image;
+use std::cell::RefCell;
 use std::error::Error;
+use std::ops::Range;
+use std::rc::Rc;
 
 #[test]
 fn editing_keeps_reactive_glyph_spans_and_selection() -> TestResult {
@@ -772,6 +776,77 @@ fn dragging_across_blocks_selects_paints_copies_cuts_replaces_and_undoes() -> Te
 }
 
 #[test]
+fn a_document_that_submits_on_enter_still_splits_blocks_on_shift_enter() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let submitted = Rc::new(RefCell::new(Vec::new()));
+    let record = submitted.clone();
+    let doc = BlockDoc::new(&["hello", "world"])?;
+    let mut ui = doc.build_submitting(Some(Rc::new(move |text: &str| {
+        record.borrow_mut().push(text.to_owned());
+    })));
+    ui.click_on("block-1")?;
+    ui.press("end");
+    ui.press("enter");
+    assert_eq!(*submitted.borrow(), ["hello\nworld"]);
+    assert_eq!(source(doc.editor), "hello\nworld");
+
+    ui.press("shift-enter");
+    ui.type_text("!");
+    assert_eq!(source(doc.editor), "hello\nworld\n!");
+    assert_eq!(submitted.borrow().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn copying_and_pasting_within_a_document_keeps_the_marks() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let doc = BlockDoc::new(&["bold plain"])?;
+    let bold = doc.bold;
+    let doc = doc.marked(0..4, bold)?;
+    let mut ui = doc.build();
+    ui.set_clipboard(MemoryClipboard::new());
+    ui.click_on("block-0")?;
+    ui.press("cmd-a");
+    ui.press("cmd-c");
+    ui.press("end");
+    ui.press("cmd-v");
+    assert_eq!(source(doc.editor), "bold plainbold plain");
+    assert_eq!(doc.marks(bold), [0..4, 10..14]);
+
+    let outside = MemoryClipboard::new();
+    ui.set_clipboard(outside.clone());
+    outside.set_text("bold");
+    ui.press("cmd-v");
+    assert_eq!(source(doc.editor), "bold plainbold plainbold");
+    assert_eq!(doc.marks(bold), [0..4, 10..14]);
+    Ok(())
+}
+
+#[test]
+fn an_atom_shows_its_replacement_as_one_unit_and_copies_as_that_text() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let doc = BlockDoc::new(&["hi  there"])?.with_atom(3, "@Maya Okafor")?;
+    let mut ui = doc.build();
+    let clipboard = MemoryClipboard::new();
+    ui.set_clipboard(clipboard.clone());
+    let atom = ui.text_bounds("\u{FFFC}").ok_or("the atom is laid out")?;
+    let word = ui.text_bounds("there").ok_or("the word is laid out")?;
+    assert!(
+        atom.size.width > word.size.width,
+        "{atom:?} shows its label"
+    );
+
+    ui.click_on("block-0")?;
+    ui.press("cmd-a");
+    ui.press("cmd-c");
+    assert_eq!(clipboard.text().as_deref(), Some("hi @Maya Okafor there"));
+    ui.press("end");
+    ui.press("left left left left left left backspace");
+    assert_eq!(source(doc.editor), "hi  there");
+    Ok(())
+}
+
+#[test]
 fn keyboard_navigation_and_selection_cross_block_boundaries() -> TestResult {
     let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["alpha", "beta", "gamma"])?;
@@ -1091,10 +1166,14 @@ fn page_keys_move_a_document_caret_a_viewport_at_a_time_onto_unmounted_lines() -
     Ok(())
 }
 
+type Submit = Rc<dyn Fn(&str)>;
+
 #[derive(Clone, Copy)]
 struct BlockDoc {
     editor: Signal<Editor>,
     view: ViewId,
+    bold: MarkId,
+    mention: AtomKindId,
     size: (f32, f32),
     no_wrap: bool,
 }
@@ -1102,6 +1181,9 @@ struct BlockDoc {
 impl BlockDoc {
     fn new(lines: &[&str]) -> Result<Self, Box<dyn Error>> {
         let mut schema = Schema::builder();
+        let bold = schema.mark(MarkSpec::new("bold"));
+        let mention =
+            schema.atom(AtomSpec::new("mention").attr(AttrSpec::new("label", AttrKind::Text)));
         let paragraph = schema.kind(KindSpec::new("paragraph", TextModel::Text));
         let nodes = lines.iter().map(|line| Node::new(paragraph).text(*line));
         let doc = Document::new(ReplicaId::new(1), schema.build()?, nodes)?;
@@ -1110,8 +1192,36 @@ impl BlockDoc {
         Ok(BlockDoc {
             editor: signal(model),
             view,
+            bold,
+            mention,
             size: (320.0, 200.0),
             no_wrap: false,
+        })
+    }
+
+    fn marked(self, range: Range<usize>, mark: MarkId) -> Result<Self, EditError> {
+        self.editor
+            .try_update(|model| model.edit(self.view, |tx| tx.add_mark(range, Mark::new(mark))))
+            .ok_or(EditError::UnknownView)??;
+        Ok(self)
+    }
+
+    fn with_atom(self, at: usize, label: &str) -> Result<Self, EditError> {
+        let atom = Atom::new(self.mention).with_attrs(Attrs::new().with("label", label));
+        self.editor
+            .try_update(|model| model.edit(self.view, |tx| tx.insert_atom(at, atom).map(|_| ())))
+            .ok_or(EditError::UnknownView)??;
+        Ok(self)
+    }
+
+    fn marks(self, mark: MarkId) -> Vec<Range<usize>> {
+        self.editor.with_untracked(|model| {
+            let doc = model.document();
+            doc.marks(0..doc.text().len_bytes())
+                .into_iter()
+                .filter(|ranged| ranged.value.kind == mark)
+                .map(|ranged| ranged.range)
+                .collect()
         })
     }
 
@@ -1126,11 +1236,16 @@ impl BlockDoc {
     }
 
     fn build(self) -> TestUi {
+        self.build_submitting(None)
+    }
+
+    fn build_submitting(self, on_submit: Option<Submit>) -> TestUi {
         let BlockDoc {
             editor,
             view,
             size,
             no_wrap,
+            ..
         } = self;
         let ui = TestUiBuilder::default().size(size.0, size.1);
         ui.clear(Color::WHITE).build(move || {
@@ -1142,6 +1257,17 @@ impl BlockDoc {
                 .gap(10.0)
                 .p(10.0)
                 .selection_color(Color::RED.with_alpha(0.35))
+                .atom_style(|_, attrs| {
+                    let label = attrs.get("label").and_then(|label| label.as_text());
+                    Some(SpanStyle {
+                        replacement: label.map(Into::into),
+                        ..SpanStyle::default()
+                    })
+                })
+                .submit_on_enter(on_submit.is_some())
+                .when_some(on_submit, |document, submit| {
+                    document.on_submit(move |text| submit(text))
+                })
                 .blocks(move |id| {
                     let index = editor.with_untracked(|model| {
                         let block = model.document().block(id);

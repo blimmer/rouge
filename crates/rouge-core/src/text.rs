@@ -9,6 +9,7 @@ use parley::{
     FontFamily, FontStyle, FontWeight, IndentOptions, Layout, LayoutContext, Line, LineHeight,
     OverflowWrap, PositionedLayoutItem, Run, Selection, StyleProperty,
 };
+use rouge_editor::ATOM_CHAR;
 use rouge_render::{Color, ImageData};
 use rustc_hash::{FxHashMap, FxHasher};
 use std::borrow::Cow;
@@ -25,9 +26,10 @@ use swash::zeno::{Angle, Format, Transform, Vector};
 pub const SUBPIXEL_BUCKETS: u8 = 4;
 const GENERATION_LIMIT: usize = 4096;
 const WIDTHS_PER_TEXT: usize = 4;
+const SPACER: &str = "\u{2007}";
 
 type Segment = (Range<usize>, u16);
-type SpaceKey = (Cow<'static, str>, u32, u32, bool);
+type SpaceKey = (Cow<'static, str>, u32, u32, bool, &'static str);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Underline {
@@ -51,6 +53,7 @@ pub struct SpanStyle {
     pub underline: Option<Underline>,
     pub strikethrough: Option<bool>,
     pub family: Option<Cow<'static, str>>,
+    pub replacement: Option<Arc<str>>,
 }
 
 impl SpanStyle {
@@ -63,6 +66,7 @@ impl SpanStyle {
         self.underline = other.underline.or(self.underline);
         self.strikethrough = other.strikethrough.or(self.strikethrough);
         self.family = other.family.clone().or(self.family.take());
+        self.replacement = other.replacement.clone().or(self.replacement.take());
     }
 }
 
@@ -283,7 +287,14 @@ struct Shaped {
     len: usize,
     wrap: TextWrap,
     ellipsis: Option<Rc<Ellipsis>>,
+    labels: Rc<[Label]>,
     cuts: Vec<Option<Cut>>,
+}
+
+struct Label {
+    index: usize,
+    layout: Layout<u16>,
+    baseline: f32,
 }
 
 struct Ellipsis {
@@ -605,6 +616,17 @@ impl TextLayout {
                 let offset = (cut.x, line.metrics().baseline - ellipsis.baseline);
                 self.for_each_glyph_in(&mark, usize::MAX, offset, &mut f);
             }
+            for label in self.shaped.labels.iter() {
+                let Some((x, baseline)) = cluster_at(&line, label.index) else {
+                    continue;
+                };
+                if cut.is_none_or(|cut| x < cut.x)
+                    && let Some(shown) = label.layout.lines().next()
+                {
+                    let offset = (x, baseline - label.baseline);
+                    self.for_each_glyph_in(&shown, usize::MAX, offset, &mut f);
+                }
+            }
         }
     }
 
@@ -873,25 +895,49 @@ impl TextSystem {
             palette,
         } = request;
         let tabbed = text.contains('\t');
-        let source = if tabbed {
-            Cow::Owned(text.replace('\t', " "))
+        let atoms: Vec<(usize, u16, Arc<str>)> = text
+            .match_indices(ATOM_CHAR)
+            .filter_map(|(index, _)| {
+                let class = segment_at(segments, index);
+                let label = palette[usize::from(class)].replacement.clone()?;
+                Some((index, class, label))
+            })
+            .collect();
+        let source = if tabbed || !atoms.is_empty() {
+            let mut source = text.replace('\t', " ");
+            for (index, ..) in &atoms {
+                source.replace_range(*index..index + SPACER.len(), SPACER);
+            }
+            Cow::Owned(source)
         } else {
             Cow::Borrowed(*text)
         };
-        let stops = if tabbed {
+        let mut stops = if tabbed {
             tab_stops(text, style.tab_size, |index| {
                 let class = segment_at(segments, index);
-                self.space(style, &palette[usize::from(class)])
+                self.measure(" ", style, &palette[usize::from(class)])
             })
         } else {
             Vec::new()
         };
+        let mut labels = Vec::with_capacity(atoms.len());
+        for (index, class, label) in atoms {
+            let mut layout = self.build(&label, style, &[(0..label.len(), class)], palette, &[]);
+            layout.break_all_lines(None);
+            let spacer = self.measure(SPACER, style, &palette[usize::from(class)]);
+            stops.push((index..index + SPACER.len(), layout.width() - spacer));
+            labels.push(Label {
+                index,
+                baseline: layout.first_baseline().unwrap_or_default(),
+                layout,
+            });
+        }
         let mut layout = self.build(&source, style, segments, palette, &stops);
         let indent = match style.wrap_indent {
             WrapIndent::Leading { extra_columns } if style.wrap == TextWrap::Wrap => {
                 layout.break_all_lines(None);
                 leading_width(&layout, text)
-                    + f32::from(extra_columns) * self.space(style, &SpanStyle::default())
+                    + f32::from(extra_columns) * self.measure(" ", style, &SpanStyle::default())
             }
             _ => 0.0,
         };
@@ -912,6 +958,7 @@ impl TextSystem {
             len: text.len(),
             wrap: style.wrap,
             ellipsis,
+            labels: labels.into(),
             cuts: Vec::new(),
         }
     }
@@ -926,11 +973,11 @@ impl TextSystem {
         }
     }
 
-    fn space(&mut self, style: &TextStyle, span: &SpanStyle) -> f32 {
+    fn measure(&mut self, text: &'static str, style: &TextStyle, span: &SpanStyle) -> f32 {
         let family = span.family.as_ref().unwrap_or(&style.family).clone();
         let weight = span.weight.unwrap_or(style.weight);
         let italic = span.italic.unwrap_or(style.italic);
-        let key = (family, style.size.to_bits(), weight.to_bits(), italic);
+        let key = (family, style.size.to_bits(), weight.to_bits(), italic, text);
         if let Some(width) = self.spaces.get(&key) {
             return *width;
         }
@@ -944,7 +991,7 @@ impl TextSystem {
             align: TextAlign::Start,
             ..*style
         };
-        let mut layout = self.build(" ", &plain, &[], &[], &[]);
+        let mut layout = self.build(text, &plain, &[], &[], &[]);
         layout.break_all_lines(None);
         let width = layout.width();
         self.spaces.insert(key, width);
@@ -957,7 +1004,7 @@ impl TextSystem {
         style: &TextStyle,
         segments: &[Segment],
         palette: &[SpanStyle],
-        stops: &[(usize, f32)],
+        stops: &[(Range<usize>, f32)],
     ) -> Layout<u16> {
         let mut builder = self
             .layouts
@@ -1000,8 +1047,8 @@ impl TextSystem {
             }
             builder.push(StyleProperty::Brush(*class), range.clone());
         }
-        for &(index, spacing) in stops {
-            builder.push(StyleProperty::LetterSpacing(spacing), index..=index);
+        for (range, spacing) in stops {
+            builder.push(StyleProperty::LetterSpacing(*spacing), range.clone());
         }
         builder.build(text)
     }
@@ -1184,12 +1231,27 @@ fn shape_of(style: &TextStyle) -> (&str, [u32; 3], bool, TextAlign, TextWrap, Wr
     )
 }
 
-fn font_of(span: &SpanStyle) -> (Option<u32>, Option<bool>, Option<&str>) {
+fn font_of(span: &SpanStyle) -> (Option<u32>, Option<bool>, Option<&str>, Option<&str>) {
     (
         span.weight.map(f32::to_bits),
         span.italic,
         span.family.as_deref(),
+        span.replacement.as_deref(),
     )
+}
+
+fn cluster_at(line: &Line<'_, u16>, index: usize) -> Option<(f32, f32)> {
+    line.items().find_map(|item| {
+        let PositionedLayoutItem::GlyphRun(run) = item else {
+            return None;
+        };
+        let mut x = run.offset();
+        run.run().visual_clusters().find_map(|cluster| {
+            let found = (cluster.text_range().start == index).then_some((x, run.baseline()));
+            x += cluster.advance();
+            found
+        })
+    })
 }
 
 fn variation(run: &Run<'_, u16>) -> u64 {
@@ -1263,7 +1325,11 @@ fn leading_width(layout: &Layout<u16>, text: &str) -> f32 {
         .sum()
 }
 
-fn tab_stops(text: &str, tab_size: u8, mut space: impl FnMut(usize) -> f32) -> Vec<(usize, f32)> {
+fn tab_stops(
+    text: &str,
+    tab_size: u8,
+    mut space: impl FnMut(usize) -> f32,
+) -> Vec<(Range<usize>, f32)> {
     let tab_size = usize::from(tab_size);
     let mut column = 0;
     let mut stops = Vec::new();
@@ -1277,7 +1343,7 @@ fn tab_stops(text: &str, tab_size: u8, mut space: impl FnMut(usize) -> f32) -> V
                     tab_size - column % tab_size
                 };
                 let advance = space(index);
-                stops.push((index, advance * columns as f32 - advance));
+                stops.push((index..index + 1, advance * columns as f32 - advance));
                 column += columns;
             }
             _ => column += 1,

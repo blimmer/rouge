@@ -263,23 +263,6 @@ fn block(member: Member, id: BlockId, kinds: Kinds) -> impl View {
 fn toggle_mark(member: &Member, mark: MarkId) {
     let view = member.view();
     member.editor().update(|model| {
-        let Ok(selection) = model.selection(view) else {
-            return;
-        };
-        let span = selection.primary().range();
-        if span.is_empty() {
-            return;
-        }
-        let marks = model.document().marks(span.clone());
-        let covered = marks
-            .iter()
-            .any(|ranged| ranged.value.kind == mark && ranged.range == span);
-        let _ = model.edit(view, |tx| {
-            if covered {
-                tx.remove_mark(span, mark)
-            } else {
-                tx.add_mark(span, Mark::new(mark))
-            }
-        });
+        let _ = model.edit(view, |tx| tx.toggle_mark(Mark::new(mark)));
     });
 }

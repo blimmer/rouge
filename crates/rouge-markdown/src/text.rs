@@ -5,7 +5,13 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 const OPENABLE_SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
-const MENTION_SCHEME: &str = "mention:";
+pub(crate) const MENTION_SCHEME: &str = "mention:";
+
+pub(crate) fn openable(destination: &str) -> bool {
+    OPENABLE_SCHEMES
+        .iter()
+        .any(|scheme| destination.starts_with(scheme))
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MarkdownMarks(u8);
@@ -52,9 +58,7 @@ pub struct MarkdownLinkRange {
 impl MarkdownLinkRange {
     #[must_use]
     pub fn openable(&self) -> bool {
-        OPENABLE_SCHEMES
-            .iter()
-            .any(|scheme| self.destination.starts_with(scheme))
+        openable(&self.destination)
     }
 
     #[must_use]
@@ -300,13 +304,7 @@ impl TextBuilder {
         let mut rest = 0;
         for link in LinkFinder::new().links(&run) {
             let destination = match link.kind() {
-                LinkKind::Url
-                    if OPENABLE_SCHEMES
-                        .iter()
-                        .any(|scheme| link.as_str().starts_with(scheme)) =>
-                {
-                    link.as_str().to_owned()
-                }
+                LinkKind::Url if openable(link.as_str()) => link.as_str().to_owned(),
                 LinkKind::Email => format!("mailto:{}", link.as_str()),
                 _ => continue,
             };

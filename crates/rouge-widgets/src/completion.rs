@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 #[derive(Clone)]
 pub struct Trigger {
-    character: char,
+    pub(crate) character: char,
+    pub(crate) mention: bool,
     at_start: bool,
     pub(crate) empty: String,
     pub(crate) items: Rc<dyn Fn() -> Vec<PickerItem>>,
@@ -15,6 +16,7 @@ impl Trigger {
     pub fn new(character: char, items: impl Fn() -> Vec<PickerItem> + 'static) -> Self {
         Self {
             character,
+            mention: false,
             at_start: false,
             empty: "No matches".to_owned(),
             items: Rc::new(items),
@@ -33,6 +35,13 @@ impl Trigger {
                 .collect()
         })
         .empty("No emoji found")
+    }
+
+    pub fn mentions(character: char, items: impl Fn() -> Vec<PickerItem> + 'static) -> Self {
+        Self {
+            mention: true,
+            ..Self::new(character, items)
+        }
     }
 
     pub fn at_start(mut self) -> Self {
@@ -68,12 +77,5 @@ impl Token {
             trigger,
             range: start..cursor,
         })
-    }
-
-    pub(crate) fn query<'a>(&self, text: &'a str) -> &'a str {
-        let word = text.get(self.range.clone()).unwrap_or_default();
-        word.char_indices()
-            .nth(1)
-            .map_or("", |(after, _)| &word[after..])
     }
 }

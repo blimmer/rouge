@@ -12,7 +12,9 @@ use crate::tree::{ElementId, Kind};
 use crate::view::{BuildCx, Div, Op, Patch, Text, TextOp, View, div};
 use crate::window::EditAction;
 use crate::{DelegateStyle, Styled};
-use rouge_editor::{Attrs, BlockId, Document, Editor, MarkSpec, ReplicaId, Selection, ViewId};
+use rouge_editor::{
+    AtomSpec, Attrs, BlockId, Document, Editor, MarkSpec, ReplicaId, Selection, ViewId,
+};
 use rouge_macros::component;
 use rouge_reactive::{ReadSignal, Scope, Signal, effect, memo, on_cleanup, run_in, use_context};
 use rouge_render::Color;
@@ -101,6 +103,8 @@ pub struct EditableDocument {
     view: ViewId,
     scope: EditScope,
     select_all_on_focus: bool,
+    on_submit: Option<TextHandler>,
+    submit_on_enter: bool,
 }
 
 #[component]
@@ -113,12 +117,28 @@ pub fn editable_document(binding: (Signal<Editor>, ViewId)) -> EditableDocument 
         view: binding.1,
         scope,
         select_all_on_focus: false,
+        on_submit: None,
+        submit_on_enter: false,
     }
 }
 
 impl EditableDocument {
     pub fn child(mut self, child: impl View) -> Self {
         self.div = self.div.child(child);
+        self
+    }
+
+    pub fn submit_on_enter(mut self, submit: bool) -> Self {
+        self.submit_on_enter = submit;
+        self
+    }
+
+    #[track_caller]
+    pub fn on_submit(mut self, f: impl Fn(&str) + 'static) -> Self {
+        let owner = Scope::current();
+        self.on_submit = Some(Rc::new(move |text| {
+            run_in(owner, || f(text));
+        }));
         self
     }
 
@@ -218,6 +238,14 @@ impl Editable {
         self
     }
 
+    pub fn atom_style(
+        mut self,
+        f: impl Fn(&AtomSpec, &Attrs) -> Option<SpanStyle> + 'static,
+    ) -> Self {
+        self.scope.atom_style = Some(Rc::new(f));
+        self
+    }
+
     #[track_caller]
     pub fn on_paste(mut self, f: impl Fn(ClipboardMedia) + 'static) -> Self {
         let owner = Scope::current();
@@ -294,6 +322,14 @@ impl EditableDocument {
         f: impl Fn(&MarkSpec, &Attrs) -> Option<SpanStyle> + 'static,
     ) -> Self {
         self.scope.mark_style = Some(Rc::new(f));
+        self
+    }
+
+    pub fn atom_style(
+        mut self,
+        f: impl Fn(&AtomSpec, &Attrs) -> Option<SpanStyle> + 'static,
+    ) -> Self {
+        self.scope.atom_style = Some(Rc::new(f));
         self
     }
 
@@ -620,7 +656,7 @@ impl View for EditableDocument {
             link: Link { view, block: None },
         };
         let div = self.div.provide_with_id(context);
-        let submit = (None, false);
+        let submit = (self.on_submit, self.submit_on_enter);
         mount_scope(div, self.scope, bound, self.select_all_on_focus, submit, cx);
     }
 }

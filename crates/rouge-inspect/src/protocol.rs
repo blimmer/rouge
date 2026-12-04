@@ -1,5 +1,6 @@
 use crate::turn::{Actor, Turn};
 use serde::{Deserialize, Serialize};
+use std::ops::Not;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
@@ -17,6 +18,8 @@ pub enum Command {
         steps: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<u64>,
+        #[serde(default, skip_serializing_if = "Not::not")]
+        user: bool,
     },
     Turns {
         #[serde(default)]

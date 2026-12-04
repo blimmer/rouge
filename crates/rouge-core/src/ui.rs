@@ -1446,7 +1446,7 @@ impl Ui {
         !event.stopped.get()
     }
 
-    fn scroll_target(&self, by: Point, elastic: bool) -> Option<LayerId> {
+    pub(crate) fn scroll_target(&self, by: Point, elastic: bool) -> Option<LayerId> {
         let targets = self.tree.scroll_targets();
         let moves = |layer: &&LayerId| {
             self.tree

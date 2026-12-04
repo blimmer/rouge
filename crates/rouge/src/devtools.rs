@@ -170,8 +170,8 @@ type Run = Pin<Box<dyn Future<Output = ()>>>;
 pub(crate) struct Devtools {
     server: Server,
     panes: Vec<Pane>,
-    jobs: VecDeque<(WindowId, Vec<String>, Held)>,
-    active: Option<(WindowId, Run, Held)>,
+    jobs: VecDeque<(WindowId, Vec<String>, Held, bool)>,
+    active: Option<(WindowId, Run, Held, bool)>,
     wake: Rc<Cell<Option<Instant>>>,
     notify: Notify,
     shots: PathBuf,
@@ -239,7 +239,7 @@ impl Devtools {
         while let Some(gone) = self.panes.iter().find(finished) {
             self.closed(gone.id);
         }
-        let driven = self.driven();
+        let (driven, lifting) = (self.driven(), self.lifting());
         for pane in &mut self.panes {
             if let Picking::Choosing(Some(at)) = pane.picking {
                 if now >= at {
@@ -248,7 +248,7 @@ impl Devtools {
                     sooner(at);
                 }
             }
-            if driven != Some(pane.id) {
+            if driven != Some(pane.id) || lifting {
                 pane.journal(|journal, ui| journal.settle(ui, false));
             }
         }
@@ -258,14 +258,14 @@ impl Devtools {
         self.wake.set(None);
         loop {
             if self.active.is_none() {
-                let Some((window, steps, held)) = self.jobs.pop_front() else {
+                let Some((window, steps, held, user)) = self.jobs.pop_front() else {
                     break;
                 };
-                self.begin(window, steps, held);
+                self.begin(window, steps, held, user);
                 continue;
             }
             let mut context = Context::from_waker(Waker::noop());
-            let polled = (self.active.as_mut()).map(|(_, run, _)| run.as_mut().poll(&mut context));
+            let polled = (self.active.as_mut()).map(|(_, run, ..)| run.as_mut().poll(&mut context));
             let Some(Poll::Ready(())) = polled else {
                 break;
             };
@@ -381,6 +381,10 @@ impl Devtools {
         self.active.as_ref().map(|(window, ..)| *window)
     }
 
+    fn lifting(&self) -> bool {
+        self.active.as_ref().is_some_and(|(.., user)| *user)
+    }
+
     fn answer(&mut self, asked: Asked, now: Instant) {
         let refused = |id: u64, error: String| Reply {
             id,
@@ -430,7 +434,7 @@ impl Devtools {
                 pane.release(Held { since: at, ..held }, Some(stale));
             }
             Command::Do { steps, .. } if steps.is_empty() => pane.release(held, None),
-            Command::Do { steps, .. } => self.jobs.push_back((pane.id, steps, held)),
+            Command::Do { steps, user, .. } => self.jobs.push_back((pane.id, steps, held, user)),
             Command::Turns { since, last } => {
                 let mut reply = pane.reply(id, since, None);
                 let last = last.unwrap_or(usize::MAX);
@@ -458,12 +462,12 @@ impl Devtools {
         }
     }
 
-    fn begin(&mut self, window: WindowId, steps: Vec<String>, held: Held) {
+    fn begin(&mut self, window: WindowId, steps: Vec<String>, held: Held, user: bool) {
         let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == window) else {
             return;
         };
         pane.journal(|journal, ui| journal.settle(ui, true));
-        pane.driver.borrow_mut().ui().lift_input(false);
+        pane.driver.borrow_mut().ui().lift_input(user);
         pane.pointer = Pointer::Driven;
         let stage = LiveStage {
             driver: pane.driver.clone(),
@@ -473,11 +477,11 @@ impl Devtools {
             shots: self.shots.clone(),
             frames: 0,
         };
-        self.active = Some((window, Box::pin(batch(stage, steps)), held));
+        self.active = Some((window, Box::pin(batch(stage, steps, user)), held, user));
     }
 
     fn finish(&mut self) {
-        let Some((window, _, held)) = self.active.take() else {
+        let Some((window, _, held, _)) = self.active.take() else {
             return;
         };
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == window) {
@@ -491,7 +495,7 @@ impl Devtools {
         let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == window) else {
             return false;
         };
-        if let Some((_, _, held)) = self.active.take_if(|(active, ..)| *active == window) {
+        if let Some((_, _, held, _)) = self.active.take_if(|(active, ..)| *active == window) {
             pane.pointer = Pointer::Strayed;
             let mut driver = pane.driver.borrow_mut();
             let ui = driver.ui();
@@ -529,7 +533,10 @@ impl Devtools {
     }
 }
 
-async fn batch(mut stage: LiveStage, steps: Vec<String>) {
+async fn batch(mut stage: LiveStage, steps: Vec<String>, user: bool) {
+    if user {
+        return lifted(stage, steps).await;
+    }
     for (index, line) in steps.iter().enumerate() {
         stage.journal(|journal, ui| journal.open(ui, Actor::Agent, line.trim().to_owned()));
         let done = match line.parse::<Step>() {
@@ -559,6 +566,25 @@ async fn batch(mut stage: LiveStage, steps: Vec<String>) {
             }
         });
         if failed {
+            break;
+        }
+    }
+}
+
+async fn lifted(mut stage: LiveStage, steps: Vec<String>) {
+    for line in steps {
+        let done = match line.parse::<Step>() {
+            Ok(step) => perform(&mut stage, &step).await,
+            Err(error) => Err(InspectError::from(error)),
+        };
+        if let Err(error) = done {
+            stage.journal(|journal, ui| {
+                journal.open(ui, Actor::Agent, line.trim().to_owned());
+                if let Some(turn) = journal.last_mut() {
+                    turn.entry.error = Some(error.to_string());
+                }
+                journal.close(ui);
+            });
             break;
         }
     }

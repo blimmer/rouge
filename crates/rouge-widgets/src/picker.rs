@@ -133,6 +133,10 @@ impl PickerItem {
         &self.id
     }
 
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
     fn indexed(mut self) -> Self {
         self.search.clear();
         let parts = [

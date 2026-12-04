@@ -60,6 +60,7 @@ To watch or drive an app that is already running, build it with the `devtools` f
 | Let the user show you something | `rouge ui wait`: it returns once they have acted and then paused |
 | Ask which element they mean | `rouge ui pick`: they click it (or press Ctrl+Shift+C first) and you get its outline |
 | Act only if nothing changed unseen | `rouge ui do --at 45 'click delete'` |
+| Act as the user, to reproduce what only their input does | `rouge ui do --as-user 'scroll list 0 -40; run 0.03; scroll list 0 -40'`: input is lifted into user turns and steps do not wait for calm |
 | Turn a session into a test | `rouge ui export --since 38` prints steps for `ROUGE_SCRIPT` or `ui.play` |
 
 `inspect <target>` is a step that prints one element, what it is inside and what is below it. A real press or key in the window stops your step, and the reply says `interrupted` with the user's turn. `shot` and `film` print the path of a PNG under `$XDG_RUNTIME_DIR/rouge`. Devtools listen in debug builds unless `ROUGE_DEVTOOLS=0`, and in release builds only with `ROUGE_DEVTOOLS=1`.

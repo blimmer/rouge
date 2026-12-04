@@ -6,7 +6,16 @@ fn a_request_is_one_flat_object_named_by_its_command_and_survives_the_wire() -> 
     let steps = vec!["click add".to_owned()];
     let at = Some(45);
     let commands = [
-        Command::Do { steps, at },
+        Command::Do {
+            steps: steps.clone(),
+            at,
+            user: false,
+        },
+        Command::Do {
+            steps,
+            at: None,
+            user: true,
+        },
         Command::Turns {
             since: 4,
             last: None,

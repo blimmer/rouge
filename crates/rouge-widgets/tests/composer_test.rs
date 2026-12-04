@@ -2,20 +2,26 @@ use rouge_core::access::Role as AccessRole;
 use rouge_core::testing::{TestResult, counter};
 use rouge_core::view;
 use rouge_core::{Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_markdown::{MentionSyntax, RichText};
+use rouge_reactive::{Runtime, Signal, signal};
 use rouge_widgets::testing::component_test;
-use rouge_widgets::{Material, PickerItem, Trigger, composer};
+use rouge_widgets::{ComposerDraft, ComposerMessage, Material, PickerItem, Trigger, composer};
+use std::ops::Range;
 
 #[test]
 fn a_composer_sends_on_enter_or_its_button_and_turns_into_stop_while_busy() -> TestResult {
     let _entered = Runtime::new().enter();
-    let (draft, busy, sent) = (signal(String::new()), signal(false), signal(Vec::new()));
+    let (draft, busy, sent) = (
+        ComposerDraft::new(RichText::new()),
+        signal(false),
+        signal(Vec::new()),
+    );
     let (stops, stop) = counter();
     let mut ui = component_test().size(400.0, 200.0).build(move || {
         view! {
             <div p=10.0 pt=60.0>
                 <composer draft=draft test_id="composer" placeholder="Message #design-system" busy=busy
-                     on_send={move |said: String| sent.update(|sent| sent.push(said))}
+                     on_send={recorder(sent)}
                      on_stop=stop w=360.0/>
             </div>
         }
@@ -26,7 +32,7 @@ fn a_composer_sends_on_enter_or_its_button_and_turns_into_stop_while_busy() -> T
     ui.type_text("  quiet piano ");
     ui.press("enter");
     assert_eq!(sent.get(), ["quiet piano"], "enter sends the trimmed draft");
-    assert_eq!(draft.get(), "", "and clears it");
+    assert_eq!(draft.markdown(), "", "and clears it");
     ui.type_text("more");
     ui.click_on("composer-send")?;
     assert_eq!(sent.get().len(), 2);
@@ -45,7 +51,7 @@ fn a_composer_sends_on_enter_or_its_button_and_turns_into_stop_while_busy() -> T
     ui.type_text("again");
     ui.press("enter");
     assert_eq!(sent.get().len(), 2, "nothing is sent while busy");
-    assert_eq!(draft.get(), "again", "and the draft is kept");
+    assert_eq!(draft.markdown(), "again", "and the draft is kept");
     ui.click_on("composer-stop")?;
     assert_eq!(stops.get(), 1, "clicking stop fires on_stop");
     busy.set(false);
@@ -60,7 +66,10 @@ fn a_composer_sends_on_enter_or_its_button_and_turns_into_stop_while_busy() -> T
 #[test]
 fn typing_a_trigger_opens_matching_completions_that_arrows_and_enter_choose_from() -> TestResult {
     let _entered = Runtime::new().enter();
-    let (draft, sent) = (signal(String::new()), signal(Vec::<String>::new()));
+    let (draft, sent) = (
+        ComposerDraft::new(RichText::new()),
+        signal(Vec::<String>::new()),
+    );
     let mut ui = component_test().size(480.0, 400.0).build(move || {
         let people = Trigger::new('@', || {
             ["Priya Nair", "Tom Lindqvist", "Maya Okafor"]
@@ -70,7 +79,7 @@ fn typing_a_trigger_opens_matching_completions_that_arrows_and_enter_choose_from
         view! {
             <div p=10.0 pt=300.0>
                 <composer draft=draft test_id="composer" completions=[people, Trigger::emoji()]
-                     on_send={move |said: String| sent.update(|sent| sent.push(said))} w=440.0/>
+                     on_send={recorder(sent)} w=440.0/>
             </div>
         }
     });
@@ -95,7 +104,7 @@ fn typing_a_trigger_opens_matching_completions_that_arrows_and_enter_choose_from
     ui.press("enter");
     ui.run(0.3);
     assert_eq!(
-        draft.get(),
+        draft.markdown(),
         "ping @Maya Okafor ",
         "enter accepts instead of sending"
     );
@@ -110,7 +119,7 @@ fn typing_a_trigger_opens_matching_completions_that_arrows_and_enter_choose_from
     ui.press("tab");
     ui.run(0.3);
     assert_eq!(
-        draft.get(),
+        draft.markdown(),
         "ping @Maya Okafor @Tom Lindqvist ",
         "arrows move and tab accepts"
     );
@@ -132,9 +141,9 @@ fn typing_a_trigger_opens_matching_completions_that_arrows_and_enter_choose_from
     ui.run(0.3);
     ui.press("enter");
     assert!(
-        draft.get().ends_with("🎉 "),
+        draft.markdown().ends_with("🎉 "),
         "emoji complete to the glyph: {}",
-        draft.get()
+        draft.markdown()
     );
     ui.press("enter");
     assert_eq!(sent.get().len(), 1);
@@ -142,9 +151,9 @@ fn typing_a_trigger_opens_matching_completions_that_arrows_and_enter_choose_from
 }
 
 #[test]
-fn the_formatting_toolbar_opens_on_demand_and_marks_up_the_selection() -> TestResult {
+fn the_formatting_toolbar_opens_on_demand_and_formats_the_selection() -> TestResult {
     let _entered = Runtime::new().enter();
-    let draft = signal(String::new());
+    let draft = ComposerDraft::new(RichText::new());
     let mut ui = component_test().size(480.0, 200.0).build(move || {
         view! {
             <div p=10.0>
@@ -163,10 +172,125 @@ fn the_formatting_toolbar_opens_on_demand_and_marks_up_the_selection() -> TestRe
     ui.type_text("ship it");
     ui.press("shift-left shift-left");
     ui.click_on("composer-tool-bold")?;
-    assert_eq!(draft.get(), "ship **it**");
+    assert_eq!(draft.markdown(), "ship **it**");
+    assert!(
+        ui.text_bounds("ship **it**").is_none(),
+        "the field shows formatting, not markdown"
+    );
     ui.click_on("composer-tool-quote")?;
-    assert_eq!(draft.get(), "> ship **it**");
+    assert_eq!(draft.markdown(), "> ship **it**");
+    ui.click_on("composer-tool-bold")?;
+    assert_eq!(
+        draft.markdown(),
+        "> ship it",
+        "a second click takes the style off"
+    );
     ui.access_node(AccessRole::Button, "Strikethrough")?;
+    Ok(())
+}
+
+#[test]
+fn typed_markdown_and_shortcuts_become_formatting_that_sends_as_markdown() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let (draft, sent) = (
+        ComposerDraft::new(RichText::new()),
+        signal(Vec::<String>::new()),
+    );
+    let mut ui = component_test().size(480.0, 200.0).build(move || {
+        view! {
+            <div p=10.0 pt=40.0>
+                <composer draft=draft test_id="composer" w=440.0
+                     on_send={recorder(sent)}/>
+            </div>
+        }
+    });
+    ui.click_on("composer-input")?;
+    ui.type_text("say **hi** to 2*3*4 ");
+    assert_eq!(draft.markdown(), "say **hi** to 2\\*3\\*4 ");
+    ui.press("cmd-i");
+    ui.type_text("now");
+    ui.press("cmd-i");
+    ui.type_text(" ok");
+    assert_eq!(draft.markdown(), "say **hi** to 2\\*3\\*4 _now_ ok");
+    ui.press("cmd-z");
+    assert_eq!(
+        draft.markdown(),
+        "say **hi**",
+        "undo takes back the last words"
+    );
+    ui.press("cmd-z");
+    assert_eq!(
+        draft.markdown(),
+        "say \\*\\*hi\\*\\*",
+        "and then the conversion, leaving the typed markdown"
+    );
+    ui.press("enter");
+    assert_eq!(sent.get(), ["say \\*\\*hi\\*\\*"]);
+    Ok(())
+}
+
+#[test]
+fn a_chosen_mention_is_one_styled_token_that_sends_as_the_hosts_syntax() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let rich = RichText::new().mentions(Tokens);
+    let (draft, sent) = (ComposerDraft::new(rich), signal(Vec::<String>::new()));
+    let mut ui = component_test().size(480.0, 400.0).build(move || {
+        let people = Trigger::mentions('@', || {
+            [("U1", "Priya Nair"), ("U2", "Maya Okafor")]
+                .map(|(id, name)| PickerItem::new(id, name))
+                .into()
+        });
+        view! {
+            <div p=10.0 pt=300.0>
+                <composer draft=draft test_id="composer" completions=[people]
+                     on_send={recorder(sent)} w=440.0/>
+            </div>
+        }
+    });
+    ui.click_on("composer-input")?;
+    ui.type_text("hi @may");
+    ui.run(0.3);
+    ui.press("enter");
+    ui.run(0.3);
+    assert_eq!(draft.markdown(), "hi <@U2> ");
+    ui.press("backspace backspace");
+    assert_eq!(
+        draft.markdown(),
+        "hi ",
+        "backspace into a mention removes all of it"
+    );
+    ui.type_text("@pri");
+    ui.run(0.3);
+    ui.press("tab");
+    ui.run(0.3);
+    ui.press("enter");
+    assert_eq!(sent.get(), ["hi <@U1>"]);
+    Ok(())
+}
+
+#[test]
+fn a_draft_loads_from_markdown_and_links_wrap_the_selection() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let draft = ComposerDraft::from_markdown(RichText::new(), "- first\n- second")?;
+    let mut ui = component_test().size(480.0, 240.0).build(move || {
+        view! {
+            <div p=10.0 pt=40.0>
+                <composer draft=draft test_id="composer" w=440.0/>
+            </div>
+        }
+    });
+    ui.run(0.3);
+    assert!(ui.text_bounds("first").is_some() && ui.text_bounds("•").is_some());
+    ui.click_on("composer-input")?;
+    draft.set_markdown("see docs")?;
+    ui.run(0.1);
+    ui.press("cmd-a");
+    ui.press("cmd-k");
+    ui.run(0.3);
+    ui.type_text("https://example.com");
+    ui.press("enter");
+    ui.run(0.3);
+    assert_eq!(draft.markdown(), "[see docs](https://example.com)");
     Ok(())
 }
 
@@ -174,7 +298,7 @@ fn the_formatting_toolbar_opens_on_demand_and_marks_up_the_selection() -> TestRe
 fn a_docked_composer_keeps_its_extras_in_the_bar_and_a_read_only_one_explains_itself() -> TestResult
 {
     let _entered = Runtime::new().enter();
-    let draft = signal(String::new());
+    let draft = ComposerDraft::new(RichText::new());
     let mut ui = component_test().size(400.0, 300.0).build(move || {
         view! {
             <div p=10.0 flex col gap=12.0>
@@ -211,4 +335,23 @@ fn a_docked_composer_keeps_its_extras_in_the_bar_and_a_read_only_one_explains_it
         "a read-only composer has no input"
     );
     Ok(())
+}
+
+fn recorder(sent: Signal<Vec<String>>) -> impl Fn(ComposerMessage) + 'static {
+    move |said: ComposerMessage| sent.update(|sent| sent.push(said.markdown()))
+}
+
+#[derive(Debug)]
+struct Tokens;
+
+impl MentionSyntax for Tokens {
+    fn write(&self, id: &str, _label: &str) -> String {
+        format!("<@{id}>")
+    }
+
+    fn find(&self, text: &str) -> Option<(Range<usize>, String)> {
+        let start = text.find("<@")?;
+        let end = start + text[start..].find('>')? + 1;
+        Some((start..end, text[start + 2..end - 1].to_owned()))
+    }
 }

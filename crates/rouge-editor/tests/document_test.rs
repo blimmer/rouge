@@ -168,7 +168,7 @@ fn slices_copy_kinds_marks_and_atoms_between_documents() -> TestResult {
 
     let target = kinds.document([kinds.paragraph("[]")])?;
     let mut scene = Peer::builder(target).build()?;
-    scene.edit(|tx| tx.paste(1..1, &slice))?;
+    scene.edit(|tx| tx.paste(1..1, &slice).map(|_| ()))?;
     assert_eq!(
         outline(scene.doc()),
         ["paragraph:[world", "heading:Title\u{fffc}]"]

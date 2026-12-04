@@ -92,7 +92,7 @@ pub use components::{
     button, checkbox, disclosure, empty_state, icon_button, list_row, modal, muted_text,
     notification, row_action, section_header, segment, segmented_control,
 };
-pub use composer::{Composer, composer};
+pub use composer::{Composer, ComposerDraft, ComposerMessage, composer};
 pub use data_table::{
     Column, DataTable, IndexedRows, Sort, TableRows, column, data_table, table_rows,
 };
@@ -130,6 +130,7 @@ pub use popover::{Hint, HoverCard, Placement, Popover, Tooltip, hover_card, popo
 pub use profile_card::profile_card;
 pub use progress::{Separator, progress, progress_ring, rail, separator, spinner};
 pub use resizable_panel::{ResizablePanel, Side, panel_toggle, resizable_panel};
+pub use rouge_markdown::{MentionSyntax, RichText};
 pub use rouge_theme::{
     ButtonVariant, ControlState, InteractionState, ModalSize, NoticeTone, SelectionState,
 };

@@ -7,7 +7,7 @@ use crate::marks::{ATOM_STR, Atom, Mark};
 use crate::node::{Fragment, Node, Place};
 use crate::position::{Anchor, ToOffset};
 use crate::schema::{KindId, KindSpec, MarkId, TextModel};
-use crate::selection::Selection;
+use crate::selection::{Selection, SelectionRange};
 use crate::sync::{Change, Op};
 use crate::text_diff::line_diff;
 use std::ops::Range;
@@ -30,7 +30,21 @@ pub struct Transaction {
     pub(crate) selection: Option<Result<Selection<Anchor>, EditError>>,
     pub(crate) stored_marks: Option<Vec<Mark>>,
     pub(crate) history: HistoryMode,
+    pub(crate) checkpoint: Option<Checkpoint>,
+    view: Option<ViewContext>,
     inserted: Vec<Range<usize>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Checkpoint {
+    pub(crate) inverse: usize,
+    pub(crate) selection: Option<Result<Selection<Anchor>, EditError>>,
+}
+
+#[derive(Debug)]
+struct ViewContext {
+    selection: Selection<Anchor>,
+    stored: Option<Vec<Mark>>,
 }
 
 struct Shape {
@@ -49,8 +63,20 @@ impl Transaction {
             selection: None,
             stored_marks: None,
             history: HistoryMode::default(),
+            checkpoint: None,
+            view: None,
             inserted: Vec::new(),
         }
+    }
+
+    pub(crate) fn for_view(
+        doc: Document,
+        selection: Selection<Anchor>,
+        stored: Option<Vec<Mark>>,
+    ) -> Self {
+        let mut transaction = Self::new(doc);
+        transaction.view = Some(ViewContext { selection, stored });
+        transaction
     }
 
     pub(crate) fn into_document(self) -> Document {
@@ -73,8 +99,103 @@ impl Transaction {
         !self.inserted.is_empty()
     }
 
+    pub fn inserted_ranges(&self) -> &[Range<usize>] {
+        &self.inserted
+    }
+
     pub fn revert(&mut self) {
+        let view = self.view.take();
         *self = Self::new(self.before.clone());
+        self.view = view;
+    }
+
+    pub fn selection(&self) -> Result<Selection, EditError> {
+        match (&self.selection, &self.view) {
+            (Some(pending), _) => pending.clone()?.resolve(&self.doc),
+            (None, Some(view)) => view.selection.resolve(&self.doc),
+            (None, None) => Err(EditError::UnknownView),
+        }
+    }
+
+    pub fn stored_marks(&self) -> Option<&[Mark]> {
+        match (&self.stored_marks, &self.view) {
+            (Some(pending), _) => Some(pending),
+            (None, Some(view)) => view.stored.as_deref(),
+            (None, None) => None,
+        }
+    }
+
+    pub fn active_marks(&self) -> Result<Vec<Mark>, EditError> {
+        let selection = self.selection()?;
+        Ok(self.doc.active_marks(&selection, self.stored_marks()))
+    }
+
+    pub fn toggle_mark(&mut self, mark: Mark) -> Result<(), EditError> {
+        let selection = self.selection()?;
+        let active = self.active_marks()?;
+        let on = active.iter().any(|held| held.kind == mark.kind);
+        if selection.primary().is_caret() {
+            let mut stored: Vec<Mark> = active
+                .into_iter()
+                .filter(|held| held.kind != mark.kind)
+                .collect();
+            if !on {
+                stored.push(mark);
+            }
+            self.set_stored_marks(stored);
+            return Ok(());
+        }
+        let mut changed = false;
+        for range in selection.ranges().iter().map(SelectionRange::range) {
+            for (kind, piece) in self.doc.text_pieces(range) {
+                if !self.doc.schema().allows_mark(kind, mark.kind) {
+                    continue;
+                }
+                if on {
+                    self.remove_mark(piece, mark.kind)?;
+                } else {
+                    self.add_mark(piece, mark.clone())?;
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            Ok(())
+        } else {
+            Err(EditError::InvalidStructure)
+        }
+    }
+
+    pub fn toggle_kind(&mut self, kind: KindId) -> Result<(), EditError> {
+        let selection = self.selection()?;
+        let mut blocks: Vec<(BlockId, KindId)> = selection
+            .ranges()
+            .iter()
+            .flat_map(|range| self.doc.blocks_in(range.range()))
+            .map(|block| (block.id(), block.kind()))
+            .collect();
+        blocks.dedup();
+        let target = if blocks.iter().all(|(_, held)| *held == kind) {
+            self.doc.schema().default_kind()
+        } else {
+            kind
+        };
+        let attrs = self.doc.schema().default_attrs(target);
+        for (block, _) in blocks {
+            self.retype(block, target, attrs.clone())?;
+        }
+        Ok(())
+    }
+
+    pub fn checkpoint(&mut self) {
+        let selection = self
+            .selection
+            .clone()
+            .or_else(|| self.view.as_ref().map(|view| Ok(view.selection.clone())));
+        self.checkpoint = Some(Checkpoint {
+            inverse: self.inverse.len(),
+            selection,
+        });
     }
 
     pub fn select(&mut self, selection: Selection) {
@@ -137,6 +258,7 @@ impl Transaction {
         let schema = self.doc.schema().clone();
         let spec = schema.atom(atom.kind).ok_or(EditError::InvalidStructure)?;
         schema.check_atom_attrs(atom.kind, &atom.attrs)?;
+        self.shift_inserted(at, at, ATOM_STR.len());
         let byte = ByteId::new(self.insert(at, ATOM_STR), 0);
         self.set(byte, &KIND, Some(spec.name().into()));
         for (name, value) in atom.attrs.iter() {
@@ -277,28 +399,74 @@ impl Transaction {
         &mut self,
         range: Range<T>,
         fragment: &Fragment,
-    ) -> Result<(), EditError> {
+    ) -> Result<usize, EditError> {
         let at = range.start.to_offset(&self.doc)?;
         let end = range.end.to_offset(&self.doc)?;
         self.replace(at..end, "")?;
-        let depth = self.doc.block_containing(at)?.depth();
+        let (depth, before) = (
+            self.doc.block_containing(at)?.depth(),
+            self.doc.text().len_bytes(),
+        );
         let mut nodes = fragment.nodes.clone();
         for node in &mut nodes {
             node.depth += depth;
         }
-        self.splice(at, &nodes, "", "", false).map(|_| ())
+        self.splice(at, &nodes, "", "", false)?;
+        Ok(at + self.doc.text().len_bytes() - before)
     }
 
     pub(crate) fn fill(&mut self, fragment: Fragment) -> Result<(), EditError> {
         self.splice(0, &fragment.nodes, "", "", true).map(|_| ())
     }
 
-    pub(crate) fn apply_stored(&mut self, marks: &[Mark]) {
-        for range in self.inserted.clone() {
-            for mark in marks {
-                let _ = self.add_mark(range.clone(), mark.clone());
+    fn style_typed(&mut self, typed: Range<usize>) {
+        if self.view.is_none() {
+            return;
+        }
+        let stored = self.stored_marks().map(<[Mark]>::to_vec);
+        for (_, piece) in self.doc.text_pieces(typed.clone()) {
+            let wanted = stored
+                .clone()
+                .unwrap_or_else(|| self.doc.inherited(piece.clone()));
+            for held in self.doc.marks(piece.clone()) {
+                if !wanted.contains(&held.value) {
+                    let _ = self.mark(piece.clone(), held.value.kind, None);
+                }
+            }
+            for mark in wanted {
+                if !self.doc.covers(piece.clone(), &mark) {
+                    let _ = self.mark(piece.clone(), mark.kind, Some(mark.attrs));
+                }
             }
         }
+        let newline = typed.end.saturating_sub(1);
+        if stored.is_none()
+            && self.doc.text().is_char_boundary(newline)
+            && self.doc.contains_str_at(newline, "\n")
+        {
+            let carried = self.doc.inherited(newline..newline);
+            if !carried.is_empty() {
+                self.stored_marks = Some(carried);
+            }
+        }
+    }
+
+    fn shift_inserted(&mut self, start: usize, end: usize, added: usize) {
+        let shifted = |at: usize| at - (end - start) + added;
+        let head = |at: usize| match at {
+            at if at < start => at,
+            at if at >= end => shifted(at),
+            _ => start + added,
+        };
+        let tail = |at: usize| match at {
+            at if at <= start => at,
+            at if at >= end => shifted(at),
+            _ => start,
+        };
+        for range in &mut self.inserted {
+            *range = head(range.start)..tail(range.end).max(head(range.start));
+        }
+        self.inserted.retain(|range| !range.is_empty());
     }
 
     fn replace_one(&mut self, start: usize, end: usize, text: &str) -> Result<(), EditError> {
@@ -317,6 +485,7 @@ impl Transaction {
         } else {
             None
         };
+        self.shift_inserted(start, end, text.len());
         if start < end {
             let spans = self.doc.crdt().spans_in(start..end);
             self.run(Change::SetVisible {
@@ -345,6 +514,7 @@ impl Transaction {
             }
         }
         self.inserted.push(start..start + text.len());
+        self.style_typed(start..start + text.len());
         Ok(())
     }
 
