@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0](https://github.com/jcarver989/rouge/releases/tag/rouge-stories-v0.1.0) - 2026-12-04
+
+### Added
+
+- [**breaking**] Font roles and an opt-out of system fonts in TextSystem
+- Component workbench for stories (rouge-stories) ([#45](https://github.com/jcarver989/rouge/pull/45))
+
+### Fixed
+
+- *(persist)* Keep nothing in app_storage while a script runs

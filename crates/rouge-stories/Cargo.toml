@@ -14,7 +14,7 @@ categories = ["gui", "development-tools::testing"]
 workspace = true
 
 [dependencies]
-rouge = { path = "../rouge", version = "0.10.0", default-features = false, features = ["persist"] }
+rouge = { path = "../rouge", version = "0.11.0", default-features = false, features = ["persist"] }
 serde.workspace = true
 thiserror.workspace = true
 

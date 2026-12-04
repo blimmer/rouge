@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2](https://github.com/jcarver989/rouge/compare/rouge-theme-v0.10.1...rouge-theme-v0.10.2) - 2026-12-04
+
+### Added
+
+- Component workbench for stories (rouge-stories) ([#45](https://github.com/jcarver989/rouge/pull/45))
+
+### Other
+
+- Describe live sessions, the rouge command and script storage
+- Describe fonts, emoji and the emoji-font feature
+
 ## [0.10.1](https://github.com/jcarver989/rouge/compare/rouge-theme-v0.10.0...rouge-theme-v0.10.1) - 2026-12-04
 
 ### Added

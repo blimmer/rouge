@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/jcarver989/rouge/compare/rouge-v0.10.0...rouge-v0.11.0) - 2026-12-04
+
+### Added
+
+- *(rouge)* Serve a live session from apps built with devtools
+- Run scripts, examples tests and benches without system fonts
+- Opt-in bundled emoji font so emoji draw on the web
+- [**breaking**] Font roles and an opt-out of system fonts in TextSystem
+- Component workbench for stories (rouge-stories) ([#45](https://github.com/jcarver989/rouge/pull/45))
+
+### Fixed
+
+- *(persist)* Keep nothing in app_storage while a script runs
+
+### Other
+
+- Describe live sessions, the rouge command and script storage
+- Describe fonts, emoji and the emoji-font feature
+
 ## [0.10.0](https://github.com/jcarver989/rouge/compare/rouge-v0.9.1...rouge-v0.10.0) - 2026-12-04
 
 ### Added
