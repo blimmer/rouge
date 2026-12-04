@@ -1,5 +1,6 @@
 use crate::error::UpdateError;
 use crate::feed::{Download, Feed, Offer};
+use crate::manifest::lowercase_hex;
 use sha2::{Digest, Sha256};
 use std::fs::{File, create_dir_all, read_to_string, write};
 use std::io::{Error as IoError, Read, Write};
@@ -48,7 +49,7 @@ impl Download {
             progress(received.min(self.size), self.size);
         }
         output.sync_all()?;
-        let digest = format!("{:x}", hasher.finalize());
+        let digest = lowercase_hex(&hasher.finalize());
         if received != self.size || digest != self.sha256 {
             return Err(UpdateError::Mismatch(format!(
                 "expected {} bytes with sha256 {} but received {received} with sha256 {digest}",

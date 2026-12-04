@@ -17,17 +17,17 @@ testing = []
 
 [dependencies]
 base64.workspace = true
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 semver = { version = "1", features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 ssh-key = { version = "0.6", default-features = false, features = ["std"] }
 thiserror.workspace = true
 url = "2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-getrandom = { version = "0.3", features = ["std"] }
+getrandom = { version = "0.4", features = ["std"] }
 ureq = { version = "3", optional = true }
 
 tempfile.workspace = true

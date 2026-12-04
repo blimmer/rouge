@@ -7,11 +7,12 @@ use crate::engine::{
 };
 use crate::error::WebViewError;
 use gdkx11::{X11Display, X11Window};
-use glib::object::Cast;
-use glib::{Bytes, VariantDict};
 use gtk::cairo::{RectangleInt, Region};
 use gtk::gio::{Cancellable, IOErrorEnum, MemoryInputStream};
+use gtk::glib::object::Cast;
+use gtk::glib::{Bytes, VariantDict};
 use gtk::prelude::{ContainerExt, FixedExt, GtkWindowExt, WidgetExt};
+use gtk::{gdk, glib};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rouge_core::{Corners, window_scope};
 use rouge_reactive::{Task, provide_context, sleep, spawn, use_context};

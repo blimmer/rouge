@@ -40,6 +40,33 @@ fn bare_email_addresses_become_mailto_links() -> TestResult {
 }
 
 #[test]
+fn non_breaking_spaces_end_bare_urls_and_email_addresses() -> TestResult {
+    let content = paragraph("https://a.dev&nbsp;next me@b.dev&nbsp;x")?;
+    assert_eq!(
+        links(&content),
+        [
+            (0..13, "https://a.dev".to_owned()),
+            (20..28, "mailto:me@b.dev".to_owned())
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn bare_urls_keep_delimiters_followed_by_a_slash() -> TestResult {
+    let content = paragraph("see https://x.dev/!/")?;
+    assert_eq!(links(&content), [(4..20, "https://x.dev/!/".to_owned())]);
+    Ok(())
+}
+
+#[test]
+fn bare_urls_with_ipv6_hosts_become_links() -> TestResult {
+    let content = paragraph("see http://[::1]:8080/")?;
+    assert_eq!(links(&content), [(4..22, "http://[::1]:8080/".to_owned())]);
+    Ok(())
+}
+
+#[test]
 fn explicit_links_code_and_other_schemes_are_left_alone() -> TestResult {
     let content = paragraph("[docs](https://a.dev) `https://b.dev` ftp://c.dev")?;
     assert_eq!(content.text(), "docs https://b.dev ftp://c.dev");

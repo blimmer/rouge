@@ -95,7 +95,7 @@ web-sys = { version = "0.3", features = [
 workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.19.3", default-features = false }
+muda = { version = "0.22.1", default-features = false }
 objc2 = "0.6.3"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData"] }

@@ -45,12 +45,10 @@ jni = "0.22.4"
 android-activity = { version = "0.6.1", features = ["game-activity"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gdk = "0.18"
-gdkx11 = "0.18"
-glib = "0.18"
-gtk = "0.18"
+gdkx11 = "0.19"
+gtk = "0.19"
 raw-window-handle = "0.6"
-webkit2gtk = { version = "2.0", features = ["v2_40"] }
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-events = "0.3"
@@ -77,12 +75,6 @@ harness = false
 name = "platform_linux_test"
 path = "tests/platform/linux_test.rs"
 harness = false
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-gdkx11 = "0.18"
-glib = "0.18"
-gtk = "0.18"
-raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2 = "0.6.3"

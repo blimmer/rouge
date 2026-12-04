@@ -2,7 +2,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, TokenStreamExt, quote};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
-use syn::punctuated::{Pair, Punctuated};
+use syn::punctuated::Punctuated;
 use syn::token::{Brace, Bracket, Paren};
 use syn::{Block, Expr, ExprBlock, Ident, Lit, LitStr, Path, Stmt, Token, braced, parenthesized};
 
@@ -168,8 +168,7 @@ impl Parse for Value {
             parenthesized!(content in input);
             let mut args = Punctuated::<Expr, Token![,]>::parse_terminated(&content)?;
             if args.len() == 1 && !args.trailing_punct() {
-                let only = args.pop().map(Pair::into_value);
-                return Ok(Value::Expr(only.expect("one argument")));
+                return Ok(Value::Expr(args.pop().expect("one argument")));
             }
             return Ok(Value::Args(args));
         }

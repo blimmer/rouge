@@ -336,19 +336,20 @@ impl Shaped {
                 hanging: true,
             },
         );
-        self.layout
-            .break_all_lines(width.filter(|_| self.wrap == TextWrap::Wrap));
-        let cut_at = width.filter(|width| self.ellipsis.is_some() && self.layout.width() > *width);
-        if self.ellipsis.is_some() && cut_at.is_none() {
-            self.layout.break_all_lines(width);
-        }
         let alignment = match self.align {
             TextAlign::Start => Alignment::Start,
             TextAlign::Center => Alignment::Center,
             TextAlign::End => Alignment::End,
             TextAlign::Justify => Alignment::Justify,
         };
-        self.layout.align(alignment, AlignmentOptions::default());
+        self.layout
+            .set_alignment(alignment, AlignmentOptions::default());
+        self.layout
+            .break_all_lines(width.filter(|_| self.wrap == TextWrap::Wrap));
+        let cut_at = width.filter(|width| self.ellipsis.is_some() && self.layout.width() > *width);
+        if self.ellipsis.is_some() && cut_at.is_none() {
+            self.layout.break_all_lines(width);
+        }
         self.cuts = match (&self.ellipsis, cut_at) {
             (Some(ellipsis), Some(width)) => self
                 .layout

@@ -1,7 +1,7 @@
 use crate::error::UpdateError;
 use crate::feed::Feed;
 use crate::keys::SecretKey;
-use crate::manifest::{Artifact, Manifest};
+use crate::manifest::{Artifact, Manifest, lowercase_hex};
 use semver::Version;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -106,7 +106,7 @@ pub fn feed(url: &str, key: &SecretKey, current: &str) -> Result<Feed, UpdateErr
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    lowercase_hex(&Sha256::digest(bytes))
 }
 
 fn respond(stream: TcpStream, files: &HashMap<String, Vec<u8>>) -> IoResult<()> {

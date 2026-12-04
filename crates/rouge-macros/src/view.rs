@@ -473,8 +473,7 @@ impl Expander {
                 let (subject, arms) = (&matched.expr, &matched.arms);
                 let arms = arms.iter().map(|arm| {
                     let (pat, body) = (&arm.pat, &arm.body);
-                    let guard = arm.guard.as_ref().map(|(_, guard)| quote!(if #guard));
-                    quote!(#pat #guard => #root::View::into_any(#body),)
+                    quote!(#pat => #root::View::into_any(#body),)
                 });
                 quote!(match #subject { #(#arms)* })
             }

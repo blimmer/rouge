@@ -3,6 +3,11 @@ use crate::keys::{PublicKey, SecretKey};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(all(
+    any(feature = "http", feature = "testing"),
+    not(target_arch = "wasm32")
+))]
+use std::fmt::Write;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -105,6 +110,19 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+#[cfg(all(
+    any(feature = "http", feature = "testing"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) fn lowercase_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 fn manifest_error(error: serde_json::Error) -> UpdateError {

@@ -19,7 +19,7 @@ mod linux {
     use super::documents::{ANNOUNCES, AWKWARD, ECHOES, NOTES, SECRETIVE, assert_isolation, echo};
     use super::harness;
     use gdkx11::X11Window;
-    use glib::object::Cast;
+    use gtk::glib::object::Cast;
     use gtk::prelude::{GtkWindowExt, WidgetExt};
     use raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,

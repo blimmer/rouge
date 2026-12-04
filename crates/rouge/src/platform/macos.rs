@@ -3,7 +3,7 @@ use super::apple::TransactionPresenter;
 use super::native::clipboard::DesktopClipboard;
 use super::native::{Handed, UserEvent, WinitInput, WinitPlatform, run};
 use crate::app::{App, AppError};
-use muda::accelerator::{Key as NativeKey, KeyAccelerator, Modifiers};
+use muda::accelerator::{Key as NativeKey, KeyAccelerator, Modifiers, NamedKey};
 use muda::{
     Menu as NativeMenu, MenuEvent, MenuId, MenuItem as NativeItem, PredefinedMenuItem, Submenu,
 };
@@ -19,6 +19,7 @@ use std::env::home_dir;
 use std::io::Error as IoError;
 #[cfg(feature = "persist")]
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use thiserror::Error;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -160,10 +161,10 @@ impl NativeMenus {
         }
         menu.init_for_nsapp();
         let (sender, events) = unbounded_channel();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = sender.send(event.id);
             let _ = proxy.send_event(None);
-        }));
+        })));
         Ok(Self {
             _menu: menu,
             actions,
@@ -212,7 +213,7 @@ fn accelerator(chord: &Chord) -> Option<KeyAccelerator> {
         modifiers |= Modifiers::CONTROL;
     }
     if chord.modifiers.meta {
-        modifiers |= Modifiers::SUPER;
+        modifiers |= Modifiers::META;
     }
     if chord.modifiers.alt {
         modifiers |= Modifiers::ALT;
@@ -220,17 +221,28 @@ fn accelerator(chord: &Chord) -> Option<KeyAccelerator> {
     if chord.modifiers.shift {
         modifiers |= Modifiers::SHIFT;
     }
-    let key = match &chord.key {
-        Key::Character(text) => NativeKey::Character(text.clone()),
-        Key::Space => NativeKey::Character(" ".into()),
+    let named = match &chord.key {
+        Key::Character(text) => return Some(character(modifiers, text.clone())),
+        Key::Space => return Some(character(modifiers, " ".into())),
         Key::Other => return None,
-        key => {
-            let label = match key {
-                Key::F(n) => format!("F{n}"),
-                key => format!("{key:?}"),
-            };
-            label.parse::<KeyAccelerator>().ok()?.key().clone()
-        }
+        Key::Enter => NamedKey::Enter,
+        Key::Tab => NamedKey::Tab,
+        Key::Backspace => NamedKey::Backspace,
+        Key::Delete => NamedKey::Delete,
+        Key::Escape => NamedKey::Escape,
+        Key::ArrowLeft => NamedKey::ArrowLeft,
+        Key::ArrowRight => NamedKey::ArrowRight,
+        Key::ArrowUp => NamedKey::ArrowUp,
+        Key::ArrowDown => NamedKey::ArrowDown,
+        Key::Home => NamedKey::Home,
+        Key::End => NamedKey::End,
+        Key::PageUp => NamedKey::PageUp,
+        Key::PageDown => NamedKey::PageDown,
+        Key::F(n) => format!("F{n}").parse().ok()?,
     };
-    Some(KeyAccelerator::new(Some(modifiers), key))
+    Some(KeyAccelerator::new(modifiers, NativeKey::Named(named)))
+}
+
+fn character(modifiers: Modifiers, text: String) -> KeyAccelerator {
+    KeyAccelerator::new(modifiers, NativeKey::Character(text))
 }

@@ -15,9 +15,10 @@ use taffy::{
     AvailableSpace, BlockContext, Cache, CacheTree, ClearState, Dimension, Display,
     Layout as Placement, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
     LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line, NodeId,
-    Point as Offset, Rect as Sides, RunMode, Size as Extent, Style as Layout, TraversePartialTree,
-    compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout,
-    compute_hidden_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
+    Point as Offset, Rect as Sides, RunMode, ScrollableOverflow, Size as Extent, Style as Layout,
+    TraversePartialTree, compute_block_layout, compute_cached_layout, compute_flexbox_layout,
+    compute_grid_layout, compute_hidden_layout, compute_leaf_layout, compute_oof_layout,
+    compute_root_layout,
 };
 use tracing::trace_span;
 
@@ -350,8 +351,8 @@ impl TraversePartialTree for LayoutTree<'_> {
 
 impl CacheTree for LayoutTree<'_> {
     #[inline]
-    fn cache_get(&mut self, id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        self.node_mut(id).cache.get(input)
+    fn cache_get(&self, id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+        self.node(id).cache.get(input)
     }
 
     #[inline]
@@ -513,12 +514,15 @@ fn snap(unrounded: &Placement, parent: Offset<f32>) -> (Placement, Offset<f32>) 
         },
         border: sides(unrounded.border),
         padding: sides(unrounded.padding),
-        scrollable_overflow_rect: Sides {
-            left: (x + overflow.left).round() - x.round(),
-            right: (x + overflow.right).round() - x.round(),
-            top: (y + overflow.top).round() - y.round(),
-            bottom: (y + overflow.bottom).round() - y.round(),
-        },
+        scrollable_overflow_rect: ScrollableOverflow::new(
+            Sides {
+                left: (x + overflow.left()).round() - x.round(),
+                right: (x + overflow.right()).round() - x.round(),
+                top: (y + overflow.top()).round() - y.round(),
+                bottom: (y + overflow.bottom()).round() - y.round(),
+            },
+            overflow.is_reversed(),
+        ),
         ..*unrounded
     };
     (layout, Offset { x, y })

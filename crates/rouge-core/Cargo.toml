@@ -29,10 +29,10 @@ accesskit = "0.25"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 accesskit_consumer = "0.39"
-parley = "0.12"
+parley = "0.14"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-parley = { version = "0.12", default-features = false, features = ["std"] }
+parley = { version = "0.14", default-features = false, features = ["std"] }
 web-time.workspace = true
 
 [dev-dependencies]

@@ -27,6 +27,15 @@ impl Characters {
     }
 }
 
+struct Projected<'a> {
+    start: usize,
+    value: &'a str,
+    bounds: Rect,
+    direction: TextDirection,
+    hard_break: bool,
+    line: usize,
+}
+
 struct Span {
     id: NodeId,
     start: usize,
@@ -105,21 +114,40 @@ impl TextRuns {
         let mut index = 0;
         let mut chars = Characters::default();
         let mut visual = Vec::new();
+        let base = direction(layout.shaped.layout.is_rtl());
         for (line_index, line) in layout.shaped.layout.lines().enumerate() {
             let metrics = line.metrics();
+            let y0 = metrics.block_min_coord.min(metrics.content_block_min_coord);
+            let y1 = metrics.block_max_coord.max(metrics.content_block_max_coord);
             let mut x = metrics.offset;
             for run in line.runs() {
                 visual.push((run, x));
                 x += run.advance();
             }
+            if visual.is_empty() {
+                chars.clear();
+                let start = line.text_range().start;
+                let bounds = Rect::new(
+                    metrics.offset.into(),
+                    y0.into(),
+                    metrics.offset.into(),
+                    y1.into(),
+                );
+                let run = Projected {
+                    start,
+                    value: text.get(start..start)?,
+                    bounds,
+                    direction: base,
+                    hard_break: false,
+                    line: line_index,
+                };
+                self.place(index, run, &mut chars);
+                index += 1;
+                continue;
+            }
             visual.sort_unstable_by_key(|(run, _)| run.text_range().start);
             for (run, x) in visual.drain(..) {
                 let rtl = run.is_rtl();
-                let direction = if rtl {
-                    TextDirection::RightToLeft
-                } else {
-                    TextDirection::LeftToRight
-                };
                 let mut advance = 0.;
                 let mut clusters = run.clusters().peekable();
                 loop {
@@ -142,54 +170,20 @@ impl TextRuns {
                         end = range.end;
                         hard_break = cluster.is_hard_line_break();
                     }
-                    let value = text.get(start..end)?;
                     let left = x + if rtl {
                         run.advance() - advance - width
                     } else {
                         advance
                     };
-                    let bounds = Rect {
-                        x0: left.into(),
-                        x1: (left + width).into(),
-                        y0: metrics
-                            .block_min_coord
-                            .min(metrics.content_block_min_coord)
-                            .into(),
-                        y1: metrics
-                            .block_max_coord
-                            .max(metrics.content_block_max_coord)
-                            .into(),
+                    let projected = Projected {
+                        start,
+                        value: text.get(start..end)?,
+                        bounds: Rect::new(left.into(), y0.into(), (left + width).into(), y1.into()),
+                        direction: direction(rtl),
+                        hard_break,
+                        line: line_index,
                     };
-                    if let Some(span) = self.spans.get_mut(index) {
-                        if span.value != value || span.chars.lengths != chars.lengths {
-                            span.id = next_run_id();
-                            value.clone_into(&mut span.value);
-                            span.dirty = true;
-                        }
-                        if span.chars != chars {
-                            swap(&mut span.chars, &mut chars);
-                            span.dirty = true;
-                        }
-                        span.dirty |= span.bounds != bounds || span.direction != direction;
-                        span.direction = direction;
-                        span.bounds = bounds;
-                        span.start = start;
-                        span.line = line_index;
-                        span.hard_break = hard_break;
-                    } else {
-                        self.spans.push(Span {
-                            id: next_run_id(),
-                            start,
-                            value: value.into(),
-                            chars: take(&mut chars),
-                            bounds,
-                            direction,
-                            hard_break,
-                            line: line_index,
-                            neighbors: [None; 2],
-                            dirty: true,
-                        });
-                    }
+                    self.place(index, projected, &mut chars);
                     index += 1;
                     advance += width;
                     if clusters.peek().is_none() {
@@ -201,6 +195,39 @@ impl TextRuns {
         self.spans.truncate(index);
         link(&mut self.spans);
         Some(())
+    }
+
+    fn place(&mut self, index: usize, run: Projected<'_>, chars: &mut Characters) {
+        let Some(span) = self.spans.get_mut(index) else {
+            self.spans.push(Span {
+                id: next_run_id(),
+                start: run.start,
+                value: run.value.into(),
+                chars: take(chars),
+                bounds: run.bounds,
+                direction: run.direction,
+                hard_break: run.hard_break,
+                line: run.line,
+                neighbors: [None; 2],
+                dirty: true,
+            });
+            return;
+        };
+        if span.value != run.value || span.chars.lengths != chars.lengths {
+            span.id = next_run_id();
+            run.value.clone_into(&mut span.value);
+            span.dirty = true;
+        }
+        if span.chars != *chars {
+            swap(&mut span.chars, chars);
+            span.dirty = true;
+        }
+        span.dirty |= span.bounds != run.bounds || span.direction != run.direction;
+        span.direction = run.direction;
+        span.bounds = run.bounds;
+        span.start = run.start;
+        span.line = run.line;
+        span.hard_break = run.hard_break;
     }
 
     pub(crate) fn children(&self) -> impl Iterator<Item = NodeId> + '_ {
@@ -289,6 +316,14 @@ fn link(spans: &mut [Span]) {
         let span = &mut spans[index];
         span.dirty |= span.neighbors != neighbors;
         span.neighbors = neighbors;
+    }
+}
+
+fn direction(rtl: bool) -> TextDirection {
+    if rtl {
+        TextDirection::RightToLeft
+    } else {
+        TextDirection::LeftToRight
     }
 }
 

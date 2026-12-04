@@ -21,7 +21,7 @@ rouge-editor = { path = "crates/rouge-editor", version = "0.10.0" }
 rouge-macros = { path = "crates/rouge-macros", version = "0.10.0" }
 wgpu = "30"
 winit = "0.30"
-taffy = { version = "0.15", default-features = false, features = ["std", "flexbox", "flexbox_balance", "grid", "block_layout", "float_layout", "calc", "content_size"] }
+taffy = { version = "0.16", default-features = false, features = ["std", "flexbox", "flexbox_balance", "grid", "block_layout", "float_layout", "calc", "content_size"] }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "1"
 web-time = "1"
@@ -39,7 +39,7 @@ nucleo-matcher = "0.3"
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-base64 = "0.22"
+base64 = "0.23"
 tempfile = "3"
 arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
 arrayvec = "0.7"
