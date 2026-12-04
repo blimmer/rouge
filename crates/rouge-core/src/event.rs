@@ -1,5 +1,6 @@
 use rouge_render::{Point, Size};
 use std::cell::Cell;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::path::PathBuf;
 use std::str::FromStr;
 use thiserror::Error;
@@ -202,6 +203,36 @@ impl Chord {
         let shift = typed || self.modifiers.shift == event.modifiers.shift;
         let rest = |m: Modifiers| (m.ctrl, m.alt, m.meta);
         self.key == event.key && shift && rest(self.modifiers) == rest(event.modifiers)
+    }
+}
+
+impl Display for Chord {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let Modifiers {
+            ctrl,
+            alt,
+            shift,
+            meta,
+        } = self.modifiers;
+        let held = [
+            (ctrl, "Ctrl"),
+            (alt, "Alt"),
+            (shift, "Shift"),
+            (meta, "Meta"),
+        ];
+        for (_, name) in held.into_iter().filter(|(held, _)| *held) {
+            write!(f, "{name}-")?;
+        }
+        match &self.key {
+            Key::Character(text) if text == "-" => Ok(()),
+            Key::Character(text) => f.write_str(&text.to_uppercase()),
+            Key::ArrowLeft => f.write_str("Left"),
+            Key::ArrowRight => f.write_str("Right"),
+            Key::ArrowUp => f.write_str("Up"),
+            Key::ArrowDown => f.write_str("Down"),
+            Key::F(number) => write!(f, "F{number}"),
+            key => write!(f, "{key:?}"),
+        }
     }
 }
 
