@@ -11,6 +11,7 @@ readme = "README.md"
 
 [workspace.dependencies]
 rouge-reactive = { path = "crates/rouge-reactive", version = "0.10.1" }
+rouge-inspect = { path = "crates/rouge-inspect", version = "0.1.0" }
 slotmap = "1"
 rustc-hash = "2"
 indexmap = "2"
