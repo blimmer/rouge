@@ -71,6 +71,20 @@ impl Target {
         }
     }
 
+    pub fn offscreen_like(&self, gpu: &Gpu) -> Self {
+        let (width, height) = self.size();
+        Target {
+            backing: Backing::Offscreen(create_texture(
+                &gpu.device,
+                "rouge capture target",
+                (width.max(1), height.max(1)),
+                self.format(),
+                TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            )),
+            presenter: None,
+        }
+    }
+
     pub fn swapchain(gpu: &Gpu, surface: Surface<'static>, config: SurfaceConfiguration) -> Self {
         surface.configure(&gpu.device, &config);
         Target {
@@ -103,6 +117,11 @@ impl Target {
             Backing::Offscreen(texture) => Some(texture),
             Backing::Swapchain { .. } => None,
         }
+    }
+
+    pub fn view(&self) -> Option<TextureView> {
+        let texture = self.texture()?;
+        Some(texture.create_view(&TextureViewDescriptor::default()))
     }
 
     pub fn resize(&mut self, gpu: &Gpu, width: u32, height: u32) {

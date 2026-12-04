@@ -3,6 +3,7 @@ use crate::{
     Atlas, Color, Gpu, GpuError, Rect, RenderMemory, RenderStats, Renderer, Scene, Surfaces, Trim,
     Viewport,
 };
+use half::f16;
 use image::ExtendedColorType::Rgba8;
 use image::codecs::png::PngEncoder;
 use image::imageops::replace;
@@ -328,7 +329,32 @@ impl Headless {
 
 pub fn read_texture(gpu: &Gpu, texture: &Texture) -> Result<Image, GpuError> {
     let (width, height) = (texture.width(), texture.height());
-    let unpadded = width * 4;
+    let format = texture.format();
+    let decode: fn(&[u8]) -> [u8; 4] = match format {
+        TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => {
+            |texel| [texel[0], texel[1], texel[2], texel[3]]
+        }
+        TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb => {
+            |texel| [texel[2], texel[1], texel[0], texel[3]]
+        }
+        TextureFormat::Rgba16Float => |texel| {
+            let channel = |at: usize| unit(f16::from_le_bytes([texel[at], texel[at + 1]]).to_f32());
+            [channel(0), channel(2), channel(4), channel(6)]
+        },
+        TextureFormat::Rgb10a2Unorm => |texel| {
+            let packed = u32::from_le_bytes([texel[0], texel[1], texel[2], texel[3]]);
+            let channel = |shift: u32| unit(((packed >> shift) & 0x3ff) as f32 / 1023.0);
+            [
+                channel(0),
+                channel(10),
+                channel(20),
+                unit((packed >> 30) as f32 / 3.0),
+            ]
+        },
+        _ => return Err(GpuError::Format(format)),
+    };
+    let texel = format.block_copy_size(None).unwrap_or(4);
+    let unpadded = width * texel;
     let padded = unpadded.next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = gpu.device.create_buffer(&BufferDescriptor {
         label: Some("rouge headless readback"),
@@ -359,12 +385,16 @@ pub fn read_texture(gpu: &Gpu, texture: &Texture) -> Result<Image, GpuError> {
     let data = slice.get_mapped_range()?;
     let pixels = data
         .chunks(padded as usize)
-        .flat_map(|row| &row[..unpadded as usize])
-        .copied()
+        .flat_map(|row| row[..unpadded as usize].chunks_exact(texel as usize))
+        .flat_map(decode)
         .collect();
     Ok(Image {
         width,
         height,
         pixels,
     })
+}
+
+fn unit(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }

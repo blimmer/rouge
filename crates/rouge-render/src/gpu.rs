@@ -33,6 +33,9 @@ pub enum GpuError {
     #[cfg(not(target_arch = "wasm32"))]
     #[error("failed to read back the rendered frame: {0}")]
     Readback(#[from] MapRangeError),
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error("cannot read back a {0:?} frame")]
+    Format(TextureFormat),
 }
 
 impl Gpu {
