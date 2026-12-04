@@ -14,8 +14,10 @@ use std::time::Duration;
 use tokio::sync::Notify;
 #[cfg(not(target_arch = "wasm32"))]
 use {
+    crate::app::SCRIPT,
     crate::platform::{Current, Platform},
     rouge_reactive::spawn_blocking,
+    std::env::var_os,
     std::fs::{create_dir_all, read_to_string, rename, write as write_file},
     std::io::Result as IoResult,
     std::path::{Path, PathBuf},
@@ -117,7 +119,7 @@ pub fn persisted<T: Persist>(key: impl Into<String>, value: T) -> T {
 pub fn app_storage(name: &str) -> Rc<dyn Storage> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        match config_dir(name) {
+        match config_dir(name).filter(|_| var_os(SCRIPT).is_none()) {
             Some(dir) => Rc::new(FileStorage::new(dir)),
             None => Rc::new(MemoryStorage::default()),
         }

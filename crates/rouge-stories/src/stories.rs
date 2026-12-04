@@ -9,7 +9,7 @@ use rouge::persist::app_storage;
 use rouge::{App, WindowOptions};
 use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]
-use std::env::{args, var_os};
+use std::env::args;
 use std::rc::Rc;
 
 const WORKBENCH: Size = Size::new(1280.0, 832.0);
@@ -167,7 +167,7 @@ impl Stories {
     pub(crate) fn open(mut self, solo: bool) -> Result<(), StoriesError> {
         self.validate()?;
         #[cfg(not(target_arch = "wasm32"))]
-        if self.storage.is_none() && var_os("ROUGE_SCRIPT").is_none() {
+        if self.storage.is_none() {
             self.storage = Some(app_storage(&format!("rouge-stories-{}", slug(&self.title))));
         }
         let size = if solo { self.window() } else { WORKBENCH };

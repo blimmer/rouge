@@ -10,7 +10,7 @@ use std::io::{read_to_string, stdin};
 use std::mem::take;
 use std::path::PathBuf;
 
-pub(super) const SCRIPT: &str = "ROUGE_SCRIPT";
+pub(crate) const SCRIPT: &str = "ROUGE_SCRIPT";
 const SHOTS: &str = "ROUGE_SHOTS";
 const FORMAT: &str = "ROUGE_SCRIPT_FORMAT";
 

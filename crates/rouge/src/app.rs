@@ -23,6 +23,9 @@ use winit::error::{EventLoopError, OsError};
 #[cfg(not(target_arch = "wasm32"))]
 mod script;
 
+#[cfg(all(not(target_arch = "wasm32"), feature = "persist"))]
+pub(crate) use script::SCRIPT;
+
 #[derive(Clone, Debug)]
 pub struct WindowOptions {
     pub(crate) title: String,
