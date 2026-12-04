@@ -30,7 +30,6 @@ Put this code in `src/main.rs`:
 
 ```rust
 use rouge::prelude::*;
-use rouge::widgets::bundled_fonts;
 
 fn counter() -> impl View {
     let count = signal(0);
@@ -48,7 +47,6 @@ fn counter() -> impl View {
 
 fn main() -> Result<(), rouge::AppError> {
     App::new()
-        .fonts(bundled_fonts())
         .window(WindowOptions::default().title("Counter"), counter)
         .run()
 }
@@ -105,6 +103,23 @@ div()
 ### Brand shared widgets
 
 Install `UiStyle` inside the window's root view, before constructing its children. For example, `UiStyle { radii: Radii::SHARP, materials: Materials::Solid, ..UiStyle::default() }.provide()` gives shared panels square corners and opaque surfaces. Set `fonts.ui` and `fonts.code` to family names registered with `App::fonts`. The style is chosen at mount; the palette and a `floating_panel`’s emphasis remain reactive. Without a provider, widgets use the original rounded glass style and bundled font families.
+
+### Fonts and emoji
+
+`App::new()` registers Inter and Lilex, and Inter is the `system-ui` font. `App::fonts` adds more fonts. Each one is a `Font`, or bytes for a font you choose by family name:
+
+```rust
+App::new().fonts([
+    Font::new(brand_bytes).system_ui(),
+    Font::new(arabic_bytes).fallback_for([Script::new(*b"Arab")]),
+])
+```
+
+`fallback_for` draws a script's glyphs when the requested family lacks them, and `emoji()` draws emoji for every family, including spans and code. Fonts you register come before the system's.
+
+On desktop, iOS and Android, text falls back to the system fonts, so emoji look native. A browser has no system fonts. Enable the `emoji-font` feature on `rouge` to bundle Twemoji (about 2 MB); web apps then register it by default. To draw the same emoji on every platform, add it yourself with `App::new().fonts([rouge::widgets::emoji_font()])`, and add `.system_fonts(false)` to use only the fonts you register.
+
+Scripts, `component_test()` and stories ignore the system fonts, so their images look the same on every machine. Without `emoji-font` they draw no emoji.
 
 ### Keep data between launches
 

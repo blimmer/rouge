@@ -686,6 +686,7 @@ For embedding live web pages without shipping a browser binary, optional `rouge-
 
 - **Shaping & Rasterization (`rouge_core::text`):** Parley handles bidi, Unicode line breaking, font fallback, rich spans, and hanging indents; `swash` rasterizes glyphs into four horizontal subpixel buckets: outlines as alpha masks, COLR outlines and color bitmaps as premultiplied RGBA.
 - **Atlas (`rouge_render::Atlas`):** Glyphs and path masks share one per-window atlas with an alpha texture (2048 px wide) and a color texture (1024 px wide), each starting at 1 MiB and capped at 16 MiB. Images are shelf-packed, and each frame's new images are uploaded as one strip per shelf. Nothing is ever copied between textures: an atlas that has not been uploaded yet grows in place, and one that has is reset when it fills up. A reset doubles the full texture (up to the cap), drops the sprite cache and repaints every layer once, so the atlas holds only what is in use. Images over 256 device pixels on a side, and any that still do not fit after a reset, are drawn from their own texture through the same `Sprite` primitive, so a glyph is never dropped. Quads and shadows sample no texture and join whichever batch surrounds them, so a draw call breaks only when the texture changes.
+- **Fonts (`Font`, `TextSystem::add_font`):** Text draws with the fonts registered on the `TextSystem`, plus the system fonts when it was built with them (`App::system_fonts`, on by default on native hosts; scripts, `component_test()` and stories turn them off so images match across machines, and the browser has none). A `Font` carries its bytes and its roles: `system_ui()` backs the default `system-ui` family, `emoji()` fills Parley's emoji slot (searched after the requested families for every emoji cluster, so spans with their own family get emoji too), and `fallback_for(scripts)` fills fontique's per-script fallback lists. Registered fonts come before system fonts for each role. Registering the same bytes again adds only the new roles. `rouge-widgets` bundles Inter (`system_ui`) and Lilex, and, behind the opt-in `emoji-font` feature, Twemoji as COLRv0, because swash draws COLRv0 and CBDT/sbix but not COLRv1. The browser host and the headless harnesses register it; desktop uses the OS emoji unless the app registers it.
 - **Color-free shaping cache:** `TextSystem::layout` keys its two-generation cache on content, typography, wrapping, and span font attributes — never colors — so hover/theme color changes never reshape text.
 - **Unified edit-transaction contract:** `editable(draft)` binds a `Signal<String>` to Parley's cursor/selection model with grouped undo/redo, clipboard, and IME support. Every platform input path (desktop keys/IME, browser hidden `<textarea>`, iOS `UITextInput`, Android `GameTextInput`) talks to the focused editor through one API on `Ui`:
 
@@ -721,11 +722,9 @@ Applications start through a single cross-platform entry point:
 
 ```rust
 use rouge::prelude::*;
-use rouge::widgets::bundled_fonts;
 
 fn main() -> Result<(), rouge::AppError> {
     App::new()
-        .fonts(bundled_fonts())
         .window(WindowOptions::default().title("Counter").size(800.0, 600.0), counter)
         .run()
 }
