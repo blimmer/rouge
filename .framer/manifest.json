@@ -28,10 +28,14 @@
         "workspace.package.license",
         "workspace.package.rust-version",
         "workspace.lints",
-        "profile.dev"
+        "profile.dev",
+        "profile.dist"
       ]
     },
     "clippy.toml": {
+      "kind": "managed"
+    },
+    "dist-workspace.toml": {
       "kind": "managed"
     },
     "mise.toml": {
@@ -46,7 +50,10 @@
         "tasks.fmt-check",
         "tasks.doc-check",
         "tasks.framer",
-        "tasks.framer-check"
+        "tasks.framer-check",
+        "tasks.dist-plan",
+        "tasks.dist-generate",
+        "tasks.dist-check"
       ]
     },
     "release-plz.toml": {

@@ -213,5 +213,18 @@ run = "cargo run --quiet --manifest-path .framer/Cargo.toml"
 description = "Check generated files are up to date"
 run = "cargo run --quiet --locked --manifest-path .framer/Cargo.toml -- --check"
 
+[tasks.dist-plan]
+description = "Preview what dist will build for the next release"
+run = "dist plan"
+
+[tasks.dist-generate]
+description = "Regenerate the release workflow from dist-workspace.toml"
+run = "dist generate"
+
+[tasks.dist-check]
+description = "Check the release workflow matches dist-workspace.toml"
+run = "dist generate --check"
+
 [tools]
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+cargo-dist = "0.34.0"

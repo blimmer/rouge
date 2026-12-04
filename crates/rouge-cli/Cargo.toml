@@ -15,6 +15,9 @@ categories = ["command-line-utilities", "development-tools::debugging"]
 name = "rouge"
 path = "src/main.rs"
 
+[package.metadata.dist]
+dist = true
+
 [lints]
 workspace = true
 

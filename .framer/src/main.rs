@@ -2,7 +2,7 @@ use framer::Project;
 use framer::github::Step;
 use framer::rust::CargoWorkspace;
 use framer::toml_edit::Array;
-use framer_presets::{Ci, Release, ReleasePlz, Rust, RustMonorepo, Tools, Workspace};
+use framer_presets::{Ci, Dist, Release, ReleasePlz, Rust, RustMonorepo, Tools, Workspace};
 use std::mem;
 use std::process::ExitCode;
 
@@ -49,12 +49,14 @@ fn main() -> ExitCode {
                     .condition(TEST_ON_LINUX),
                 ))
             .release(
-                Release::new().release_plz(
-                    ReleasePlz::new()
-                        .publish_to_crates_io()
-                        .set("semver_check", true)
-                        .setup(install_system_libraries()),
-                ),
+                Release::new()
+                    .release_plz(
+                        ReleasePlz::new()
+                            .publish_to_crates_io()
+                            .set("semver_check", true)
+                            .setup(install_system_libraries()),
+                    )
+                    .dist(Dist::new().set("tag-namespace", "rouge-cli")),
             )
             .without_conventions(),
     );
