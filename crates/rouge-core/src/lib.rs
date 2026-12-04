@@ -37,13 +37,13 @@ pub use animation::{
 };
 pub use canvas::{Canvas, Continuation, Icon, Measure, Painter, TextHit, TextRun, canvas, icon};
 pub use clipboard::{Clipboard, ClipboardMedia, MemoryClipboard, PasteRequest};
+#[cfg(not(target_arch = "wasm32"))]
+pub use compositor::{Captured, ThreadError, spawn};
 pub use compositor::{
     Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Events, Frame, LayerChanges,
     LayerDelta, LayerId, LayerModel, LayerPose, Layers, Mailbox, Message, MotionId, Nested,
     ScrollLinked, ScrollState, SurfaceOp, WindowConfig, WindowId, mailbox,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use compositor::{ThreadError, spawn};
 pub use control::{Each, IntoItems, Show, dynamic, each, overlay, show, switch};
 pub use editable::{EditBinding, Editable, EditableDocument, editable, editable_document};
 pub use event::{

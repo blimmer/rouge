@@ -19,6 +19,8 @@ use std::hash::Hasher;
 use std::mem::take;
 use tracing::trace_span;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use actor::Captured;
 pub use actor::{CompositorActor, Message, WindowConfig, WindowId};
 pub use commit::{Commit, CompositorEvent, Frame, SurfaceOp};
 pub use layers::Layers;

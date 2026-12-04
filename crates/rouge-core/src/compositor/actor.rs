@@ -41,9 +41,14 @@ pub enum Message {
     Trim(WindowId),
     Applied(WindowId),
     Resizing(WindowId),
+    #[cfg(not(target_arch = "wasm32"))]
+    Capture(WindowId, f64, Captured),
     Wake,
     Shutdown,
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub type Captured = Box<dyn FnOnce(Option<Result<Image, GpuError>>) + Send>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Resize {
@@ -264,8 +269,25 @@ impl CompositorActor {
                     self.events.extend(window.acknowledge(None));
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::Capture(id, now, reply) => reply(self.capture(id, now)),
             Message::Wake | Message::Shutdown => {}
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn capture(&mut self, id: WindowId, now: f64) -> Option<Result<Image, GpuError>> {
+        self.latch();
+        let window = find(&mut self.windows, id)?;
+        let shot = window.target.as_ref()?.offscreen_like(&self.gpu);
+        let (texture, view) = (shot.texture()?, shot.view());
+        let (width, height) = shot.size();
+        let viewport = Viewport::new(width, height, window.scale);
+        let scene = window.compositor.scene(window.scale, &self.surfaces, now);
+        let (renderer, clear) = (&mut window.renderer, window.clear);
+        renderer.draw(now, viewport, clear, scene, &self.surfaces, |_| view);
+        window.unshown = true;
+        Some(read_texture(&self.gpu, texture))
     }
 
     fn commit(&mut self, id: WindowId, commit: Commit) {
