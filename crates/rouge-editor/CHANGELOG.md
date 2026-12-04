@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1](https://github.com/jcarver989/rouge/compare/rouge-editor-v0.10.0...rouge-editor-v0.10.1) - 2026-12-04
+
+### Added
+
+- Make verification cheap for agents (outline, steps, explain, work, shots, transcripts) ([#40](https://github.com/jcarver989/rouge/pull/40))
+
 ## [0.10.0](https://github.com/jcarver989/rouge/compare/rouge-editor-v0.9.1...rouge-editor-v0.10.0) - 2026-12-04
 
 ### Fixed

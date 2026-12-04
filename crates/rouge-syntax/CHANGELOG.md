@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3](https://github.com/jcarver989/rouge/compare/rouge-syntax-v0.9.2...rouge-syntax-v0.9.3) - 2026-12-04
+
+### Other
+
+- updated the following local packages: rouge-theme
+
 ## [0.9.2](https://github.com/jcarver989/rouge/compare/rouge-syntax-v0.9.1...rouge-syntax-v0.9.2) - 2026-12-04
 
 ### Other
