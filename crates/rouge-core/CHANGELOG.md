@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.10.0...rouge-core-v0.11.0) - 2026-12-04
+
+### Other
+
+- [**breaking**] Upgrade parley, taffy, muda, GTK bindings, RustCrypto, syn and linkify ([#41](https://github.com/jcarver989/rouge/pull/41))
+
 ## [0.10.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.9.1...rouge-core-v0.10.0) - 2026-12-04
 
 ### Added
