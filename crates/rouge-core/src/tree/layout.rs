@@ -11,6 +11,7 @@ use slotmap::{Key, KeyData, SecondaryMap, SlotMap};
 use std::iter::{Copied, Map};
 use std::mem::replace;
 use std::slice::Iter;
+use taffy::util::ResolveOrZero;
 use taffy::{
     AvailableSpace, BlockContext, Cache, CacheTree, ClearState, Dimension, Display,
     Layout as Placement, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
@@ -306,9 +307,10 @@ impl LayoutTree<'_> {
         let id = element(id);
         let kind = &mut self.elements[id].kind;
         let text_system = &mut *self.text_system;
-        compute_leaf_layout(
+        let style = &self.layouts[id].style;
+        let mut output = compute_leaf_layout(
             inputs,
-            &self.layouts[id].style,
+            style,
             |_, _| 0.0,
             |known, available| match kind {
                 Kind::Text(text) => measure_text(text, text_system, known, available),
@@ -319,7 +321,18 @@ impl LayoutTree<'_> {
                 },
                 Kind::Div | Kind::Surface(_) => Extent::ZERO,
             },
-        )
+        );
+        if let Kind::Text(text) = kind
+            && let Some(layout) = &text.layout
+        {
+            let width = inputs.parent_size.width;
+            let inset = style.padding.top.resolve_or_zero(width, |_, _| 0.0)
+                + style.border.top.resolve_or_zero(width, |_, _| 0.0);
+            let (first, last) = layout.baselines();
+            output.baselines.first = Some(inset + first);
+            output.baselines.last = Some(inset + last);
+        }
+        output
     }
 }
 

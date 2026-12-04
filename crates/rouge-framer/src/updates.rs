@@ -1,7 +1,7 @@
 use crate::error::{PublishError, Result, ensure, invalid};
 use crate::packager::{Build, Channel, Target};
 use crate::secrets::{UPDATE, secret};
-use framer::github::Step;
+use framer::github::{Job, Step};
 use rouge_update::{Artifact, Manifest, PublicKey, SecretKey, Url};
 use std::env;
 use std::fs::{metadata, read_to_string};
@@ -24,6 +24,7 @@ pub struct Updates {
     host: Host,
     keys: Vec<String>,
     upload: Vec<Step>,
+    permissions: Vec<(String, String)>,
 }
 
 impl Updates {
@@ -41,6 +42,7 @@ impl Updates {
             host,
             keys: vec![public_key.into()],
             upload: Vec::new(),
+            permissions: Vec::new(),
         }
     }
 
@@ -54,8 +56,26 @@ impl Updates {
         self
     }
 
+    pub fn permission(mut self, scope: impl Into<String>, access: impl Into<String>) -> Self {
+        self.permissions.push((scope.into(), access.into()));
+        self
+    }
+
     pub(crate) fn upload_steps(&self) -> &[Step] {
         &self.upload
+    }
+
+    pub(crate) fn grant(&self, job: Job) -> Job {
+        self.permissions
+            .iter()
+            .fold(job, |job, (scope, access)| job.permission(scope, access))
+    }
+
+    pub(crate) fn contents(&self) -> &'static str {
+        match self.host {
+            Host::GitHub => "write",
+            Host::Hosted(_) => "read",
+        }
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -71,6 +91,11 @@ impl Updates {
             return Err(
                 "GitHub-hosted updates upload themselves; use Updates::hosted to run upload steps"
                     .into(),
+            );
+        }
+        if self.upload.is_empty() && !self.permissions.is_empty() {
+            return Err(
+                "Updates::permission is for upload steps; add one with .upload(...)".into(),
             );
         }
         Ok(())
@@ -102,6 +127,47 @@ impl Updates {
         head: &str,
         create: impl FnOnce(&Path) -> Result<String>,
     ) -> Result<String> {
+        let file = build.out.join(package);
+        let (signed, artifact) = self.sign(build, package, sha256, tag)?;
+        let manifest = self.stage(build, &file, &artifact, signed)?;
+        let link = match create(&manifest) {
+            Ok(link) => link,
+            Err(_) => self.resume(build, tag, head, package)?,
+        };
+        self.share(build)?;
+        Ok(link)
+    }
+
+    pub(crate) fn sign_for_dist(
+        &self,
+        build: &Build,
+        package: &str,
+        sha256: &str,
+        tag: &str,
+    ) -> Result<(String, String)> {
+        let (signed, _) = self.sign(build, package, sha256, tag)?;
+        Ok((manifest_name(build), signed))
+    }
+
+    pub(crate) fn announce(
+        &self,
+        build: &Build,
+        tag: &str,
+        head: &str,
+        package: &str,
+    ) -> Result<String> {
+        let link = self.resume(build, tag, head, package)?;
+        self.share(build)?;
+        Ok(link)
+    }
+
+    fn sign(
+        &self,
+        build: &Build,
+        package: &str,
+        sha256: &str,
+        tag: &str,
+    ) -> Result<(String, Artifact)> {
         let signing = signing_keys()?;
         let trusted = self.trusted()?;
         ensure(
@@ -110,26 +176,23 @@ impl Updates {
                 .any(|key| trusted.contains(&key.public_key())),
             format!("{UPDATE} does not match any public key in Updates"),
         )?;
-        let file = build.out.join(package);
-        let url = self.artifact_url(build, tag, package, sha256)?;
         let artifact = Artifact {
-            size: metadata(&file)?.len(),
+            size: metadata(build.out.join(package))?.len(),
             sha256: sha256.to_owned(),
-            url,
+            url: self.artifact_url(build, tag, package, sha256)?,
         };
         let mut manifest = manifest(build)?;
         manifest
             .artifacts
             .insert(target_name(build).into(), artifact.clone());
-        let manifest = self.stage(build, &file, &artifact, manifest.sign(&signing)?)?;
-        let link = match create(&manifest) {
-            Ok(link) => link,
-            Err(_) => self.resume(build, tag, head, package)?,
-        };
-        if matches!(self.host, Host::GitHub) {
-            upload_to_github(build, &manifest)?;
+        Ok((manifest.sign(&signing)?, artifact))
+    }
+
+    fn share(&self, build: &Build) -> Result<()> {
+        match self.host {
+            Host::GitHub => upload_to_github(build, &feed_file(build)),
+            Host::Hosted(_) => Ok(()),
         }
-        Ok(link)
     }
 
     fn artifact_url(&self, build: &Build, tag: &str, file: &str, digest: &str) -> Result<String> {
@@ -153,7 +216,7 @@ impl Updates {
         if matches!(self.host, Host::Hosted(_)) {
             build.copy(package, dir.join(&artifact.url))?;
         }
-        let manifest = dir.join(manifest_name(build));
+        let manifest = feed_file(build);
         sh.write_file(&manifest, signed)?;
         Ok(manifest)
     }
@@ -285,6 +348,10 @@ fn upload_to_github(build: &Build, file: &Path) -> Result<()> {
     }
     cmd!(sh, "gh release upload {tag} {file} --clobber").run()?;
     Ok(())
+}
+
+fn feed_file(build: &Build) -> PathBuf {
+    build.root.join(UPDATES_DIR).join(manifest_name(build))
 }
 
 fn manifest_name(build: &Build) -> String {

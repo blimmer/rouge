@@ -82,10 +82,25 @@ impl Platform for Macos {
         )
     }
 
-    fn dist_job(&self) -> Option<Job> {
+    fn dist_job(&self, config: &RougePublish) -> Option<Job> {
         self.desktop.dist_tag.as_ref().map(|_| {
-            desktop::dist_job(self.target(), &self.ci, RUNNER, self.signing_setup(), APPLE)
+            desktop::dist_job(
+                self.target(),
+                &self.ci,
+                RUNNER,
+                self.signing_setup(),
+                APPLE,
+                config.updates.as_ref(),
+            )
         })
+    }
+
+    fn updates_job(&self, config: &RougePublish) -> Option<Job> {
+        let updates = config.updates.as_ref()?;
+        self.desktop
+            .dist_tag
+            .as_ref()
+            .map(|_| desktop::updates_job(self.target(), &self.ci, RUNNER, updates))
     }
 
     fn validate(&self, config: &RougePublish) -> Result<(), String> {
@@ -139,6 +154,10 @@ impl Platform for Macos {
 
     fn publish(&self, build: &Build) -> Result<()> {
         desktop::publish(build, &package_name(build))
+    }
+
+    fn announce(&self, build: &Build) -> Result<()> {
+        desktop::announce(build, &self.desktop, &package_name(build))
     }
 }
 

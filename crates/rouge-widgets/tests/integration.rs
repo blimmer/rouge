@@ -2,6 +2,7 @@ mod common;
 
 mod action_bar_test;
 mod alert_test;
+mod attachment_test;
 mod avatar_test;
 mod badge_test;
 #[cfg(feature = "webview")]
@@ -12,9 +13,11 @@ mod choice_test;
 mod code_editor_test;
 mod code_input_test;
 mod components_test;
+mod composer_test;
 mod data_table_test;
 mod date_picker_test;
 mod effects_test;
+mod emoji_test;
 mod fab_test;
 mod field_test;
 mod grid_test;
@@ -23,6 +26,7 @@ mod inline_edit_test;
 mod input_test;
 mod interface_size_test;
 mod keyboard_bar_test;
+mod link_preview_test;
 mod list_group_test;
 #[path = "macros/component_test.rs"]
 mod macros_component_test;
@@ -36,6 +40,7 @@ mod number_field_test;
 mod pager_test;
 mod picker_test;
 mod popover_test;
+mod profile_card_test;
 mod progress_test;
 mod resizable_panel_test;
 mod roving_test;

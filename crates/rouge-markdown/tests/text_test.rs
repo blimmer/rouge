@@ -66,6 +66,28 @@ fn links_cover_their_text_and_report_whether_they_can_be_opened() -> TestResult 
 }
 
 #[test]
+fn mention_links_are_marked_as_mentions_and_name_who_they_mention() -> TestResult {
+    let text =
+        paragraph_text("ask [@Sana Haddad](mention:sana) about [#releases](mention:releases)")?;
+    assert_eq!(text.text(), "ask @Sana Haddad about #releases");
+    assert_eq!(
+        text.marks(),
+        [
+            mark(4..16, MarkdownMarks::MENTION),
+            mark(23..32, MarkdownMarks::MENTION)
+        ]
+    );
+    let mentions: Vec<_> = text
+        .links()
+        .iter()
+        .filter_map(MarkdownLinkRange::mention)
+        .collect();
+    assert_eq!(mentions, ["sana", "releases"]);
+    assert!(text.links().iter().all(|link| !link.openable()));
+    Ok(())
+}
+
+#[test]
 fn link_lookup_finds_the_link_under_a_byte_offset() -> TestResult {
     let text = paragraph_text("[a](https://a.dev) gap [bc](https://b.dev)")?;
     let destination = |offset| text.link_at(offset).map(|link| link.destination.as_str());

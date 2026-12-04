@@ -166,12 +166,47 @@ pub(crate) fn render(config: &RougePublish) -> String {
     document.to_yaml_string()
 }
 
-pub(crate) fn render_dist(platform: &dyn Platform) -> Option<(String, String)> {
-    let prefix = platform.desktop()?.dist_tag.as_deref()?;
-    let job = platform.dist_job()?;
-    let (target, id) = (platform.target(), job.id().to_owned());
-    let file = format!("rouge-{target}-dist");
-    let mut document = Workflow::new(&file, format!("Build Rouge {target} download for dist"))
+pub(crate) fn render_dist(config: &RougePublish, platform: &dyn Platform) -> Vec<(String, String)> {
+    let Some(prefix) = platform
+        .desktop()
+        .and_then(|desktop| desktop.dist_tag.as_deref())
+    else {
+        return Vec::new();
+    };
+    let target = platform.target();
+    let workflows = [
+        platform.dist_job(config).map(|job| {
+            (
+                "dist",
+                format!("Build Rouge {target} download for dist"),
+                job,
+            )
+        }),
+        platform.updates_job(config).map(|job| {
+            (
+                "updates",
+                format!("Publish Rouge {target} updates for dist"),
+                job,
+            )
+        }),
+    ];
+    workflows
+        .into_iter()
+        .flatten()
+        .map(|(kind, title, job)| dist_workflow(target, prefix, kind, title, job))
+        .collect()
+}
+
+fn dist_workflow(
+    target: Target,
+    prefix: &str,
+    kind: &str,
+    title: String,
+    job: Job,
+) -> (String, String) {
+    let id = job.id().to_owned();
+    let file = format!("rouge-{target}-{kind}");
+    let mut document = Workflow::new(&file, title)
         .on(Triggers::new().workflow_dispatch())
         .env("ROUGE_CHANNEL", "production")
         .env("ROUGE_BUILD_NUMBER", "${{ github.run_number }}")
@@ -191,10 +226,10 @@ pub(crate) fn render_dist(platform: &dyn Platform) -> Option<(String, String)> {
         format!("${{{{ startsWith(github.ref, 'refs/tags/{prefix}') }}}}").into(),
         format!("rouge-{target}-production").into(),
     );
-    Some((
+    (
         format!(".github/workflows/{file}.yml"),
         document.to_yaml_string(),
-    ))
+    )
 }
 
 fn place(document: &mut Yaml, id: &str, run_if: Yaml, environment: Yaml) {

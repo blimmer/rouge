@@ -7,7 +7,7 @@ use rouge_core::view;
 use rouge_core::{
     COMPACT_WIDTH, Color, Div, DragAxis, DragEvent, DragPhase, Edges, InputKind, Key, KeyEvent,
     Keyframes, Menu, MenuItem, Modifiers, Point, PointerButton, Presentation, Rect, ScrollState,
-    Scrollable, Size, Styled, TouchPhase, Ui, UiPalette, WidthClass, canvas, div, dynamic,
+    Scrollable, Size, Styled, TouchPhase, Ui, UiPalette, View, WidthClass, canvas, div, dynamic,
     keyboard_inset, modifiers, pct, presentation, safe_area, scroll, show, text, window_scope,
     window_size, zoom,
 };
@@ -1344,7 +1344,7 @@ fn slide() -> Keyframes {
         .repeat()
 }
 
-fn footer() -> impl rouge_core::View {
+fn footer() -> impl View {
     div()
         .size_full()
         .flex()
@@ -1409,7 +1409,7 @@ fn scroller(content: impl FnOnce() -> Div + 'static) -> (TestUi, Signal<ScrollSt
     (ui, state)
 }
 
-fn edged() -> impl rouge_core::View {
+fn edged() -> impl View {
     let edges = canvas(|painter| {
         let size = painter.size();
         painter.fill_rect(Rect::new(0.0, 0.0, size.width, size.height), Color::GREEN);

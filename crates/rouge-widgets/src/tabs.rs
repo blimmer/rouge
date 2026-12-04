@@ -1,3 +1,4 @@
+use crate::badge::{CountBadge, count_badge, unread_dot};
 use crate::dock::{BAR_INSET, Dock, Tier};
 use crate::icon::{Icon, IconName};
 use crate::material::{Material, MaterialExt};
@@ -261,23 +262,11 @@ impl Rail {
         let (counted, labelled, pill_id) = (count.clone(), count.clone(), id.clone());
         let pill = show(
             move || counted() > 0,
-            move || {
-                let count = labelled.clone();
-                let shown = move || match count() {
-                    count if count > BADGE_LIMIT => format!("{BADGE_LIMIT}+"),
-                    count => count.to_string(),
-                };
-                view! {
-                    <div test_id?={pill_id.clone()} flex flex_none items_center justify_center min_w=16.0 h=16.0
-                         px=Space::X1 rounded=Radius::Full bg=Role::Accent>
-                        <text caption no_wrap color=Role::AccentForeground>{shown}</text>
-                    </div>
-                }
-            },
+            move || count_badge(labelled.clone()).when_some(pill_id.clone(), CountBadge::test_id),
         );
         let bare = show(
             move || count() == 0 && dot.as_ref().is_some_and(|dot| dot.get()),
-            move || view! { <div test_id?={id.clone()} flex_none size=8.0 rounded=Radius::Full bg=Role::Accent/> },
+            move || unread_dot().when_some(id.clone(), Div::test_id),
         );
         let marker = view! { <div flex flex_none pass_through>{pill}{bare}</div> };
         Some(if floating {
@@ -419,6 +408,5 @@ impl View for Tabs {
 }
 
 const UNDERLINE: f32 = 2.0;
-const BADGE_LIMIT: usize = 99;
 const RAIL_WIDTH: f32 = 80.0;
 const RAIL_ITEM: f32 = 56.0;

@@ -1,17 +1,20 @@
-use crate::input::text_input;
+use crate::components::{Button, ControlSize, button};
+use crate::icon::{Icon, IconName};
 use crate::markdown::markdown;
 use crate::material::{Material, MaterialExt};
-use crate::progress::spinner;
-use crate::tokens::{DISABLED_OPACITY, PRESS_SCALE, Pace, ROW_HEIGHT, Radius, Space};
+use crate::popover::POPPED;
+use crate::tokens::{ICON_BUTTON_SIZE, Pace, ROW_HEIGHT, Radius, Space};
 use crate::typography::UiStyles;
 use crate::util::{TestId, chrome, focus_ring};
+use rouge_core::access;
 use rouge_core::{
-    Apply, BuildCx, Color, Cursor, DelegateStyle, Div, FocusPolicy, IntoProp, LayoutTransition,
-    Pose, Prop, Role, StyleDelta, Styled, Theme, View, component, div, pct, show, text, view,
-    virtual_list,
+    Align, AnyView, Apply, BuildCx, Color, DelegateStyle, Div, FocusPolicy, IntoProp, Prop, Role,
+    StyleDelta, Styled, View, component, div, dynamic, pct, show, text, view, virtual_list,
+    virtual_list_handle, window_focused,
 };
 use rouge_markdown::MarkdownStream;
-use rouge_reactive::{Callback, KeyedList, ReadSignal, Signal, memo, signal, untrack};
+use rouge_reactive::{Callback, KeyedList, ReadSignal, Signal, effect, memo, signal, untrack};
+use rouge_theme::ButtonVariant;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -31,23 +34,65 @@ impl Message {
     }
 }
 
+impl View for Message {
+    fn build(self, cx: &mut BuildCx<'_>) {
+        let bubble = match self {
+            Message::User(said) => view! {
+                <div flex justify_end>
+                    <div max_w=pct(80.0) px=Space::X3 py=Space::X2 rounded=Radius::Floating material=Material::Pigment>
+                        <text body>{said}</text>
+                    </div>
+                </div>
+            },
+            Message::Assistant(stream) => view! {
+                <div>
+                    <markdown source=stream compact/>
+                </div>
+            },
+        };
+        view! { <div py=Space::X1>{bubble}</div> }.build(cx);
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Earlier {
+    #[default]
+    None,
+    More,
+    Loading,
+}
+
+type Row<U> = Rc<dyn Fn(&U) -> AnyView>;
+
 pub struct Transcript<T: 'static, U: 'static> {
     messages: KeyedList<T, U>,
-    message: Rc<dyn Fn(&U) -> Message>,
+    message: Row<U>,
     following: Option<Signal<bool>>,
+    unread: Prop<usize>,
+    earlier: Prop<Earlier>,
+    on_load_earlier: Callback,
+    reveal: Option<Signal<Option<T>>>,
+    on_read: Callback,
+    empty: Option<Rc<dyn Fn() -> AnyView>>,
     test_id: Option<String>,
     style: StyleDelta,
 }
 
 #[component]
-pub fn transcript<T: Eq + Hash + Clone + 'static, U: 'static>(
+pub fn transcript<T: Eq + Hash + Clone + 'static, U: 'static, V: View>(
     messages: KeyedList<T, U>,
-    message: impl Fn(&U) -> Message + 'static,
+    message: impl Fn(&U) -> V + 'static,
 ) -> Transcript<T, U> {
     Transcript {
         messages,
-        message: Rc::new(message),
+        message: Rc::new(move |row| message(row).into_any()),
         following: None,
+        unread: Prop::Static(0),
+        earlier: Prop::Static(Earlier::None),
+        on_load_earlier: Callback::default(),
+        reveal: None,
+        on_read: Callback::default(),
+        empty: None,
         test_id: None,
         style: StyleDelta::default(),
     }
@@ -58,6 +103,36 @@ impl<T, U> Transcript<T, U> {
         self.following = Some(following);
         self
     }
+
+    pub fn unread<V>(mut self, unread: impl IntoProp<usize, V>) -> Self {
+        self.unread = unread.into_prop();
+        self
+    }
+
+    pub fn earlier<V>(mut self, earlier: impl IntoProp<Earlier, V>) -> Self {
+        self.earlier = earlier.into_prop();
+        self
+    }
+
+    pub fn on_load_earlier(mut self, on_load_earlier: impl Into<Callback>) -> Self {
+        self.on_load_earlier = on_load_earlier.into();
+        self
+    }
+
+    pub fn reveal(mut self, key: Signal<Option<T>>) -> Self {
+        self.reveal = Some(key);
+        self
+    }
+
+    pub fn on_read(mut self, on_read: impl Into<Callback>) -> Self {
+        self.on_read = on_read.into();
+        self
+    }
+
+    pub fn empty<V: View>(mut self, empty: impl Fn() -> V + 'static) -> Self {
+        self.empty = Some(Rc::new(move || empty().into_any()));
+        self
+    }
 }
 
 chrome!(impl[T, U] Transcript<T, U>);
@@ -66,200 +141,112 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Transcript<T, U> {
     fn build(self, cx: &mut BuildCx<'_>) {
         let (messages, read, id) = (self.messages, self.message, self.test_id);
         let following = self.following.unwrap_or_else(|| signal(true));
+        let handle = virtual_list_handle();
+        let scroll = handle.scroll_state();
         let keys = messages.order();
+        let count = memo(move || keys.with(|keys| keys.len()));
         let row_id = id.clone();
         let list = view! {
-            <virtual_list count=messages row_height=ROW_HEIGHT let:index
+            <virtual_list count=messages row_height=ROW_HEIGHT let:index handle=handle
                  measure_rows={|| 0} follow_end=following flex_1 min_h=0.0>
                 {
-                    let message = keys
+                    let row = keys
                         .with_untracked(|keys| keys.get(index).cloned())
                         .and_then(|key| untrack(|| messages.with(&key, |message| read(message))));
-                    let bubble = match message {
-                        Some(Message::User(said)) => view! {
-                            <div flex justify_end>
-                                <div max_w=pct(80.0) px=Space::X3 py=Space::X2 rounded=Radius::Floating material=Material::Pigment>
-                                    <text body>{said}</text>
-                                </div>
-                            </div>
-                        },
-                        Some(Message::Assistant(stream)) => view! {
-                            <div>
-                                <markdown source=stream compact/>
-                            </div>
-                        },
-                        None => view! { <div/> },
-                    };
-                    view! {
-                        <div py=Space::X1>{bubble}</div>
-                    }.when_some(row_id.row("message"), Div::test_id)
+                    div().children(row).when_some(row_id.row("message"), Div::test_id)
                 }
             </virtual_list>
         };
-        let root = view! { <div flex col min_h=0.0 test_id?=id>{list}</div> };
-        self.style.apply(root).build(cx);
-    }
-}
-
-pub struct Composer {
-    draft: Signal<String>,
-    placeholder: Option<String>,
-    busy: Prop<bool>,
-    on_send: Callback<(String,)>,
-    on_stop: Callback,
-    test_id: Option<String>,
-    style: StyleDelta,
-}
-
-#[component]
-pub fn composer(draft: Signal<String>) -> Composer {
-    Composer {
-        draft,
-        placeholder: None,
-        busy: Prop::Static(false),
-        on_send: Callback::default(),
-        on_stop: Callback::default(),
-        test_id: None,
-        style: StyleDelta::default(),
-    }
-}
-
-impl Composer {
-    pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
-        self.placeholder = Some(placeholder.into());
-        self
-    }
-
-    pub fn busy<T>(mut self, busy: impl IntoProp<bool, T>) -> Self {
-        self.busy = busy.into_prop();
-        self
-    }
-
-    pub fn on_send(mut self, on_send: impl Into<Callback<(String,)>>) -> Self {
-        self.on_send = on_send.into();
-        self
-    }
-
-    pub fn on_stop(mut self, on_stop: impl Into<Callback>) -> Self {
-        self.on_stop = on_stop.into();
-        self
-    }
-}
-
-chrome!(Composer);
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum ComposerAction {
-    Send,
-    Busy,
-    Stop,
-}
-
-impl View for Composer {
-    fn build(self, cx: &mut BuildCx<'_>) {
-        let (draft, on_send, on_stop, id) = (self.draft, self.on_send, self.on_stop, self.test_id);
-        let can_stop = on_stop.is_set();
-        let state = memo(move || match (self.busy.get(), can_stop) {
-            (false, _) => ComposerAction::Send,
-            (true, false) => ComposerAction::Busy,
-            (true, true) => ComposerAction::Stop,
-        });
-        let working = move || state.get() != ComposerAction::Send;
-        let interactive = move || match state.get() {
-            ComposerAction::Send => !draft.with(|draft| draft.trim().is_empty()),
-            ComposerAction::Busy => false,
-            ComposerAction::Stop => true,
-        };
-        let theme = Theme::current();
-        let part = |name: &str| id.part(format_args!("{name}"));
-        let send = move || {
-            let said = draft.get_untracked().trim().to_owned();
-            if !working() && !said.is_empty() {
-                draft.set(String::new());
-                on_send.call(said);
-            }
-        };
-        let field = view! {
-            <text_input value=draft multiline min_rows=1 max_rows=MAX_ROWS submit_on_enter
-                 on_submit={move |_: String| send()}
-                 flex_1 min_w=0.0 bg=Color::TRANSPARENT border_color=Color::TRANSPARENT
-                 placeholder?=self.placeholder test_id?=part("input")/>
-        };
-        let pressed = signal(false);
-        let activate = move || match state.get() {
-            ComposerAction::Send => send(),
-            ComposerAction::Stop => on_stop.call(),
-            ComposerAction::Busy => (),
-        };
-        let spinner_id = part("spinner");
-        let stop_id = part("stop");
-        let indicator = view! {
-            <show when=working enter=(MORPH_HIDDEN, Pace::Enter) exit=(MORPH_HIDDEN, Pace::Exit)>
-                <div test_id?={spinner_id.clone()} absolute inset=0.0 flex items_center justify_center pass_through>
-                    {spinner().size(STOP_DIAMETER)}
-                    {can_stop.then(|| view! {
-                        <div test_id?={stop_id.clone()} absolute size=STOP_GLYPH rounded=Radius::Inner bg=Role::Text/>
-                    })}
+        if let Some(reveal) = self.reveal {
+            effect(move || {
+                let Some(key) = reveal.get() else { return };
+                let Some(index) = keys.with(|keys| keys.index_of(&key)) else {
+                    return;
+                };
+                untrack(|| {
+                    following.set(false);
+                    handle.scroll_to_row(index, Align::Center);
+                });
+            });
+        }
+        let on_read = self.on_read;
+        if on_read.is_set() {
+            let focused = window_focused();
+            effect(move || {
+                count.get();
+                if following.get() && focused.get() {
+                    untrack(|| on_read.call());
+                }
+            });
+        }
+        let unread = Rc::new(self.unread);
+        let jump_id = id.part("jump");
+        let jump = move || {
+            let unread = unread.clone();
+            let label = {
+                let unread = unread.clone();
+                move || match unread.get() {
+                    0 => "Jump to latest".to_owned(),
+                    count => format!("{count} new"),
+                }
+            };
+            let count = dynamic(move || {
+                let count = unread.get();
+                (count > 0).then(|| view! { <text label primary no_wrap pr=Space::X2>{format!("{count} new")}</text> })
+            });
+            let face = view! {
+                <div flex items_center h=ICON_BUTTON_SIZE material=Material::GlassControl border=1.0
+                     border_color=Color::TRANSPARENT role=access::Role::Button access_label=label
+                     test_id?={jump_id.clone()}>
+                    <div flex items_center justify_center size=ICON_BUTTON_SIZE>
+                        {Icon::new(IconName::ArrowDown, Role::TextSecondary)}
+                    </div>
+                    {count}
                 </div>
-            </show>
+            };
+            focus_ring(face)
+                .on_activate(move || following.set(true))
+                .focus_policy(FocusPolicy::Tab)
         };
-        let label = view! {
-            <div flex items_center justify_center
-                 opacity={move || if working() { 0.0 } else { 1.0 }}
-                 scale={move || if working() { MORPH_SCALE } else { 1.0 }}
-                 transition=Pace::Move>
-                <text label no_wrap text_color=Role::AccentForeground>"Send"</text>
+        let jump = view! {
+            <div absolute right=Space::X4 bottom=Space::X4 flex>
+                <show when={move || !following.get() && count.get() > 0} children=jump
+                     enter=(POPPED, Pace::Enter) exit=(POPPED, Pace::Exit)/>
             </div>
         };
-        let action = focus_ring(view! {
-            <div relative flex items_center justify_center flex_none overflow_hidden
-                 h=STOP_DIAMETER w={move || if working() { STOP_DIAMETER } else { SEND_WIDTH }}
-                 rounded={move || if working() { Radius::Full } else { Radius::Control }}
-                 border=1.0 border_color=Color::TRANSPARENT
-                 bg={move || if working() { Role::SurfaceSelected } else { Role::Accent }}
-                 opacity={move || if working() || interactive() { 1.0 } else { DISABLED_OPACITY }}
-                 on_press={move |down| pressed.set(down)}
-                 scale={move || if pressed.get() { PRESS_SCALE } else { 1.0 }}
-                 transition=Pace::Move
-                 layout_transition={LayoutTransition::new(Pace::Move).size()}
-                 test_id?=part("send")>
-                {label}
-                {indicator}
+        let earlier = memo(move || self.earlier.get());
+        let on_load_earlier = self.on_load_earlier;
+        let at_top = memo(move || scroll.with(|state| state.offset.y <= state.viewport.height));
+        let earlier_id = id.part("earlier");
+        let load = move || {
+            button("Load earlier messages")
+                .variant(ButtonVariant::Secondary)
+                .control_size(ControlSize::Small)
+                .loading(move || earlier.get() == Earlier::Loading)
+                .on_click(on_load_earlier)
+                .when_some(earlier_id.clone(), Button::test_id)
+        };
+        let load = view! {
+            <div absolute top=Space::X2 left=0.0 right=0.0 flex justify_center pass_through>
+                <show when={move || earlier.get() != Earlier::None && at_top.get()} children=load
+                     enter=(POPPED, Pace::Enter) exit=(POPPED, Pace::Exit)/>
             </div>
-        })
-        .enabled(interactive)
-        .on_activate(activate)
-        .cursor(move || {
-            if interactive() {
-                Cursor::Pointer
-            } else {
-                Cursor::Default
+        };
+        let empty = self.empty.map(|empty| {
+            view! {
+                <div absolute inset=0.0 flex col items_center justify_center pass_through>
+                    <show when={move || count.get() == 0} children={move || empty()}/>
+                </div>
             }
-        })
-        .focus_policy(FocusPolicy::Tab);
+        });
         let root = view! {
-            <div flex items_end gap=Space::X2 p=Space::X2 material=Material::Glass
-                 relative test_id?=id>
-                {field}
-                {action}
-                <div absolute inset=0.0 pass_through rounded=Radius::Floating
-                     border=1.0 border_color={move || {
-                         if working() {
-                             theme.get().accent.with_alpha(BUSY_BORDER_ALPHA)
-                         } else {
-                             Color::TRANSPARENT
-                         }
-                     }}/>
+            <div relative flex col min_h=0.0 test_id?=id>
+                {list}
+                {empty}
+                {load}
+                {jump}
             </div>
         };
         self.style.apply(root).build(cx);
     }
 }
-
-const MAX_ROWS: usize = 6;
-const SEND_WIDTH: f32 = 56.0;
-const STOP_DIAMETER: f32 = 28.0;
-const STOP_GLYPH: f32 = 8.0;
-const MORPH_SCALE: f32 = 0.7;
-const BUSY_BORDER_ALPHA: f32 = 0.34;
-const MORPH_HIDDEN: Pose = Pose::new().opacity(0.0).scale(MORPH_SCALE);

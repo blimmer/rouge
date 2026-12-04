@@ -50,6 +50,17 @@ pub const POPOVER_WIDTH: f32 = 520.0;
 pub const MENU_WIDTH: f32 = 224.0;
 pub const MODAL_TOP_OFFSET: f32 = Space::X24.px();
 
+pub const UNREAD_DOT_SIZE: f32 = 2.0 * UNIT;
+pub const COUNT_HEIGHT: f32 = 4.0 * UNIT;
+pub const BADGE_HEIGHT: f32 = 5.0 * UNIT;
+pub const THUMBNAIL_SIZE: f32 = Space::X24.px();
+pub const THUMBNAIL_SIZE_SMALL: f32 = Space::X16.px();
+pub const CARD_WIDTH: f32 = 70.0 * UNIT;
+pub const PREVIEW_WIDTH: f32 = 120.0 * UNIT;
+pub const COMPLETION_WIDTH: f32 = 75.0 * UNIT;
+pub const RAIL_WIDTH: f32 = 2.0 * HAIRLINE;
+pub const COMPOSER_MIN_HEIGHT: f32 = 18.0 * UNIT;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Space {

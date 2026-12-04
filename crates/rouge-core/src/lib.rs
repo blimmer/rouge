@@ -94,7 +94,9 @@ pub use rouge_render::{
     ImageError, ImageFormat, Inputs, Mask, Point, Quad, Rect, ShaderEffect, Size, SurfaceError,
     SurfaceProducer, SurfaceSource, SurfaceStatus, Warmup,
 };
-pub use text::{SpanStyle, TextAlign, TextStats, TextStyle, TextWrap, Underline, WrapIndent};
+pub use text::{
+    BackgroundShape, SpanStyle, TextAlign, TextStats, TextStyle, TextWrap, Underline, WrapIndent,
+};
 
 pub use window::{
     Appearance, Decorations, EditAction, Menu, MenuAction, MenuItem, ResizeEdge, WindowCommand,

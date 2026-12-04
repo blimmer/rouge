@@ -33,7 +33,7 @@ pub(crate) fn row_height() -> impl Fn() -> f32 + Copy + 'static {
     move || ControlSize::of(presentation.get()).metrics().0
 }
 
-pub(crate) fn is_touch() -> bool {
+pub fn is_touch() -> bool {
     presentation().get_untracked().is_touch()
 }
 
@@ -89,7 +89,7 @@ pub(crate) fn tone_icon(tone: NoticeTone) -> IconName {
     }
 }
 
-pub(crate) trait TestId {
+pub trait TestId {
     fn part(&self, name: impl Display) -> Option<String>;
 
     fn row(&self, name: &'static str) -> Option<impl Fn() -> String + 'static>;
@@ -127,7 +127,7 @@ pub(crate) fn entry_frame(root: Div, focus: FocusHandle) -> Div {
         .on_pointer_down(move |_| focus.focus())
 }
 
-pub(crate) fn focus_ring(root: Div) -> Div {
+pub fn focus_ring(root: Div) -> Div {
     root.focus_visible(|style| style.border_color(Role::Accent))
 }
 
@@ -305,3 +305,7 @@ macro_rules! chrome {
     };
 }
 pub(crate) use chrome;
+
+pub fn prop_or<T: Clone + PartialEq + 'static>(prop: Option<Prop<T>>, fallback: T) -> Memo<T> {
+    memo(move || prop.as_ref().map_or_else(|| fallback.clone(), Prop::get))
+}

@@ -459,3 +459,26 @@ fn visible<const N: usize>(ui: &mut TestUi, ids: [&'static str; N]) -> Vec<&'sta
     shown.sort_by(|a, b| a.0.total_cmp(&b.0));
     shown.into_iter().map(|(_, id)| id).collect()
 }
+
+#[test]
+fn people_lead_with_their_avatar_and_icons_share_its_column() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let mut ui = component_test().size(400.0, 200.0).build(|| {
+        let items = vec![
+            PickerItem::new("maya", "Maya Okafor").avatar("maya"),
+            PickerItem::new("here", "@here").icon(IconName::Users),
+        ];
+        view! { <picker_list items test_id="list" on_choose={|_: usize| {}}/> }
+    });
+    ui.run(0.3);
+    assert!(
+        ui.text_bounds("M").is_some(),
+        "a person shows their initial"
+    );
+    assert_eq!(
+        ui.rect_of("maya-label")?.origin.x,
+        ui.rect_of("here-label")?.origin.x,
+        "labels start on one edge"
+    );
+    Ok(())
+}

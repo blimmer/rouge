@@ -13,13 +13,13 @@ use std::{
 };
 use unicase::UniCase;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub struct MarkdownLineRange {
     pub start: usize,
     pub end: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceRange {
     pub bytes: Range<usize>,
     pub lines: MarkdownLineRange,
@@ -49,6 +49,7 @@ pub enum MarkdownTargetKind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MarkdownOptions {
     pub intra_doc_links: bool,
+    pub hard_breaks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +60,15 @@ pub struct MarkdownBlock {
 }
 
 impl MarkdownBlock {
+    #[must_use]
+    pub fn new(kind: MarkdownBlockKind) -> Self {
+        Self {
+            source: SourceRange::default(),
+            kind,
+            target_id: None,
+        }
+    }
+
     #[must_use]
     pub fn code_blocks(&self) -> Vec<&MarkdownCodeBlock> {
         let mut output = Vec::new();
@@ -113,7 +123,37 @@ pub struct MarkdownCodeBlock {
     pub(crate) syntax: SyntaxCell,
 }
 
+impl MarkdownListItem {
+    #[must_use]
+    pub fn new(depth: usize, content: MarkdownText) -> Self {
+        Self {
+            depth,
+            source: SourceRange::default(),
+            content: Arc::new(content),
+            blocks: Vec::new(),
+            target_id: None,
+        }
+    }
+}
+
 impl MarkdownCodeBlock {
+    #[must_use]
+    pub fn new(language: Option<&str>, text: &str) -> Self {
+        let mut block = Self {
+            info: language.map(str::to_owned),
+            source: SourceRange::default(),
+            content: SourceRange::default(),
+            text: String::new(),
+            lines: Vec::new(),
+            target_id: None,
+            syntax: SyntaxCell::default(),
+        };
+        for line in text.split('\n') {
+            block.push_line(SourceRange::default(), line);
+        }
+        block
+    }
+
     #[must_use]
     pub fn language(&self) -> Option<&str> {
         self.info.as_deref()?.split_whitespace().next()
@@ -312,6 +352,16 @@ impl MarkdownDocument {
     }
 
     #[must_use]
+    pub fn from_blocks(blocks: Vec<MarkdownBlock>) -> Self {
+        let mut document = Self {
+            blocks,
+            ..Self::default()
+        };
+        assign_targets(&mut document.blocks, &mut document.targets);
+        document
+    }
+
+    #[must_use]
     pub fn with_metadata(mut self, source_path: Option<String>, title: Option<String>) -> Self {
         self.source_path = source_path;
         self.title = title;
@@ -446,6 +496,10 @@ pub(crate) fn parse_from(
         styles: Vec::new(),
     };
     for (event, range) in parser.into_offset_iter() {
+        let event = match event {
+            Event::SoftBreak if options.hard_breaks => Event::HardBreak,
+            event => event,
+        };
         builder.event(&event, range.start + start..range.end + start);
     }
     TailParse {

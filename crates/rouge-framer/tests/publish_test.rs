@@ -607,9 +607,10 @@ fn rejects_update_settings_rouge_cannot_publish() -> Result<(), Box<dyn std::err
         linux(Updates::github(key.clone()).trust("-----BEGIN OPENSSH PRIVATE KEY-----")),
         linux(Updates::hosted("http://updates.example.com", key.clone())),
         linux(Updates::github(key.clone()).upload(Step::run("true"))),
-        RougePublish::new(APP_ID)
-            .macos(Macos::new(GitHubReleases).release_with_dist("app-v"))
-            .updates(Updates::github(key.clone())),
+        linux(
+            Updates::hosted("https://updates.example.com", key.clone())
+                .permission("id-token", "write"),
+        ),
     ] {
         assert!(matches!(
             render_preset(bad),
@@ -617,6 +618,87 @@ fn rejects_update_settings_rouge_cannot_publish() -> Result<(), Box<dyn std::err
         ));
     }
     render_preset(linux(Updates::github(key).trust(public_key()?)).macos(GitHubReleases))?;
+    Ok(())
+}
+
+#[test]
+fn dist_releases_sign_updates_and_publish_the_feed_once_released()
+-> Result<(), Box<dyn std::error::Error>> {
+    let key = public_key()?;
+    let upload = Step::run("aws s3 sync .rouge/out/updates s3://bucket/app").name("Upload updates");
+    let fs = render_preset(
+        RougePublish::new(APP_ID)
+            .macos(
+                Macos::new(GitHubReleases)
+                    .setup(Step::run("echo setup").name("Custom setup"))
+                    .release_with_dist("app-desktop-v"),
+            )
+            .updates(
+                Updates::hosted("https://updates.example.com/app", key.clone())
+                    .upload(upload)
+                    .permission("id-token", "write"),
+            ),
+    )?;
+    let dist = fs
+        .get(DIST_WORKFLOW)
+        .ok_or_else(|| missing(DIST_WORKFLOW))?;
+    let (build, stage) = workflow_job(dist, "macos")?
+        .split_once("name: Stage download for dist")
+        .ok_or_else(|| missing("stage step"))?;
+    for expected in [
+        "ROUGE_UPDATE_SECRET_KEY: ${{ secrets.ROUGE_UPDATE_SECRET_KEY }}",
+        "ROUGE_UPDATE_ROLLOUT: ${{ vars.ROUGE_UPDATE_ROLLOUT }}",
+    ] {
+        assert!(stage.contains(expected), "missing {expected} in {stage}");
+    }
+    assert!(!build.contains("ROUGE_UPDATE_SECRET_KEY"));
+    assert!(!stage.contains("Upload updates"));
+
+    let updates = fs
+        .get(UPDATES_WORKFLOW)
+        .ok_or_else(|| missing(UPDATES_WORKFLOW))?;
+    assert!(updates.contains(
+        "on:\n  workflow_call:\n    inputs:\n      plan:\n        required: true\n        type: string\n"
+    ));
+    let job = workflow_job(updates, "macos")?;
+    assert!(job.starts_with("    if: ${{ startsWith(github.ref, 'refs/tags/app-desktop-v') }}\n"));
+    for expected in [
+        "    environment: rouge-macos-production\n",
+        "      contents: read\n",
+        "      id-token: write\n",
+    ] {
+        assert!(job.contains(expected), "missing {expected} in {job}");
+    }
+    assert!(!job.contains("ROUGE_UPDATE_SECRET_KEY"));
+    assert!(!job.contains("cargo rouge setup"));
+    let mut remaining = job;
+    for step in [
+        "name: Custom setup",
+        "GH_TOKEN: ${{ github.token }}",
+        "run: cargo rouge announce macos",
+        "name: Upload updates",
+    ] {
+        (_, remaining) = remaining.split_once(step).ok_or_else(|| missing(step))?;
+    }
+
+    let github = render_preset(
+        RougePublish::new(APP_ID)
+            .macos(Macos::new(GitHubReleases).release_with_dist("app-desktop-v"))
+            .updates(Updates::github(key)),
+    )?;
+    let updates = github
+        .get(UPDATES_WORKFLOW)
+        .ok_or_else(|| missing(UPDATES_WORKFLOW))?;
+    assert!(workflow_job(updates, "macos")?.contains("      contents: write\n"));
+    let plain = render_preset(
+        RougePublish::new(APP_ID).macos(Macos::new(GitHubReleases).release_with_dist("app-v")),
+    )?;
+    assert!(plain.get(UPDATES_WORKFLOW).is_none());
+    assert!(
+        !plain
+            .get(DIST_WORKFLOW)
+            .is_some_and(|dist| dist.contains("ROUGE_UPDATE"))
+    );
     Ok(())
 }
 
@@ -656,6 +738,7 @@ fn android_checks_play_for_updates_only_when_enabled() -> Result<(), Box<dyn std
 const APP_ID: &str = "com.example.app";
 const WORKFLOW: &str = ".github/workflows/rouge-publish.yml";
 const DIST_WORKFLOW: &str = ".github/workflows/rouge-macos-dist.yml";
+const UPDATES_WORKFLOW: &str = ".github/workflows/rouge-macos-updates.yml";
 
 fn all_targets() -> RougePublish {
     RougePublish::new(APP_ID)

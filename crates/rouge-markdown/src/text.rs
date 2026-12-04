@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 const OPENABLE_SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
+const MENTION_SCHEME: &str = "mention:";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MarkdownMarks(u8);
@@ -17,6 +18,7 @@ impl MarkdownMarks {
     pub const CODE: Self = Self(1 << 3);
     pub const LINK: Self = Self(1 << 4);
     pub const IMAGE: Self = Self(1 << 5);
+    pub const MENTION: Self = Self(1 << 6);
 
     #[must_use]
     pub const fn with(self, marks: Self) -> Self {
@@ -54,6 +56,11 @@ impl MarkdownLinkRange {
             .iter()
             .any(|scheme| self.destination.starts_with(scheme))
     }
+
+    #[must_use]
+    pub fn mention(&self) -> Option<&str> {
+        self.destination.strip_prefix(MENTION_SCHEME)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +94,7 @@ impl MarkdownText {
             .filter(|link| link.range.contains(&offset))
     }
 
-    fn leaf(&mut self, text: &str, marks: MarkdownMarks) {
+    pub fn push(&mut self, text: &str, marks: MarkdownMarks) {
         let start = self.text.len();
         self.text.push_str(text);
         let end = self.text.len();
@@ -101,6 +108,13 @@ impl MarkdownText {
                 marks,
             }),
         }
+    }
+
+    pub fn push_link(&mut self, text: &str, marks: MarkdownMarks, destination: impl Into<String>) {
+        let destination = destination.into();
+        let start = self.text.len();
+        self.push(text, marks.with(link_mark(&destination)));
+        self.link(start, destination, None);
     }
 
     fn link(&mut self, start: usize, destination: String, title: Option<String>) {
@@ -197,7 +211,7 @@ impl TextBuilder {
                         );
                         self.links += 1;
                         Open::Link {
-                            marks: marks.with(MarkdownMarks::LINK),
+                            marks: marks.with(link_mark(&destination)),
                             start: 0,
                             destination,
                             title,
@@ -234,7 +248,7 @@ impl TextBuilder {
             }
             Some(Open::Image(marks)) => {
                 let alt = self.alt.take().unwrap_or_default();
-                self.text.leaf(&alt, marks);
+                self.text.push(&alt, marks);
             }
             _ => {}
         }
@@ -261,7 +275,7 @@ impl TextBuilder {
             alt.push_str(text);
         } else if self.raw || self.links > 0 {
             let marks = self.marks();
-            self.text.leaf(text, marks);
+            self.text.push(text, marks);
         } else {
             self.run.push_str(text);
         }
@@ -274,7 +288,7 @@ impl TextBuilder {
         }
         self.flush();
         let marks = self.marks().with(marks);
-        self.text.leaf(text, marks);
+        self.text.push(text, marks);
     }
 
     fn flush(&mut self) {
@@ -296,14 +310,14 @@ impl TextBuilder {
                 LinkKind::Email => format!("mailto:{}", link.as_str()),
                 _ => continue,
             };
-            self.text.leaf(&run[rest..link.start()], marks);
+            self.text.push(&run[rest..link.start()], marks);
             let start = self.text.text.len();
             self.text
-                .leaf(link.as_str(), marks.with(MarkdownMarks::LINK));
+                .push(link.as_str(), marks.with(MarkdownMarks::LINK));
             self.text.link(start, destination, None);
             rest = link.end();
         }
-        self.text.leaf(&run[rest..], marks);
+        self.text.push(&run[rest..], marks);
         self.run = run;
         self.run.clear();
     }
@@ -311,6 +325,14 @@ impl TextBuilder {
     pub(crate) fn finish(mut self) -> MarkdownText {
         self.flush();
         self.text
+    }
+}
+
+fn link_mark(destination: &str) -> MarkdownMarks {
+    if destination.starts_with(MENTION_SCHEME) {
+        MarkdownMarks::MENTION
+    } else {
+        MarkdownMarks::LINK
     }
 }
 

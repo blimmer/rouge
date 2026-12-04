@@ -104,7 +104,22 @@ Set these GitHub variables, per environment if you like, to change what a publis
 | `ROUGE_UPDATE_ROLLOUT` | Fraction from 0 to 1 of installs that see the update. The fraction is signed into the manifest when the release is published. |
 | `ROUGE_UPDATE_MINIMUM_VERSION` | Installs older than this version must update, whatever the rollout. |
 
-The update is the download each release already publishes: the disk image on macOS and the `.tar.gz` on Linux. Updates cannot yet be combined with `.release_with_dist(...)`.
+The update is the download each release already publishes: the disk image on macOS and the `.tar.gz` on Linux.
+
+Jobs that run upload steps get `contents` access only. Add `.permission(...)` for anything else they need, such as `.permission("id-token", "write")` to assume an AWS role through GitHub's OIDC provider.
+
+### Updates for dist releases
+
+With `.release_with_dist(...)`, `rouge-<platform>-dist.yml` also signs the manifest and hands it to dist with the download, so the versioned release carries it. Nothing reaches the feed until dist has published the release. Then `rouge-<platform>-updates.yml` runs `cargo rouge announce <platform>`. That checks the released manifest against the release's download and publishes it: GitHub-hosted feeds upload it to the `<package>-updates` release, and hosted feeds lay it out in `.rouge/out/updates/` for the upload steps that follow. List both workflows in dist's config. If you added `.permission(...)`, grant it to the post-announce job too, because dist gives custom jobs only the release workflow's permissions:
+
+```toml
+[dist]
+local-artifacts-jobs = ["./rouge-macos-dist"]
+post-announce-jobs = ["./rouge-macos-updates"]
+github-custom-job-permissions = { "rouge-macos-updates" = { contents = "read", id-token = "write" } }
+```
+
+Both jobs run in the `rouge-<platform>-production` environment. Only the dist job signs, so it alone reads `ROUGE_UPDATE_SECRET_KEY`.
 
 Phones update through their stores. With `Updates` set, the Android project adds Google Play's in-app update library so the app can start Play's update flow.
 

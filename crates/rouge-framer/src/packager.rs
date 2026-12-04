@@ -16,6 +16,7 @@ pub enum Action {
     Run,
     Stage,
     Publish,
+    Announce,
     Link,
 }
 
@@ -114,7 +115,8 @@ impl Packager {
             ));
         };
         ensure(
-            !matches!(action, Action::Stage | Action::Publish) || self.channel != Channel::Check,
+            !matches!(action, Action::Stage | Action::Publish | Action::Announce)
+                || self.channel != Channel::Check,
             "Set ROUGE_CHANNEL to preview or production before publishing",
         )?;
         let build = self.prepare(target, local)?;
@@ -123,6 +125,7 @@ impl Packager {
             Action::Doctor => platform.doctor(&build),
             Action::Stage => platform.stage(&build),
             Action::Publish => platform.publish(&build),
+            Action::Announce => platform.announce(&build),
             Action::Link => platform.link(&build),
             Action::Run => platform.run_local(&build, self.device.as_deref()),
             Action::Build => {

@@ -6,9 +6,9 @@ use rouge_core::testing::{
 };
 use rouge_core::view;
 use rouge_core::{
-    BackdropBlur, BlendMode, Blur, Color, ColorMatrix, Cursor, Div, FocusPolicy, Keyframes,
-    LayoutTransition, Mask, Point, PointerButton, Pose, Rect, SpanStyle, Spring, StyleDelta,
-    Styled, Timing, Underline, View, div, dynamic, rich_text, show, text,
+    BackdropBlur, BackgroundShape, BlendMode, Blur, Color, ColorMatrix, Cursor, Div, FocusPolicy,
+    Keyframes, LayoutTransition, Mask, Point, PointerButton, Pose, Rect, SpanStyle, Spring,
+    StyleDelta, Styled, Timing, Underline, View, div, dynamic, rich_text, show, text,
 };
 use rouge_reactive::{Runtime, Signal, signal, stored, use_context};
 use rouge_render::headless::Image;
@@ -833,6 +833,47 @@ fn a_range_colors_only_its_glyphs_and_background_is_behind_them() -> TestResult 
     assert!(colored > 100 && plain > 100);
     assert_eq!(image.pixel(1, 1), BLUE);
     assert_eq!(image.pixel(60, 1), WHITE);
+    Ok(())
+}
+
+#[test]
+fn a_shaped_background_reaches_past_its_glyphs_and_rounds_its_corners() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let mut ui = TestUi::canvas(|| {
+        div().p(20.0).child(
+            rich_text(
+                "MMMM",
+                vec![(
+                    0..4,
+                    SpanStyle {
+                        background: Some(Color::BLUE),
+                        background_shape: Some(BackgroundShape {
+                            radius: 8.0,
+                            outset: 6.0,
+                        }),
+                        ..Default::default()
+                    },
+                )],
+            )
+            .color(Color::BLACK)
+            .text_size(32.0)
+            .font("monospace")
+            .test_id("span"),
+        )
+    });
+    let at = ui.rect_of("span")?;
+    let image = ui.render()?;
+    let middle = at.center().y as u32;
+    assert_eq!(
+        image.pixel(at.origin.x as u32 - 3, middle),
+        BLUE,
+        "the background reaches past the first glyph"
+    );
+    assert_eq!(
+        image.pixel(at.origin.x as u32 - 5, at.origin.y as u32),
+        WHITE,
+        "and its corner is rounded away"
+    );
     Ok(())
 }
 

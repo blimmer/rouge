@@ -1,6 +1,6 @@
 use rouge_markdown::{
-    MarkdownBlockKind, MarkdownCodeBlock, MarkdownDocument, MarkdownMarks, MarkdownOptions,
-    MarkdownTargetKind, MarkdownText,
+    MarkdownBlock, MarkdownBlockKind, MarkdownCodeBlock, MarkdownDocument, MarkdownMarks,
+    MarkdownOptions, MarkdownTargetKind, MarkdownText,
 };
 use rouge_syntax::{SymbolTags, analyze};
 use std::{assert_matches, error::Error, ops::Range, sync::Arc};
@@ -261,6 +261,7 @@ fn intra_doc_links_drop_their_brackets_only_when_enabled() -> TestResult {
     let source = "See [`Vec`] and [Path::new], not a[b] or [two words].\n";
     let options = MarkdownOptions {
         intra_doc_links: true,
+        ..MarkdownOptions::default()
     };
     assert_eq!(
         paragraph_text(&MarkdownDocument::parse(source))?,
@@ -296,12 +297,65 @@ fn an_unclosed_fence_at_the_end_of_a_document_is_fully_analyzed() -> TestResult 
     Ok(())
 }
 
+#[test]
+fn hard_breaks_keep_the_line_breaks_inside_a_paragraph() -> TestResult {
+    let options = MarkdownOptions {
+        hard_breaks: true,
+        ..MarkdownOptions::default()
+    };
+    let kept = MarkdownDocument::parse_with("one\ntwo", options);
+    let joined = MarkdownDocument::parse("one\ntwo");
+    assert_eq!(first_paragraph(&kept)?.text(), "one\ntwo");
+    assert_eq!(first_paragraph(&joined)?.text(), "one two");
+    Ok(())
+}
+
+#[test]
+fn a_document_built_from_blocks_matches_the_same_content_parsed() -> TestResult {
+    let mut content = MarkdownText::default();
+    content.push("ask ", MarkdownMarks::NONE);
+    content.push_link("@Maya", MarkdownMarks::NONE, "mention:maya");
+    content.push(" or read ", MarkdownMarks::NONE);
+    content.push_link("the docs", MarkdownMarks::STRONG, "https://docs.rs");
+    let code = MarkdownCodeBlock::new(Some("rust"), "let a = 1;\nlet b = 2;");
+    let built = MarkdownDocument::from_blocks(vec![
+        MarkdownBlock::new(MarkdownBlockKind::Paragraph {
+            content: Arc::new(content),
+        }),
+        MarkdownBlock::new(MarkdownBlockKind::CodeBlock(Arc::new(code))),
+    ]);
+    let parsed = MarkdownDocument::parse(
+        "ask [@Maya](mention:maya) or read **[the docs](https://docs.rs)**\n\n```rust\nlet a = 1;\nlet b = 2;\n```",
+    );
+    assert_eq!(kinds(&built), kinds(&parsed));
+    let (built_text, parsed_text) = (first_paragraph(&built)?, first_paragraph(&parsed)?);
+    assert_eq!(built_text.text(), parsed_text.text());
+    assert_eq!(built_text.marks(), parsed_text.marks());
+    assert_eq!(links(&built_text), links(&parsed_text));
+    let (built_code, parsed_code) = (code_blocks(&built), code_blocks(&parsed));
+    assert_eq!(built_code[0].language(), parsed_code[0].language());
+    assert_eq!(built_code[0].text(), parsed_code[0].text());
+    assert_eq!(built_code[0].lines().len(), 2);
+    Ok(())
+}
+
 fn paragraph(source: &str) -> Result<Arc<MarkdownText>, Box<dyn Error>> {
-    let document = MarkdownDocument::parse(source);
+    first_paragraph(&MarkdownDocument::parse(source))
+}
+
+fn first_paragraph(document: &MarkdownDocument) -> Result<Arc<MarkdownText>, Box<dyn Error>> {
     match &document.blocks().first().ok_or("no blocks")?.kind {
         MarkdownBlockKind::Paragraph { content } => Ok(Arc::clone(content)),
         other => Err(format!("expected a paragraph, found {other:?}").into()),
     }
+}
+
+fn code_blocks(document: &MarkdownDocument) -> Vec<&MarkdownCodeBlock> {
+    document
+        .blocks()
+        .iter()
+        .flat_map(MarkdownBlock::code_blocks)
+        .collect()
 }
 
 fn links(content: &MarkdownText) -> Vec<(Range<usize>, String)> {

@@ -2,6 +2,7 @@ use crate::fonts::{CODE_FONT, FontRole, UI_FONT};
 use rouge_core::{Role, Styled, Typography};
 
 pub const CAPTION: Typography = preset(UI_FONT, 11.0, 16.0, 400.0);
+pub const CAPTION_STRONG: Typography = preset(UI_FONT, 11.0, 16.0, 600.0);
 pub const SMALL: Typography = preset(UI_FONT, 12.0, 16.0, 400.0);
 pub const LABEL: Typography = preset(UI_FONT, 12.0, 16.0, 500.0);
 pub const BODY: Typography = preset(UI_FONT, 13.0, 20.0, 400.0);
@@ -38,6 +39,10 @@ pub(crate) fn apply_preset<T: Styled>(target: T, preset: Typography, role: FontR
 pub trait UiStyles: Styled {
     fn caption(self) -> Self {
         apply_preset(self, CAPTION, FontRole::Ui)
+    }
+
+    fn caption_strong(self) -> Self {
+        apply_preset(self, CAPTION_STRONG, FontRole::Ui)
     }
 
     fn small(self) -> Self {

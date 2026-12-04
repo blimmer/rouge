@@ -29,7 +29,11 @@ pub(crate) trait Platform {
         None
     }
 
-    fn dist_job(&self) -> Option<Job> {
+    fn dist_job(&self, _config: &RougePublish) -> Option<Job> {
+        None
+    }
+
+    fn updates_job(&self, _config: &RougePublish) -> Option<Job> {
         None
     }
 
@@ -76,6 +80,13 @@ pub(crate) trait Platform {
     }
 
     fn publish(&self, build: &Build) -> Result<()>;
+
+    fn announce(&self, _build: &Build) -> Result<()> {
+        invalid(format!(
+            "only desktop downloads released with dist announce updates, not {}",
+            self.target()
+        ))
+    }
 
     fn link(&self, _build: &Build) -> Result<()> {
         invalid(format!("publish {} prints its own link", self.target()))

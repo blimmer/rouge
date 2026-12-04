@@ -451,6 +451,7 @@ pub trait Styled: Sized {
         items_center => Declaration::AlignItems(AlignItems::CENTER);
         items_end => Declaration::AlignItems(AlignItems::FLEX_END);
         items_stretch => Declaration::AlignItems(AlignItems::STRETCH);
+        items_baseline => Declaration::AlignItems(AlignItems::BASELINE);
         justify_start => Declaration::JustifyContent(JustifyContent::FLEX_START);
         justify_center => Declaration::JustifyContent(JustifyContent::CENTER);
         justify_end => Declaration::JustifyContent(JustifyContent::FLEX_END);

@@ -2,11 +2,11 @@
 
 use rouge_core::testing::{TestResult, assert_near, counter};
 use rouge_core::view;
-use rouge_core::{Color, Point, Styled, UiPalette, div};
+use rouge_core::{Color, Point, Styled, UiPalette, div, text};
 use rouge_markdown::MarkdownStream;
 use rouge_reactive::{Runtime, keyed_list, signal};
 use rouge_widgets::testing::component_test;
-use rouge_widgets::{Message, composer, transcript};
+use rouge_widgets::{Earlier, Message, transcript};
 
 #[test]
 fn a_transcript_draws_bubbles_and_follows_a_growing_reply_to_the_end() -> TestResult {
@@ -104,81 +104,110 @@ fn prepending_history_keeps_the_visible_message_in_place() -> TestResult {
 }
 
 #[test]
-fn a_composer_sends_on_enter_or_its_button_and_morphs_into_stop_while_busy() -> TestResult {
+fn scrolling_away_offers_a_jump_back_that_names_what_arrived() -> TestResult {
     let _entered = Runtime::new().enter();
-    let (draft, busy, sent) = (signal(String::new()), signal(false), signal(Vec::new()));
-    let (stops, stop) = counter();
-    let mut ui = component_test().size(400.0, 200.0).build(move || {
+    let thread = keyed_list(|(id, _): &(usize, String)| *id);
+    thread.extend((0..200).map(|id| (id, format!("message {id}"))));
+    let (following, unread) = (signal(true), signal(0usize));
+    let mut ui = component_test().size(400.0, 300.0).build(move || {
         view! {
-            <div p=10.0>
-                <composer draft=draft test_id="composer" placeholder="Ask for something to play" busy=busy
-                     on_send={move |said: String| sent.update(|sent| sent.push(said))}
-                     on_stop=stop w=360.0/>
+            <div size_full flex col>
+                <transcript messages=thread message={|(_, said): &(usize, String)| {
+                    view! { <div p=8.0>{text(said.clone())}</div> }
+                }}
+                    following=following unread=unread test_id="feed" flex_1/>
             </div>
         }
     });
-    let idle_action = ui.rect_of("composer-send")?;
-    ui.click_on("composer-send")?;
-    assert!(sent.get().is_empty(), "an empty draft is not sent");
-    ui.click_on("composer-input")?;
-    ui.type_text("  quiet piano ");
-    ui.press("enter");
-    assert_eq!(sent.get(), ["quiet piano"], "enter sends the trimmed draft");
-    assert_eq!(draft.get(), "", "and clears it");
-    ui.type_text("more");
-    ui.click_on("composer-send")?;
-    assert_eq!(sent.get().len(), 2);
-    assert_eq!(
-        ui.compositor_frames(1.0)?,
-        0,
-        "an idle composer draws nothing"
-    );
-    busy.set(true);
     ui.run(0.3);
     assert!(
-        ui.bounds_of("composer-stop").is_some(),
-        "a busy composer morphs Send into Stop"
+        ui.bounds_of("feed-jump").is_none(),
+        "at the end there is nothing to jump to"
     );
-    let busy_action = ui.rect_of("composer-send")?;
-    assert!(
-        busy_action.size.width < idle_action.size.width
-            && (busy_action.size.width - busy_action.size.height).abs() < 0.5,
-        "the action morphs into a circle: idle={idle_action:?}, busy={busy_action:?}"
-    );
-    assert!(ui.is_animating(), "the stop ring turns while busy");
-    ui.click_on("composer-input")?;
-    ui.type_text("again");
-    ui.press("enter");
-    assert_eq!(sent.get().len(), 2, "nothing is sent while busy");
-    assert_eq!(draft.get(), "again", "and the draft is kept");
-    ui.click_on("composer-send")?;
-    assert_eq!(stops.get(), 1, "clicking Stop fires on_stop");
-    busy.set(false);
+    ui.pointer_moved(Point::new(200.0, 150.0));
+    ui.scroll(Point::new(0.0, 600.0));
     ui.run(0.5);
-    assert!(ui.bounds_of("composer-stop").is_none());
-    assert_eq!(ui.rect_of("composer-send")?.size, idle_action.size);
-    assert_eq!(ui.compositor_frames(1.0)?, 0, "idle again");
-    ui.click_on("composer-input")?;
-    ui.press("enter");
-    assert_eq!(sent.get().len(), 3);
+    assert!(!following.get());
+    assert!(ui.bounds_of("feed-jump").is_some());
+    unread.set(3);
+    ui.run(0.3);
+    assert!(ui.text_bounds("3 new").is_some());
+    ui.click_on("feed-jump")?;
+    ui.run(0.5);
+    assert!(following.get(), "jumping follows the end again");
+    assert!(ui.text_bounds("message 199").is_some());
     Ok(())
 }
 
 #[test]
-fn a_busy_composer_without_a_stop_handler_only_shows_progress() -> TestResult {
+fn the_top_of_the_feed_offers_earlier_history_and_an_empty_feed_says_so() -> TestResult {
     let _entered = Runtime::new().enter();
-    let draft = signal("next message".to_owned());
-    let busy = signal(true);
-    let mut ui = component_test().size(400.0, 200.0).build(move || {
-        view! { <composer draft=draft busy=busy test_id="composer"/> }
+    let thread = keyed_list(|(id, _): &(usize, String)| *id);
+    let (earlier, (loads, load)) = (signal(Earlier::None), counter());
+    let mut ui = component_test().size(400.0, 300.0).build(move || {
+        view! {
+            <div size_full flex col>
+                <transcript messages=thread message={|(_, said): &(usize, String)| text(said.clone())}
+                    earlier=earlier on_load_earlier=load test_id="feed" flex_1
+                    empty={|| text("This is the start of #design-system")}/>
+            </div>
+        }
     });
     ui.run(0.3);
-    assert!(ui.bounds_of("composer-spinner").is_some());
-    assert!(ui.bounds_of("composer-stop").is_none());
-    ui.click_on("composer-send")?;
-    assert_eq!(draft.get(), "next message");
-    busy.set(false);
+    assert!(
+        ui.text_bounds("This is the start of #design-system")
+            .is_some()
+    );
+    thread.extend((0..3).map(|id| (id, format!("message {id}"))));
+    earlier.set(Earlier::More);
     ui.run(0.5);
-    assert!(ui.bounds_of("composer-spinner").is_none());
+    assert!(
+        ui.text_bounds("This is the start of #design-system")
+            .is_none()
+    );
+    ui.click_on("feed-earlier")?;
+    assert_eq!(loads.get(), 1);
+    earlier.set(Earlier::None);
+    ui.run(0.5);
+    assert!(
+        ui.bounds_of("feed-earlier").is_none(),
+        "nothing more to load"
+    );
+    Ok(())
+}
+
+#[test]
+fn revealing_a_key_scrolls_its_row_into_the_middle_and_reading_follows_the_end() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let thread = keyed_list(|(id, _): &(usize, String)| *id);
+    thread.extend((0..200).map(|id| (id, format!("message {id}"))));
+    let (reveal, (reads, read)) = (signal(None::<usize>), counter());
+    let mut ui = component_test().size(400.0, 300.0).build(move || {
+        view! {
+            <div size_full flex col>
+                <transcript messages=thread message={|(_, said): &(usize, String)| text(said.clone())}
+                    reveal=reveal on_read=read test_id="feed" flex_1/>
+            </div>
+        }
+    });
+    ui.run(0.3);
+    let read_at_start = reads.get();
+    assert!(read_at_start > 0, "the end is read while in view");
+    reveal.set(Some(40));
+    ui.run(0.5);
+    let row = ui
+        .text_bounds("message 40")
+        .ok_or("the revealed row is drawn")?;
+    assert!(
+        (row.center().y - 150.0).abs() < 40.0,
+        "near the middle: {row:?}"
+    );
+    thread.push((200, "message 200".to_owned()));
+    ui.run(0.3);
+    assert_eq!(
+        reads.get(),
+        read_at_start,
+        "nothing is read while scrolled away"
+    );
     Ok(())
 }

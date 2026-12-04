@@ -1,13 +1,14 @@
 use crate::common::builder;
-use rouge_core::testing::{TestError, TestResult, TestUi, WHITE};
+use rouge_core::testing::{TestError, TestResult, TestUi, WHITE, assert_near};
 use rouge_core::view;
 use rouge_core::{
-    InputKind, Point, PointerButton, ScrollState, Scrollable, Styled, div, scroll, virtual_list,
+    Color, InputKind, Point, PointerButton, Role, ScrollState, Scrollable, Styled, UiPalette, div,
+    scroll, virtual_list,
 };
 use rouge_reactive::{Runtime, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::UNIT;
-use rouge_widgets::{scroll_view, vertical_scrollbar};
+use rouge_widgets::{Fade, edge_fade, scroll_view, vertical_scrollbar};
 
 #[test]
 fn two_axis_thumbs_capture_drags_and_tracks_jump_without_cross_axis_changes() -> TestResult {
@@ -228,5 +229,23 @@ fn pulling_past_the_top_starts_a_refresh_that_the_caller_ends() -> TestResult {
     ui.run(2.0);
     assert_eq!(ui.bounds_of("refresh-indicator"), None);
     assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
+    Ok(())
+}
+
+#[test]
+fn an_edge_fade_veils_its_content_in_the_ground_it_sits_on() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let mut ui = component_test().size(100.0, 100.0).build(|| {
+        view! {
+            <edge_fade top={Fade::new(10.0, 30.0)} bottom={Fade::new(0.0, 20.0)} ground=Role::Chrome size_full>
+                <div size_full bg=0x000000/>
+            </edge_fade>
+        }
+    });
+    let chrome = UiPalette::light().map(Color::from).chrome.to_rgba8();
+    assert_near(ui.pixel(50, 4)?, chrome, "solid inside its clear band");
+    assert_eq!(ui.pixel(50, 50)?, [0, 0, 0, 255], "clear past its reach");
+    let [red, ..] = ui.pixel(50, 97)?;
+    assert!(red > 150, "the bottom edge fades toward the ground too");
     Ok(())
 }

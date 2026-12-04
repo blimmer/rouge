@@ -1,7 +1,7 @@
 #![cfg(feature = "markdown")]
 
 use rouge_core::testing::{TestResult, TestUi, recorder};
-use rouge_core::{Cursor, FrameStats, MemoryClipboard, Styled, div};
+use rouge_core::{Color, Cursor, FrameStats, MemoryClipboard, Rect, Styled, div};
 use rouge_markdown::{MarkdownDocument, MarkdownStream};
 use rouge_reactive::{Runtime, Signal, signal};
 use rouge_theme::{MarkdownPalette, Rgba};
@@ -10,6 +10,40 @@ use rouge_widgets::tokens::UNIT;
 use rouge_widgets::{MarkdownRows, markdown};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+#[test]
+fn mentions_are_tinted_pills_the_readers_own_in_the_warning_colour_and_clicks_name_them()
+-> TestResult {
+    let _entered = Runtime::new().enter();
+    let (links, link) = recorder();
+    let document =
+        MarkdownDocument::parse("[@You](mention:me) and [@Sana Haddad](mention:sana) ok");
+    let mut ui = component_test()
+        .size(600.0, 100.0)
+        .clear(Color::WHITE)
+        .build(move || markdown(document).me("me".to_owned()).on_link(link));
+    ui.run(0.3);
+    let (you, sana, plain) = (
+        ui.text_bounds("@You").ok_or("@You")?,
+        ui.text_bounds("@Sana Haddad").ok_or("@Sana")?,
+        ui.text_bounds("ok").ok_or("plain")?,
+    );
+    let tint = |ui: &mut TestUi, at: Rect| ui.pixel(at.origin.x as u32 + 1, at.origin.y as u32 + 1);
+    let [red, green, blue, _] = tint(&mut ui, you)?;
+    assert!(
+        red > blue && green > blue && red > 230,
+        "your mention is warm: {red} {green} {blue}"
+    );
+    let [red, green, blue, _] = tint(&mut ui, sana)?;
+    assert!(
+        green > red && green > blue - 10 && red < 250,
+        "another's is the accent: {red} {green} {blue}"
+    );
+    assert_eq!(tint(&mut ui, plain)?, [255; 4], "plain text has no fill");
+    ui.click_text("Sana Haddad")?;
+    assert_eq!(*links.borrow(), ["mention:sana"]);
+    Ok(())
+}
 
 #[test]
 fn clicking_explicit_and_bare_links_opens_them() -> TestResult {

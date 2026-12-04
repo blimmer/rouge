@@ -1,13 +1,14 @@
 use crate::fonts::{FontRole, UI_FONT};
+use crate::progress::rail;
 use crate::syntax::{CODE_WRAP, syntax_spans};
-use crate::tokens::{HAIRLINE, Radius, Space};
-use crate::typography::{CODE, READING, TITLE, apply_preset, preset};
+use crate::tokens::{HAIRLINE, Radius, Space, TINT_ALPHA};
+use crate::typography::{BODY_STRONG, CODE, READING, TITLE, apply_preset, preset};
 use crate::{IconName, UiStyle, UiStyles, icon_button};
 use rouge_core::Role;
 use rouge_core::{
-    BuildCx, Color, Corners, Cursor, DelegateStyle, Div, IntoProp, SpanStyle, StyleDelta, Styled,
-    Text, TextAlign, TextBreak, Theme, Typography, Underline, View, component, div, each,
-    rich_text, text, view, window_handle,
+    BackgroundShape, BuildCx, Color, Corners, Cursor, DelegateStyle, Div, IntoProp, SpanStyle,
+    StyleDelta, Styled, Text, TextAlign, TextBreak, Theme, Typography, Underline, View, component,
+    div, each, rich_text, text, view, window_handle,
 };
 use rouge_markdown::{
     MarkdownBlock, MarkdownBlockKind as Block, MarkdownCodeBlock, MarkdownDocument,
@@ -27,6 +28,7 @@ pub struct MarkdownPaint {
     palette: Memo<MarkdownPalette>,
     syntax: Memo<SyntaxTheme>,
     on_link: Callback<(String,)>,
+    me: Option<Memo<String>>,
     compact: bool,
 }
 
@@ -45,13 +47,14 @@ impl MarkdownPaint {
                     link: rgba(ui.accent),
                     quote: rgba(ui.border),
                     inline_code: rgba(ui.text),
-                    inline_code_background: rgba(ui.surface),
+                    inline_code_background: rgba(ui.text.with_alpha(INLINE_CODE_TINT)),
                     code: rgba(ui.text),
-                    code_background: rgba(ui.surface),
+                    code_background: rgba(ui.text.with_alpha(CODE_TINT)),
                 })
             }),
             syntax: memo(SyntaxTheme::default),
             on_link: Callback::default(),
+            me: None,
             compact: false,
         }
     }
@@ -73,6 +76,13 @@ impl MarkdownPaint {
     #[must_use]
     pub fn on_link(mut self, on_link: impl Into<Callback<(String,)>>) -> Self {
         self.on_link = on_link.into();
+        self
+    }
+
+    #[must_use]
+    pub fn me<T>(mut self, id: impl IntoProp<String, T>) -> Self {
+        let id = id.into_prop();
+        self.me = Some(memo(move || id.get()));
         self
     }
 
@@ -137,6 +147,11 @@ pub fn markdown(source: impl Into<MarkdownSource>) -> Markdown {
 impl Markdown {
     pub fn on_link(mut self, on_link: impl Into<Callback<(String,)>>) -> Self {
         self.paint = self.paint.on_link(on_link);
+        self
+    }
+
+    pub fn me<T>(mut self, id: impl IntoProp<String, T>) -> Self {
+        self.paint = self.paint.me(id);
         self
     }
 
@@ -455,9 +470,9 @@ impl MarkdownRow {
                     </div>
                 }),
             Kind::Quote { rows } => view! {
-                <div px=Space::X2>
-                    <div pl=Space::X2 border_l=2.0 border_color=paint.markdown(|m| m.quote)
-                         secondary flex col>
+                <div flex gap=Space::X2 px=Space::X2>
+                    {rail(paint.markdown(|m| m.quote))}
+                    <div flex_1 min_w=0.0 secondary flex col>
                         {..rows.iter().map(|row| view! {
                             <div pt=row.gap pl=row.indent() flex col>{row.block(paint)}</div>
                         })}
@@ -707,6 +722,9 @@ fn mark_style(
 ) -> SpanStyle {
     let link = Color::from(markdown.link);
     let code = marks.contains(Marks::CODE);
+    if marks.contains(Marks::MENTION) {
+        return mention_style(link);
+    }
     let foreground = if marks.contains(Marks::LINK) {
         Some(link)
     } else if code {
@@ -719,6 +737,7 @@ fn mark_style(
     SpanStyle {
         color: foreground,
         background: code.then(|| Color::from(markdown.inline_code_background)),
+        background_shape: code.then_some(PILL),
         weight: marks.contains(Marks::STRONG).then_some(600.0),
         italic: (marks.contains(Marks::EMPHASIS) || marks.contains(Marks::IMAGE)).then_some(true),
         underline: marks.contains(Marks::LINK).then_some(Underline {
@@ -730,17 +749,32 @@ fn mark_style(
     }
 }
 
+fn mention_style(ink: Color) -> SpanStyle {
+    SpanStyle {
+        color: Some(ink),
+        background: Some(ink.with_alpha(TINT_ALPHA)),
+        background_shape: Some(PILL),
+        weight: Some(BODY_STRONG.weight),
+        ..SpanStyle::default()
+    }
+}
+
 fn inline_text(content: &Arc<MarkdownText>, paint: &MarkdownPaint) -> Text {
     let source = content.text().to_owned();
     let text = if content.marks().is_empty() {
         text(source)
     } else {
-        let (palette, muted) = (paint.palette, Theme::current().color(Role::TextMuted));
+        let theme = Theme::current();
+        let (palette, muted, warning) = (
+            paint.palette,
+            theme.color(Role::TextMuted),
+            theme.color(Role::Warning),
+        );
         let code_font = FontRole::Code.name();
-        let marked = Arc::clone(content);
+        let (marked, me) = (Arc::clone(content), paint.me);
         let spans = move || {
             let muted = muted.get();
-            palette.with(|palette| {
+            let mut spans: Vec<_> = palette.with(|palette| {
                 let marks = marked.marks().iter();
                 marks
                     .map(|mark| {
@@ -750,11 +784,22 @@ fn inline_text(content: &Arc<MarkdownText>, paint: &MarkdownPaint) -> Text {
                         )
                     })
                     .collect()
-            })
+            });
+            if let Some(me) = me {
+                let warning = warning.get();
+                me.with(|me| {
+                    let mine = marked
+                        .links()
+                        .iter()
+                        .filter(|link| link.mention() == Some(me.as_str()));
+                    spans.extend(mine.map(|link| (link.range.clone(), mention_style(warning))));
+                });
+            }
+            spans
         };
         rich_text(source, spans)
     };
-    if !content.links().iter().any(MarkdownLinkRange::openable) {
+    if !content.links().iter().any(clickable) {
         return text;
     }
     let hovered = signal(false);
@@ -772,7 +817,11 @@ fn inline_text(content: &Arc<MarkdownText>, paint: &MarkdownPaint) -> Text {
 }
 
 fn openable_link(text: &MarkdownText, index: Option<usize>) -> Option<&MarkdownLinkRange> {
-    text.link_at(index?).filter(|link| link.openable())
+    text.link_at(index?).filter(|link| clickable(link))
+}
+
+fn clickable(link: &MarkdownLinkRange) -> bool {
+    link.openable() || link.mention().is_some()
 }
 
 fn push_block(block: &MarkdownBlock, depth: u16, rows: &mut Vec<MarkdownRow>) {
@@ -916,3 +965,10 @@ const fn bullet(depth: u16) -> &'static str {
         _ => "▪",
     }
 }
+
+const PILL: BackgroundShape = BackgroundShape {
+    radius: Radius::Inner.px(),
+    outset: 2.0 * HAIRLINE,
+};
+const INLINE_CODE_TINT: f32 = 0.07;
+const CODE_TINT: f32 = 0.04;

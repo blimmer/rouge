@@ -1,6 +1,7 @@
-mod fuzzy;
+pub(crate) mod fuzzy;
 mod state;
 
+use crate::avatar::{AvatarSize, avatar};
 use crate::{
     components::{ListRow, list_row, muted_text},
     icon::{Icon, IconName},
@@ -46,6 +47,7 @@ pub struct PickerItem {
     label: String,
     marker: Option<PickerMarker>,
     icon: Option<IconName>,
+    avatar: Option<String>,
     group: Option<String>,
     prefix: Option<String>,
     subtitle: Option<String>,
@@ -63,6 +65,7 @@ impl PickerItem {
             label: label.into(),
             marker: None,
             icon: None,
+            avatar: None,
             group: None,
             prefix: None,
             subtitle: None,
@@ -82,6 +85,11 @@ impl PickerItem {
 
     pub const fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn avatar(mut self, identity: impl Into<String>) -> Self {
+        self.avatar = Some(identity.into());
         self
     }
 
@@ -118,6 +126,10 @@ impl PickerItem {
     pub const fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
         self
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     fn indexed(mut self) -> Self {
@@ -255,6 +267,7 @@ fn group(item: &PickerItem) -> impl View {
 #[derive(Clone, PartialEq, Eq)]
 struct Columns {
     marker: bool,
+    avatar: bool,
     checked: bool,
     prefix: Option<String>,
 }
@@ -263,6 +276,7 @@ impl Columns {
     fn new(items: &[PickerItem]) -> Self {
         Self {
             marker: items.iter().any(|item| item.marker.is_some()),
+            avatar: items.iter().any(|item| item.avatar.is_some()),
             checked: items.iter().any(|item| item.checked),
             prefix: items
                 .iter()
@@ -383,6 +397,24 @@ fn item_row(
         });
         view! { <div flex items_center gap=Space::X2>{..details}</div> }
     });
+    let face = item.avatar.clone().map(|identity| {
+        avatar(item.label.clone())
+            .identity(identity)
+            .avatar_size(AvatarSize::XSmall)
+            .into_any()
+    });
+    let glyph = item
+        .icon
+        .map(|icon| Icon::new(icon, ink(Role::TextSecondary)).into_any());
+    let leading = match (columns.avatar, face.or(glyph)) {
+        (true, content) => Some(
+            view! {
+                <div flex flex_none size={AvatarSize::XSmall.px()} items_center justify_center>{content}</div>
+            }
+            .into_any(),
+        ),
+        (false, content) => content,
+    };
     let check = columns.checked.then(|| {
         let icon = item
             .checked
@@ -392,7 +424,7 @@ fn item_row(
     view! {
         <list_row test_id={item.id.clone()} role=access::Role::ListBoxOption on_click=on_click selection=state>
             {marker}
-            {item.icon.map(|icon| Icon::new(icon, ink(Role::TextSecondary)))}
+            {leading}
             {prefix}
             <div flex col flex_1 min_w=0.0 overflow_hidden when:py=(subtitle.is_some(), 4.0)>
                 <div test_id={format!("{}-label", item.id)}>
@@ -480,8 +512,12 @@ impl SearchPickerHandle {
         });
     }
 
+    pub fn current(&self) -> Option<usize> {
+        self.model.with_untracked(PickerState::highlighted)
+    }
+
     pub fn choose(&self) {
-        if let Some(index) = self.model.with_untracked(PickerState::highlighted) {
+        if let Some(index) = self.current() {
             self.emit.call(SearchPickerEvent::Chose(index));
         }
     }
@@ -512,6 +548,7 @@ impl SearchPickerHandle {
 pub struct SearchPicker {
     handle: SearchPickerHandle,
     searchable: Option<String>,
+    passive: bool,
     title: Option<String>,
     footer: Option<AnyView>,
     empty: Option<String>,
@@ -528,6 +565,7 @@ pub fn search_picker(handle: SearchPickerHandle) -> SearchPicker {
     SearchPicker {
         handle,
         searchable: None,
+        passive: false,
         title: None,
         footer: None,
         empty: None,
@@ -543,6 +581,11 @@ pub fn search_picker(handle: SearchPickerHandle) -> SearchPicker {
 impl SearchPicker {
     pub fn searchable(mut self, hint: impl Into<String>) -> Self {
         self.searchable = Some(hint.into());
+        self
+    }
+
+    pub fn passive(mut self) -> Self {
+        self.passive = true;
         self
     }
 
@@ -591,6 +634,7 @@ impl View for SearchPicker {
             self.test_id,
             self.handle,
             self.searchable,
+            self.passive,
             self.title,
             self.footer,
             self.empty,
@@ -608,6 +652,7 @@ fn search_root(
     id: Option<String>,
     handle: SearchPickerHandle,
     searchable: Option<String>,
+    passive: bool,
     title: Option<String>,
     footer: Option<AnyView>,
     empty: Option<String>,
@@ -625,7 +670,7 @@ fn search_root(
     });
     let highlight = memo(move || model.with(PickerState::highlighted));
     let entries = memo(move || model.with(PickerState::rows));
-    let focus_root = searchable.is_none();
+    let focus_root = searchable.is_none() && !passive;
     let empty = empty.unwrap_or_else(|| "No matching items".into());
     let list_height = max_list_height.unwrap_or(px(tokens::PICKER_LIST_HEIGHT));
     let list = results(handle, entries, highlight, empty, list_height);

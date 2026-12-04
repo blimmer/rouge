@@ -70,11 +70,25 @@ impl Platform for Linux {
         )
     }
 
-    fn dist_job(&self) -> Option<Job> {
+    fn dist_job(&self, config: &RougePublish) -> Option<Job> {
+        self.desktop.dist_tag.as_ref().map(|_| {
+            desktop::dist_job(
+                self.target(),
+                &self.ci,
+                RUNNER,
+                [self.install()],
+                &[],
+                config.updates.as_ref(),
+            )
+        })
+    }
+
+    fn updates_job(&self, config: &RougePublish) -> Option<Job> {
+        let updates = config.updates.as_ref()?;
         self.desktop
             .dist_tag
             .as_ref()
-            .map(|_| desktop::dist_job(self.target(), &self.ci, RUNNER, [self.install()], &[]))
+            .map(|_| desktop::updates_job(self.target(), &self.ci, RUNNER, updates))
     }
 
     fn validate(&self, config: &RougePublish) -> Result<(), String> {
@@ -117,6 +131,10 @@ impl Platform for Linux {
 
     fn publish(&self, build: &Build) -> Result<()> {
         desktop::publish(build, &archive_name(build))
+    }
+
+    fn announce(&self, build: &Build) -> Result<()> {
+        desktop::announce(build, &self.desktop, &archive_name(build))
     }
 }
 

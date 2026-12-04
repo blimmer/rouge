@@ -317,6 +317,95 @@ fn linux_lays_out_hosted_updates_for_upload() -> Result {
     })
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn dist_releases_sign_updates_and_announce_them_once_released() -> Result {
+    in_app(
+        "dist_releases_sign_updates_and_announce_them_once_released",
+        |sh| {
+            update_fixture(sh)?;
+            let config = RougePublish::new(APP_ID)
+                .linux(Linux::new(GitHubReleases).release_with_dist("app-v"))
+                .updates(Updates::github(update_key()?.to_string()));
+            let release = Packager::new(config, ".").channel(Channel::Production);
+            release.run(Action::Build, Target::Linux)?;
+            let releases = "https://github.com/example/app/releases/download";
+            assert!(
+                baked_feed(sh)?
+                    .starts_with(&format!("{releases}/app-updates/linux-production.json|"))
+            );
+            release.run(Action::Stage, Target::Linux)?;
+            assert!(!sh.path_exists("upload"));
+            assert!(!sh.path_exists(".rouge/out/updates"));
+            let staged = sh.read_file(".rouge/out/linux/dist/linux-production.json")?;
+            let manifest = Manifest::verify(staged.as_bytes(), &[update_key()?])?;
+            let artifact = manifest
+                .artifacts
+                .get("linux-x86_64")
+                .ok_or("missing artifact")?;
+            assert_eq!(artifact.url, format!("{releases}/app-v1.0.0/{ARCHIVE}"));
+
+            sh.create_dir("app-v1.0.0")?;
+            for file in sh.read_dir(".rouge/out/linux/dist")? {
+                sh.copy_file(file, "app-v1.0.0")?;
+            }
+            release.run(Action::Announce, Target::Linux)?;
+            let feed = sh
+                .current_dir()
+                .join(".rouge/out/updates/linux-production.json");
+            assert_eq!(sh.read_file(&feed)?, staged);
+            let uploaded = sh.read_file("upload")?;
+            let expected = format!(
+                "release\nupload\napp-updates\n{}\n--clobber\n",
+                feed.display()
+            );
+            assert!(uploaded.contains(&expected), "{uploaded}");
+
+            sh.write_file(format!("app-v1.0.0/{ARCHIVE}"), "corrupt")?;
+            assert!(release.run(Action::Announce, Target::Linux).is_err());
+            Ok(())
+        },
+    )
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn dist_releases_lay_out_hosted_updates_once_released() -> Result {
+    in_app("dist_releases_lay_out_hosted_updates_once_released", |sh| {
+        update_fixture(sh)?;
+        let config = RougePublish::new(APP_ID)
+            .linux(Linux::new(GitHubReleases).release_with_dist("app-v"))
+            .updates(Updates::hosted(
+                "https://updates.example.com/app",
+                update_key()?.to_string(),
+            ));
+        let release = Packager::new(config, ".").channel(Channel::Production);
+        release.run(Action::Build, Target::Linux)?;
+        release.run(Action::Stage, Target::Linux)?;
+        sh.create_dir("app-v1.0.0")?;
+        for file in sh.read_dir(".rouge/out/linux/dist")? {
+            sh.copy_file(file, "app-v1.0.0")?;
+        }
+        release.run(Action::Announce, Target::Linux)?;
+        let signed = fs::read(".rouge/out/updates/linux-production.json")?;
+        let manifest = Manifest::verify(&signed, &[update_key()?])?;
+        let artifact = manifest
+            .artifacts
+            .get("linux-x86_64")
+            .ok_or("missing artifact")?;
+        assert_eq!(
+            artifact.url,
+            format!("artifacts/{}/{ARCHIVE}", artifact.sha256)
+        );
+        assert_eq!(
+            fs::read(format!(".rouge/out/updates/{}", artifact.url))?,
+            fs::read(format!(".rouge/out/linux/{ARCHIVE}"))?
+        );
+        assert!(!sh.read_file("upload")?.contains("app-updates"));
+        Ok(())
+    })
+}
+
 #[test]
 fn signing_tools_install_without_credentials_and_use_private_key_files() -> Result {
     in_app(

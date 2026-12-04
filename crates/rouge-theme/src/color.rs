@@ -53,6 +53,12 @@ impl Rgba {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
+    #[must_use]
+    pub fn is_dark(self) -> bool {
+        let (white, black) = (Self::rgb(0xff_ff_ff), Self::rgb(0));
+        self.contrast(white) > self.contrast(black)
+    }
+
     fn luminance(self) -> f32 {
         let linear = |channel: u8| {
             let channel = f32::from(channel) / 255.0;

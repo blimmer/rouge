@@ -14,7 +14,7 @@ const REPLY: &str = "Try **Soft Machinery** by Ines Okafor.\n\n\
 pub(crate) fn streaming(status: Signal<String>) -> Div {
     section(
         "Streaming",
-        "A transcript on virtual_list that follows its end, markdown that re-parses only the open block, and a composer whose Send button morphs into Stop while streaming.",
+        "A transcript on virtual_list that follows its end, markdown that re-parses only the open block, and a composer whose round send button becomes a stop button while streaming.",
         [band([chat(status)])],
     )
 }
@@ -72,7 +72,7 @@ fn chat(status: Signal<String>) -> Cell {
     cell(
         "transcript · composer",
         1.0,
-        "While a reply streams the composer holds its draft and Send morphs into a circular Stop control.",
+        "While a reply streams the composer holds its draft and its send button becomes a stop button.",
         content,
     )
 }

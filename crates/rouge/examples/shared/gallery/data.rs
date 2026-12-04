@@ -3,11 +3,11 @@ use super::{Cell, band, cell, column, row, section};
 use rouge::core::{Div, Role, Styled, View, div, text, view};
 use rouge::reactive::{Signal, effect, keyed_list, signal};
 use rouge::widgets::{
-    ButtonVariant, ControlSize, Icon, IconName, InterfaceSize, MenuItem, NoticeTone, PickerItem,
-    SelectionState, Sort, UiStyles, action_bar, avatar, avatar_group, badge, breadcrumb, button,
-    column as table_column, context_menu, data_table, disclosure, empty_state, inline_edit,
-    muted_text, notification, picker_list, progress, section_header, skeleton, sortable,
-    sortable_by, spinner, tabs, tree_row,
+    AvatarSize, ButtonVariant, ControlSize, Icon, IconName, InterfaceSize, MenuItem, NoticeTone,
+    PickerItem, SelectionState, Sort, UiStyles, action_bar, avatar, avatar_group, badge,
+    breadcrumb, button, column as table_column, context_menu, data_table, disclosure, empty_state,
+    inline_edit, muted_text, notification, picker_list, progress, section_header, skeleton,
+    sortable, sortable_by, spinner, tabs, tree_row,
 };
 
 pub(crate) fn data(size: InterfaceSize, status: Signal<String>) -> Div {
@@ -218,7 +218,7 @@ fn people() -> Cell {
         <column gap=16.0>
             {badges}
             <row gap=12.0>
-                <avatar name="Ines Okafor".to_owned() avatar_size=40.0/>
+                <avatar name="Ines Okafor".to_owned() avatar_size=AvatarSize::Large/>
                 <avatar_group avatars=listeners max=4 test_id="listeners"/>
             </row>
             {loading}

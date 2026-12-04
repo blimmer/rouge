@@ -28,7 +28,11 @@ rouge-reactive.workspace = true
 rouge-syntax = { workspace = true, default-features = false, optional = true }
 rouge-theme.workspace = true
 rouge-webview = { workspace = true, optional = true }
+emojis.workspace = true
+kurbo.workspace = true
+lucide-static-svg.workspace = true
 nucleo-matcher.workspace = true
+roxmltree.workspace = true
 
 [dev-dependencies]
 rouge-render.workspace = true

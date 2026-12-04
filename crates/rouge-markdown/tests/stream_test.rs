@@ -401,6 +401,7 @@ fn settled_definitions_win_over_later_duplicates_in_the_tail() -> TestResult {
 fn intra_doc_links_stream_like_the_one_shot_parse() -> TestResult {
     let options = MarkdownOptions {
         intra_doc_links: true,
+        ..MarkdownOptions::default()
     };
     for source in [
         "Uses [`Vec`] and [Path::new].\n\nThen [later] and a[b].\n\n[later]: https://example.com\n",

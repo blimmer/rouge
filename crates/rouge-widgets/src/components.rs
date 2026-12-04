@@ -47,7 +47,7 @@ impl ControlSize {
 
     pub(crate) const fn metrics(self) -> (f32, f32) {
         match self {
-            ControlSize::Small => (24.0, tokens::CONTROL_PADDING_X_SMALL),
+            ControlSize::Small => (tokens::ICON_BUTTON_SIZE, tokens::CONTROL_PADDING_X_SMALL),
             ControlSize::Medium => (tokens::ROW_HEIGHT, tokens::CONTROL_PADDING_X_MEDIUM),
             ControlSize::Large => (
                 tokens::CONTROL_HEIGHT_LARGE,
@@ -169,14 +169,7 @@ impl View for Button {
         let look = move |interaction, selected| {
             Theme::control_style(variant, ControlState::new(interaction).selected(selected))
         };
-        let fill = move |interaction, selected| {
-            move || {
-                let rest = look(InteractionState::Rest, false).background;
-                let state = look(interaction, selected).background;
-                let resolve = |fill: Option<Fill>| theme.resolve(fill.unwrap_or_default());
-                resolve(state).over(resolve(rest))
-            }
-        };
+        let fill = move |interaction, selected| variant_fill(variant, interaction, selected);
         let ink = move |interaction, selected| move || look(interaction, selected).foreground;
         let edge = move || match variant {
             ButtonVariant::Secondary => theme.resolve(Fill::Role(Role::Border)),
@@ -364,6 +357,7 @@ pub struct IconButton {
     size: Option<ControlSize>,
     icon_size: Option<f32>,
     color: Option<Prop<Fill>>,
+    variant: Option<ButtonVariant>,
     shortcut: Option<Chord>,
     disabled: Prop<bool>,
     selected: Prop<bool>,
@@ -382,6 +376,7 @@ pub fn icon_button(icon: IconName, #[prop(into)] label: String) -> IconButton {
         size: None,
         icon_size: None,
         color: None,
+        variant: None,
         shortcut: None,
         disabled: Prop::Static(false),
         selected: Prop::Static(false),
@@ -406,6 +401,11 @@ impl IconButton {
 
     pub fn color<T>(mut self, color: impl IntoProp<Fill, T>) -> Self {
         self.color = Some(color.into_prop());
+        self
+    }
+
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = Some(variant);
         self
     }
 
@@ -448,24 +448,37 @@ impl View for IconButton {
         let disabled = Rc::new(self.disabled);
         let selected = Rc::new(self.selected);
         let (hovered, pressed) = (signal(false), signal(false));
+        let variant = self.variant;
         let foreground = {
             let (disabled, selected, color) = (disabled.clone(), selected.clone(), self.color);
-            move || match &color {
-                Some(color) => color.get(),
-                None if selected.get() || (!disabled.get() && hovered.get()) => {
-                    Fill::Role(Role::Text)
+            move || {
+                let lit = selected.get() || (!disabled.get() && hovered.get());
+                match (&color, variant) {
+                    (Some(color), _) => color.get(),
+                    (None, Some(variant)) => {
+                        let interaction = if lit {
+                            InteractionState::Hovered
+                        } else {
+                            InteractionState::Rest
+                        };
+                        Theme::control_style(variant, ControlState::new(interaction)).foreground
+                    }
+                    (None, None) if lit => Fill::Role(Role::Text),
+                    (None, None) => Fill::Role(Role::TextMuted),
                 }
-                None => Fill::Role(Role::TextMuted),
             }
         };
-        let control = self
-            .size
-            .unwrap_or_else(|| ControlSize::of(presentation().get_untracked()));
-        let (side, glyph) = match control {
-            ControlSize::Large => (tokens::CONTROL_HEIGHT_LARGE, tokens::ICON_SIZE_LARGE),
-            ControlSize::Small | ControlSize::Medium => {
-                (tokens::ICON_BUTTON_SIZE, tokens::ICON_SIZE)
+        let control = self.size.unwrap_or_else(|| {
+            if presentation().get_untracked().is_touch() {
+                ControlSize::Large
+            } else {
+                ControlSize::Small
             }
+        });
+        let (side, _) = control.metrics();
+        let glyph = match control {
+            ControlSize::Large => tokens::ICON_SIZE_LARGE,
+            ControlSize::Small | ControlSize::Medium => tokens::ICON_SIZE,
         };
         let root = view! {
             <div flex flex_none items_center justify_center size=side
@@ -475,10 +488,18 @@ impl View for IconButton {
                  scale={move || if pressed.get() { tokens::PRESS_SCALE } else { 1.0 }}>
                 {Icon::new(self.icon, foreground).size(self.icon_size.unwrap_or(glyph))}
             </div>
+        };
+        let root = match variant {
+            Some(variant) => root
+                .bg(variant_fill(variant, InteractionState::Rest, false))
+                .hover(move |style| {
+                    style.bg(variant_fill(variant, InteractionState::Hovered, false))
+                }),
+            None => root
+                .hover(|style| style.bg(Role::SurfaceHover))
+                .selected(|style| style.bg(Role::SurfaceSelected))
+                .disabled(|style| style.bg(Color::TRANSPARENT)),
         }
-        .hover(|style| style.bg(Role::SurfaceHover))
-        .selected(|style| style.bg(Role::SurfaceSelected))
-        .disabled(|style| style.bg(Color::TRANSPARENT))
         .is_selected(move || selected.get());
         let root = fade_when_disabled(focus_ring(root), &disabled)
             .enabled(move || !disabled.get())
@@ -1139,6 +1160,19 @@ impl RowAction {
         self
     }
 
+    pub fn into_icon_button(self) -> IconButton {
+        let ink = if self.destructive {
+            Role::Destructive
+        } else {
+            Role::TextSecondary
+        };
+        icon_button(self.icon.unwrap_or(IconName::Ellipsis), self.label)
+            .control_size(ControlSize::Small)
+            .color(ink)
+            .on_click(self.on_select)
+            .when_some(self.test_id, IconButton::test_id)
+    }
+
     fn cell(
         self,
         ink: Role,
@@ -1742,7 +1776,23 @@ pub fn notification(#[prop(into)] message: String, tone: NoticeTone, title: Opti
     }
 }
 
-pub(crate) fn activate(root: Div, action: Callback, focus: FocusPolicy) -> Div {
+fn variant_fill(
+    variant: ButtonVariant,
+    interaction: InteractionState,
+    selected: bool,
+) -> impl Fn() -> Color + Clone + 'static {
+    let theme = Theme::current();
+    move || {
+        let look = |interaction, selected| {
+            Theme::control_style(variant, ControlState::new(interaction).selected(selected))
+        };
+        let resolve = |fill: Option<Fill>| theme.resolve(fill.unwrap_or_default());
+        resolve(look(interaction, selected).background)
+            .over(resolve(look(InteractionState::Rest, false).background))
+    }
+}
+
+pub fn activate(root: Div, action: Callback, focus: FocusPolicy) -> Div {
     if action.is_set() {
         root.on_activate(move || action.call()).focus_policy(focus)
     } else {

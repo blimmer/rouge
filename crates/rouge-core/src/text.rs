@@ -32,10 +32,17 @@ pub struct Underline {
     pub color: Color,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BackgroundShape {
+    pub radius: f32,
+    pub outset: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpanStyle {
     pub color: Option<Color>,
     pub background: Option<Color>,
+    pub background_shape: Option<BackgroundShape>,
     pub weight: Option<f32>,
     pub italic: Option<bool>,
     pub underline: Option<Underline>,
@@ -47,6 +54,7 @@ impl SpanStyle {
     fn overlay(&mut self, other: &Self) {
         self.color = other.color.or(self.color);
         self.background = other.background.or(self.background);
+        self.background_shape = other.background_shape.or(self.background_shape);
         self.weight = other.weight.or(self.weight);
         self.italic = other.italic.or(self.italic);
         self.underline = other.underline.or(self.underline);
@@ -391,15 +399,15 @@ impl TextLayout {
         })
     }
 
-    pub fn for_each_rect(&self, foreground: bool, mut f: impl FnMut(TextRect, Option<Color>)) {
+    pub fn for_each_rect(&self, foreground: bool, mut f: impl FnMut(TextRect, Option<Color>, f32)) {
         if !self.is_decorated(foreground) {
             return;
         }
         for (index, line) in self.shaped.layout.lines().enumerate() {
             let cut = self.cut(index);
-            let mut f = |rect: TextRect, color| {
+            let mut f = |rect: TextRect, color, radius| {
                 if let Some(rect) = cut.map_or(Some(rect), |cut| cut.clamp(rect)) {
-                    f(rect, color);
+                    f(rect, color, radius);
                 }
             };
             for item in line.items() {
@@ -419,21 +427,33 @@ impl TextLayout {
                         f(
                             rect(run.baseline() + 1.0, underline.thickness),
                             Some(underline.color),
+                            0.0,
                         );
                     }
                     if style.strikethrough.unwrap_or(self.strikethrough) {
                         f(
                             rect(run.baseline() - run.run().font_size() * 0.3, 1.0),
                             style.color,
+                            0.0,
                         );
                     }
                 } else if let Some(color) = style.background {
+                    let shape = style.background_shape.unwrap_or(BackgroundShape {
+                        radius: 0.0,
+                        outset: 0.0,
+                    });
+                    let band = rect(
+                        metrics.block_min_coord,
+                        metrics.block_max_coord - metrics.block_min_coord,
+                    );
                     f(
-                        rect(
-                            metrics.block_min_coord,
-                            metrics.block_max_coord - metrics.block_min_coord,
-                        ),
+                        TextRect {
+                            x: band.x - shape.outset,
+                            width: band.width + 2.0 * shape.outset,
+                            ..band
+                        },
                         Some(color),
+                        shape.radius,
                     );
                 }
             }
@@ -540,6 +560,13 @@ impl TextLayout {
             _ => layout.width(),
         };
         (width, layout.height())
+    }
+
+    pub fn baselines(&self) -> (f32, f32) {
+        let mut lines = self.shaped.layout.lines();
+        let first = lines.next().map_or(0.0, |line| line.metrics().baseline);
+        let last = lines.last().map_or(first, |line| line.metrics().baseline);
+        (first, last)
     }
 
     pub fn content_widths(&self) -> (f32, f32) {

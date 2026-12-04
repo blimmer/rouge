@@ -884,9 +884,10 @@ fn paint_glyphs(
     out: &mut DrawList,
     cx: &mut PaintCx<'_>,
 ) {
-    layout.for_each_rect(false, |rect, fill| {
+    layout.for_each_rect(false, |rect, fill, radius| {
         out.push_quad(Quad {
             clip,
+            corner_radii: Corners::all(radius),
             ..Quad::new(text_rect(origin, &rect), fill.unwrap_or(color))
         });
     });
@@ -906,7 +907,7 @@ fn paint_glyphs(
             push_sprite(out, sprite, (pen_x, pen_y), scale, color, clip);
         }
     });
-    layout.for_each_rect(true, |rect, stroke| {
+    layout.for_each_rect(true, |rect, stroke, _| {
         out.push_quad(Quad {
             clip,
             ..Quad::line(text_rect(origin, &rect), stroke.unwrap_or(color))

@@ -1,5 +1,6 @@
 mod action_bar;
 mod alert;
+mod attachment;
 mod avatar;
 mod badge;
 #[cfg(feature = "webview")]
@@ -10,11 +11,14 @@ mod choice;
 #[cfg(feature = "syntax")]
 mod code_editor;
 mod code_input;
+mod completion;
 mod components;
+mod composer;
 mod data_table;
 mod date_picker;
 mod dock;
 mod effects;
+mod emoji;
 mod fab;
 mod field;
 mod fonts;
@@ -25,6 +29,7 @@ mod input;
 mod interface_size;
 mod kbd;
 mod keyboard_bar;
+mod link_preview;
 mod list_group;
 #[cfg(feature = "markdown")]
 mod markdown;
@@ -37,6 +42,7 @@ mod number_field;
 mod pager;
 mod picker;
 mod popover;
+mod profile_card;
 mod progress;
 mod resizable_panel;
 mod roving;
@@ -68,8 +74,9 @@ mod window_chrome;
 
 pub use action_bar::{ActionBar, action_bar};
 pub use alert::{Alert, alert};
-pub use avatar::{Avatar, AvatarGroup, avatar, avatar_group};
-pub use badge::badge;
+pub use attachment::{file_card, file_chip, lightbox, thumbnail};
+pub use avatar::{Avatar, AvatarGroup, AvatarSize, Presence, avatar, avatar_group, identity_color};
+pub use badge::{CountBadge, badge, count_badge, unread_dot};
 #[cfg(feature = "webview")]
 pub use board::{Artboard, Board, Camera, board};
 pub use breadcrumb::{Breadcrumb, breadcrumb};
@@ -78,17 +85,20 @@ pub use choice::{Radio, Toggle, radio, toggle};
 #[cfg(feature = "syntax")]
 pub use code_editor::{CodeEditor, code_editor};
 pub use code_input::{CodeInput, code_input};
+pub use completion::Trigger;
 pub use components::{
     Backdrop, Button, CheckModel, CheckState, Checkbox, ControlSize, Disclosure, IconButton,
-    ListRow, Modal, RowAction, SectionHeader, Segment, SegmentedControl, backdrop, button,
-    checkbox, disclosure, empty_state, icon_button, list_row, modal, muted_text, notification,
-    row_action, section_header, segment, segmented_control,
+    ListRow, Modal, RowAction, SectionHeader, Segment, SegmentedControl, activate, backdrop,
+    button, checkbox, disclosure, empty_state, icon_button, list_row, modal, muted_text,
+    notification, row_action, section_header, segment, segmented_control,
 };
+pub use composer::{Composer, composer};
 pub use data_table::{
     Column, DataTable, IndexedRows, Sort, TableRows, column, data_table, table_rows,
 };
 pub use date_picker::{Date, DatePicker, date_picker};
 pub use effects::bundled_effects;
+pub use emoji::emoji_picker;
 pub use fab::{Fab, fab};
 pub use field::{Field, field};
 pub use fonts::{CODE_FONT, FontRole, Fonts, UI_FONT, bundled_fonts};
@@ -99,6 +109,7 @@ pub use input::{TextInput, text_input};
 pub use interface_size::{DEFAULT_INTERFACE_SIZE, InterfaceSize, SizeAction};
 pub use kbd::{kbd, key_hints};
 pub use keyboard_bar::{KeyboardBar, keyboard_bar};
+pub use link_preview::link_preview;
 pub use list_group::{ListGroup, icon_tile, list_group};
 #[cfg(feature = "markdown")]
 pub use markdown::{Markdown, MarkdownPaint, MarkdownRow, MarkdownRows, MarkdownSource, markdown};
@@ -114,13 +125,14 @@ pub use picker::{
     SearchPickerHandle, picker_list, search_picker,
 };
 pub use popover::{Hint, HoverCard, Placement, Popover, Tooltip, hover_card, popover, tooltip};
-pub use progress::{Separator, progress, progress_ring, separator, spinner};
+pub use profile_card::profile_card;
+pub use progress::{Separator, progress, progress_ring, rail, separator, spinner};
 pub use resizable_panel::{ResizablePanel, Side, panel_toggle, resizable_panel};
 pub use rouge_theme::{
     ButtonVariant, ControlState, InteractionState, ModalSize, NoticeTone, SelectionState,
 };
 pub use roving::RovingFocus;
-pub use scroll_view::{ScrollView, scroll_view, vertical_scrollbar};
+pub use scroll_view::{Fade, ScrollView, edge_fade, scroll_view, vertical_scrollbar};
 pub use search_field::{SearchField, search_field};
 pub use sheet::{Detent, Sheet, sheet};
 pub use skeleton::skeleton;
@@ -134,9 +146,10 @@ pub use tag_input::{TagInput, tag_input};
 pub use toast::{Toast, Toasts, toast};
 pub use tokens::Radii;
 #[cfg(feature = "markdown")]
-pub use transcript::{Composer, Message, Transcript, composer, transcript};
+pub use transcript::{Earlier, Message, Transcript, transcript};
 pub use tree::{TreeRow, indent, tree_row};
 pub use typography::UiStyles;
+pub use util::{TestId, focus_ring, is_touch, prop_or};
 #[cfg(feature = "webview")]
 pub use web_card::{WebCard, web_card};
 pub use wheel::{Wheel, wheel};

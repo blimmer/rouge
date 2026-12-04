@@ -1,4 +1,4 @@
-use crate::tokens::{ICON_SIZE, ICON_SIZE_LARGE, MotionScale, Radius};
+use crate::tokens::{ICON_SIZE, ICON_SIZE_LARGE, MotionScale, RAIL_WIDTH, Radius};
 use crate::util::chrome;
 use rouge_core::Role;
 use rouge_core::access;
@@ -44,6 +44,15 @@ impl View for Separator {
         };
         self.style.apply(line).build(cx);
     }
+}
+
+pub fn rail<T>(ink: impl IntoProp<Fill, T>) -> Div {
+    div()
+        .flex_none()
+        .self_stretch()
+        .w(RAIL_WIDTH)
+        .rounded(Radius::Full)
+        .bg(ink)
 }
 
 #[component]

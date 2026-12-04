@@ -264,7 +264,10 @@ impl Component for RougePublish {
             ".github/workflows/rouge-publish.yml",
             workflow::render(self),
         )?;
-        for (path, contents) in self.platforms().filter_map(workflow::render_dist) {
+        for (path, contents) in self
+            .platforms()
+            .flat_map(|platform| workflow::render_dist(self, platform))
+        {
             output.managed(path, contents)?;
         }
         if self.ios.is_some() {

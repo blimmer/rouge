@@ -139,6 +139,41 @@ fn checked_styles_apply_while_a_checkbox_is_checked() -> TestResult {
 }
 
 #[test]
+fn icon_buttons_share_the_control_heights_and_a_variant_fills_them() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let mut ui = component_test().size(200.0, 80.0).build(|| {
+        view! {
+            <div p=10.0 flex gap=8.0>
+                {icon_button(IconName::Plus, "Plain".to_owned()).test_id("plain")}
+                {icon_button(IconName::Plus, "Small".to_owned()).control_size(ControlSize::Small).test_id("small")}
+                {icon_button(IconName::Plus, "Medium".to_owned()).control_size(ControlSize::Medium).test_id("medium")}
+                {icon_button(IconName::ArrowUp, "Send".to_owned()).variant(ButtonVariant::Primary).test_id("send")}
+            </div>
+        }
+    });
+    ui.run(0.3);
+    assert_eq!(
+        ui.rect_of("plain")?.size.height,
+        ICON_BUTTON_SIZE,
+        "compact by default"
+    );
+    assert_eq!(ui.rect_of("small")?.size.height, ICON_BUTTON_SIZE);
+    assert_eq!(
+        ui.rect_of("medium")?.size.height,
+        7.0 * UNIT,
+        "medium matches a button"
+    );
+    let send = ui.rect_of("send")?;
+    let accent = UiPalette::light().map(Color::from).accent.to_rgba8();
+    assert_near(
+        ui.pixel(send.origin.x as u32 + 3, send.origin.y as u32 + 3)?,
+        accent,
+        "primary fills with the accent",
+    );
+    Ok(())
+}
+
+#[test]
 fn an_icon_button_paints_its_icon_in_the_given_color() -> TestResult {
     let _entered = Runtime::new().enter();
     let mut ui = component_test().size(64.0, 64.0).build(|| {

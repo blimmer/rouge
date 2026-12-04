@@ -136,6 +136,43 @@ fn flex_row_lays_children_out_with_gap_and_padding() -> TestResult {
 }
 
 #[test]
+fn a_baseline_row_sets_mixed_sizes_on_one_line() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let mut ui = TestUi::canvas(|| {
+        div()
+            .flex()
+            .items_baseline()
+            .p(10.0)
+            .gap(10.0)
+            .child(
+                text("MM")
+                    .text_size(32.0)
+                    .line_height(1.25)
+                    .color(Color::RED),
+            )
+            .child(
+                text("MM")
+                    .text_size(12.0)
+                    .line_height(2.0)
+                    .color(Color::BLUE),
+            )
+    });
+    let image = ui.render()?;
+    let lowest = |inked: fn([u8; 4]) -> bool| {
+        (0..100)
+            .filter(|&y| (0..200).any(|x| inked(image.pixel(x, y))))
+            .max()
+    };
+    let large = lowest(|[r, g, b, _]| r > 150 && g < 100 && b < 100).ok_or("large ink")?;
+    let small = lowest(|[r, g, b, _]| b > 150 && r < 100 && g < 100).ok_or("small ink")?;
+    assert!(
+        large.abs_diff(small) <= 1,
+        "both sit on one baseline: {large} and {small}"
+    );
+    Ok(())
+}
+
+#[test]
 fn block_children_stack_and_column_centering_works() -> TestResult {
     let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {

@@ -250,7 +250,7 @@ fn overlapping_spans_compose_per_field_and_later_values_win() {
     let layout = TextSystem::new().layout("abcdef", &style, None);
     for foreground in [false, true] {
         let mut rects = Vec::new();
-        layout.for_each_rect(foreground, |_, color| rects.push(color));
+        layout.for_each_rect(foreground, |_, color, _| rects.push(color));
         let expected = if foreground {
             Color::GREEN
         } else {
@@ -469,7 +469,7 @@ fn truncated_text_keeps_decorations_and_selections_within_what_it_shows() {
     };
     let layout = system.layout(LABEL, &style, Some(80.0));
     let mut strokes = 0;
-    layout.for_each_rect(true, |rect, _| {
+    layout.for_each_rect(true, |rect, _, _| {
         strokes += 1;
         assert!(rect.x + rect.width <= 80.0, "{rect:?}");
     });
@@ -530,7 +530,7 @@ fn hits_share_one_shaping_and_span_colors_apply_at_paint() {
     assert_eq!(colors(&blue)[..3], [Some(Color::BLUE); 3]);
     assert_eq!(colors(&blue)[3..], [None; 3]);
     for foreground in [false, true] {
-        blue.for_each_rect(foreground, |_, _| {
+        blue.for_each_rect(foreground, |_, _, _| {
             panic!("undecorated text has no rectangles")
         });
     }

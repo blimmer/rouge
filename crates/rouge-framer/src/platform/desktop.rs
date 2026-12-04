@@ -23,12 +23,7 @@ pub(crate) struct Desktop {
 }
 
 impl Desktop {
-    pub(crate) fn validate(&self, config: &RougePublish) -> Result<(), String> {
-        if config.updates.is_some() && self.dist_tag.is_some() {
-            return Err(
-                "updates are not yet supported for downloads released with dist; remove .release_with_dist(...) or .updates(...)".into(),
-            );
-        }
+    pub(crate) fn validate(&self, _config: &RougePublish) -> Result<(), String> {
         if let Some(id) = &self.id
             && !app_id(id)
         {
@@ -101,27 +96,35 @@ pub(crate) fn job(
     let job = ci
         .job(target, runner, 60, workflow::checkout())
         .permission("contents", "write");
-    let mut publish = workflow::rouge("Publish download", "publish", target)
+    let job = updates
+        .into_iter()
+        .fold(job, |job, updates| updates.grant(job));
+    let publish = workflow::rouge("Publish download", "publish", target)
         .condition(PUBLISHING)
         .env("GH_TOKEN", "${{ github.token }}");
-    if updates.is_some() {
-        publish = workflow::secrets(publish, &[UPDATE]);
-        for name in UPDATE_VARIABLES {
-            publish = publish.env(name, format!("${{{{ vars.{name} }}}}"));
-        }
-    }
     let job = setup
         .into_iter()
         .fold(job, Job::step)
         .step(workflow::secrets(build, secrets))
         .step(workflow::inspect(target, "*"))
-        .step(publish);
+        .step(signing(publish, updates));
     updates
         .into_iter()
         .flat_map(Updates::upload_steps)
         .cloned()
         .map(|step| step.condition(PUBLISHING))
         .fold(job, Job::step)
+}
+
+fn signing(step: Step, updates: Option<&Updates>) -> Step {
+    if updates.is_none() {
+        return step;
+    }
+    UPDATE_VARIABLES
+        .into_iter()
+        .fold(workflow::secrets(step, &[UPDATE]), |step, name| {
+            step.env(name, format!("${{{{ vars.{name} }}}}"))
+        })
 }
 
 const RECEIPT: &str = ".release.json";
@@ -158,18 +161,66 @@ pub(crate) fn dist_job(
     runner: &str,
     setup: impl IntoIterator<Item = Step>,
     secrets: &[&str],
+    updates: Option<&Updates>,
 ) -> Job {
     let build = workflow::rouge(&format!("Package {target}"), "build", target);
+    let stage = workflow::rouge("Stage download for dist", "stage", target);
     let job = ci.job(target, runner, 60, workflow::checkout());
     setup
         .into_iter()
         .fold(job, Job::step)
         .step(workflow::secrets(build, secrets))
-        .step(workflow::rouge("Stage download for dist", "stage", target))
+        .step(signing(stage, updates))
         .step(workflow::dist_artifact(target))
 }
 
+pub(crate) fn updates_job(target: Target, ci: &Ci, runner: &str, updates: &Updates) -> Job {
+    let announce = workflow::rouge("Publish update feed", "announce", target)
+        .env("GH_TOKEN", "${{ github.token }}");
+    let job = ci
+        .job(target, runner, 30, workflow::checkout())
+        .permission("contents", updates.contents());
+    let job = updates.grant(job).step(announce);
+    updates.upload_steps().iter().cloned().fold(job, Job::step)
+}
+
 pub(crate) fn stage(build: &Build, desktop: &Desktop, package: &str) -> Result<()> {
+    let tag = dist_tag(build, desktop, "Stage")?;
+    let checksum = verify(build, package)?;
+    let signed = build
+        .updating()
+        .map(|updates| {
+            let sha256 = checksum.split_whitespace().next().unwrap_or_default();
+            updates.sign_for_dist(build, package, sha256, &tag)
+        })
+        .transpose()?;
+    let sh = &build.sh;
+    let _out = sh.push_dir(&build.out);
+    sh.remove_path(DIST)?;
+    sh.create_dir(DIST)?;
+    sh.copy_file(package, DIST)?;
+    sh.write_file(format!("{DIST}/{package}.sha256"), format!("{checksum}\n"))?;
+    if let Some((name, manifest)) = signed {
+        sh.write_file(format!("{DIST}/{name}"), manifest)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn announce(build: &Build, desktop: &Desktop, package: &str) -> Result<()> {
+    let tag = dist_tag(build, desktop, "Announce")?;
+    let Some(updates) = build.updating() else {
+        return invalid("Add .updates(...) to RougePublish to announce updates");
+    };
+    let sh = &build.sh;
+    let head = cmd!(sh, "git rev-parse HEAD").read()?;
+    let link = updates.announce(build, &tag, &head, package)?;
+    build.summarize(&format!(
+        "Published the {} update feed for [{tag}]({link})",
+        build.target
+    ))
+}
+
+fn dist_tag(build: &Build, desktop: &Desktop, action: &str) -> Result<String> {
     let Some(prefix) = &desktop.dist_tag else {
         return invalid(format!(
             "{} downloads are staged only for dist; add .release_with_dist(...)",
@@ -179,20 +230,17 @@ pub(crate) fn stage(build: &Build, desktop: &Desktop, package: &str) -> Result<(
     let expected = format!("{prefix}{}", build.app.version);
     let tag = match (env::var("GITHUB_REF_TYPE"), env::var("GITHUB_REF_NAME")) {
         (Ok(kind), Ok(tag)) if kind == "tag" => tag,
-        _ => return invalid(format!("Stage from the dist workflow for tag {expected}")),
+        _ => {
+            return invalid(format!(
+                "{action} from the dist workflow for tag {expected}"
+            ));
+        }
     };
     ensure(
         tag == expected,
         format!("Tag {tag} does not match the package version; expected {expected}"),
     )?;
-    let checksum = verify(build, package)?;
-    let sh = &build.sh;
-    let _out = sh.push_dir(&build.out);
-    sh.remove_path(DIST)?;
-    sh.create_dir(DIST)?;
-    sh.copy_file(package, DIST)?;
-    sh.write_file(format!("{DIST}/{package}.sha256"), format!("{checksum}\n"))?;
-    Ok(())
+    Ok(tag)
 }
 
 pub(crate) fn publish(build: &Build, package: &str) -> Result<()> {

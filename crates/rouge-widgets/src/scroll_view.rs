@@ -8,11 +8,61 @@ use crate::tokens::{
 use rouge_core::component;
 use rouge_core::view;
 use rouge_core::{
-    BuildCx, DelegateStyle, Div, DragPhase, Point, PointerButton, PointerEvent, Role, ScrollLinked,
-    ScrollState, Scrollable, Styled, Theme, View, div, dynamic, show,
+    BuildCx, DelegateStyle, Div, DragPhase, Mask, Point, PointerButton, PointerEvent, Role,
+    ScrollLinked, ScrollState, Scrollable, Styled, Theme, View, div, dynamic, show,
 };
 use rouge_reactive::{Signal, effect, memo, signal};
 use std::cell::Cell;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Fade {
+    pub clear: f32,
+    pub reach: f32,
+}
+
+impl Fade {
+    pub const fn new(clear: f32, reach: f32) -> Self {
+        Self { clear, reach }
+    }
+}
+
+#[component]
+pub fn edge_fade(
+    #[prop(default)] top: Fade,
+    #[prop(default)] bottom: Fade,
+    ground: Option<Role>,
+    children: impl View,
+) -> Div {
+    let ground = ground.unwrap_or(Role::Canvas);
+    let veil = |fade: Fade, from: f32| {
+        let reach = fade.clear + fade.reach;
+        let ramp = Mask::linear_gradient(Point::new(0.0, from), Point::new(0.0, 1.0 - from))
+            .stops(fade.clear / reach.max(f32::EPSILON), 1.0);
+        let veil = div()
+            .absolute()
+            .left(0.0)
+            .right(0.0)
+            .h(reach)
+            .bg(ground)
+            .mask(ramp)
+            .pass_through();
+        (reach > 0.0).then(|| {
+            if from == 0.0 {
+                veil.top(0.0)
+            } else {
+                veil.bottom(0.0)
+            }
+        })
+    };
+    div()
+        .relative()
+        .flex()
+        .col()
+        .min_h(0.0)
+        .child(children)
+        .child(veil(top, 0.0))
+        .child(veil(bottom, 1.0))
+}
 
 const THUMB_INSET: f32 = 2.0;
 const THUMB_WIDTH: f32 = 8.0;
