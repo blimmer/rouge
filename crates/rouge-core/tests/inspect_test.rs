@@ -12,6 +12,8 @@ fn every_step_parses_from_one_line_and_prints_as_that_line() -> Result<(), StepE
         "click row#2",
         "click \"Sign in\"",
         "click @10,20.5",
+        "click row@4,6",
+        "click row#2@-3,6.5",
         "double-click add",
         "right-click add",
         "hover add",
@@ -29,6 +31,8 @@ fn every_step_parses_from_one_line_and_prints_as_that_line() -> Result<(), StepE
         "diff",
         "text count",
         "rect count",
+        "inspect add",
+        "inspect \"Sign in\"",
         "work",
         "shot after add",
         "film fade 4 0.3",
@@ -52,6 +56,10 @@ fn every_step_parses_from_one_line_and_prints_as_that_line() -> Result<(), StepE
     assert_eq!(
         "click @1,2.5".parse::<Step>()?,
         click(Target::Point(Point::new(1.0, 2.5)))
+    );
+    assert_eq!(
+        "click row#2@4,6".parse::<Step>()?,
+        click(Target::Within("row".to_owned(), 2, Point::new(4.0, 6.0)))
     );
     assert_eq!(
         "type \"a \\\"b\\\"\"".parse::<Step>()?,

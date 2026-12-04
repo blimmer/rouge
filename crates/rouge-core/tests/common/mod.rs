@@ -7,7 +7,7 @@ use rouge_core::{
     LayerId, LayerProp, Layers, Message, MotionId, Nested, Point, Pose, Quad, Rect, ShaderEffect,
     Size, SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig, WindowId,
 };
-use rouge_core::{Styled, div, show, text};
+use rouge_core::{PointerButton, Styled, div, editable, show, text};
 use rouge_reactive::signal;
 use rouge_render::headless::{Image, headless_gpu};
 use rouge_render::testing::RecordingPresenter;
@@ -375,6 +375,30 @@ pub(crate) fn settled(animation: &mut Animation) -> Option<bool> {
         Poll::Ready(completed) => Some(completed),
         Poll::Pending => None,
     }
+}
+
+pub(crate) fn field() -> TestUi {
+    let value = signal(String::new());
+    TestUiBuilder::default().size(200.0, 100.0).build(move || {
+        let field = editable(value).w_full().h(20.0).test_id("field");
+        div().size_full().child(field)
+    })
+}
+
+pub(crate) fn lifting(mut ui: TestUi) -> TestUi {
+    ui.record();
+    ui.lift_input(true);
+    ui
+}
+
+pub(crate) fn press(ui: &mut TestUi, at: Point) {
+    ui.pointer_moved(at);
+    ui.pointer_down(PointerButton::Primary);
+    ui.pointer_up(PointerButton::Primary);
+}
+
+pub(crate) fn settle(ui: &mut TestUi, flush: bool) -> bool {
+    ui.journaled(|journal, ui| journal.settle(ui, flush)) == Some(true)
 }
 
 pub(crate) fn counter() -> TestUi {

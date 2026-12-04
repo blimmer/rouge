@@ -20,6 +20,10 @@ mod event_test;
 mod explain_test;
 mod focus_test;
 mod image_test;
+#[path = "inspect/journal_test.rs"]
+mod inspect_journal_test;
+#[path = "inspect/lift_test.rs"]
+mod inspect_lift_test;
 mod inspect_test;
 mod keymap_test;
 mod length_test;

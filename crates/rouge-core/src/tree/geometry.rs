@@ -108,7 +108,10 @@ impl Tree {
         })
     }
 
-    fn named_rects<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (ElementId, Rect)> + 'a {
+    pub(super) fn named_rects<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> impl Iterator<Item = (ElementId, Rect)> + 'a {
         self.visible_preorder(self.root).flat_map(move |id| {
             let element = &self.elements[id];
             let own = (self.test_id(id).as_deref() == Some(name)).then_some(element.bounds);

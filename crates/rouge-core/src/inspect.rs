@@ -5,20 +5,34 @@ use crate::tree::FrameStats;
 use crate::ui::Ui;
 use rouge_render::GpuError;
 #[cfg(not(target_arch = "wasm32"))]
-use rouge_render::headless::EncodeError;
+use rouge_render::headless::{EncodeError, Image};
 use rouge_render::{Point, Rect, Size};
 use std::fmt::{Display, Formatter, Result as FmtResult};
+#[cfg(not(target_arch = "wasm32"))]
+use std::fs::{create_dir_all, write};
 use std::io::Error as IoError;
 use std::iter::from_fn;
+use std::ops::DerefMut;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::str::FromStr;
+use std::task::{Context, Poll, Waker};
 use std::vec::IntoIter;
 use thiserror::Error;
 
-pub(crate) const CLICK_PAUSE: f64 = 1.0;
+mod journal;
+mod lift;
+
+pub use journal::Journal;
+pub(crate) use lift::{Input, Snapshot, round};
+pub use rouge_inspect::{Actor, Entry, Turn};
+
 pub(crate) const DRAG_STEPS: u8 = 8;
 const NEAR_SHOWN: usize = 3;
 const STEPS: &str = "click, double-click, right-click, hover, tap, type, press, scroll, drag, size, \
-                     advance, run, idle, outline, diff, text, rect, work, shot, film, expect, explain";
+                     advance, run, idle, outline, diff, text, rect, inspect, work, shot, film, \
+                     expect, explain";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {
@@ -109,6 +123,8 @@ pub enum InspectError {
     Expected(String),
     #[error("the test window is closed")]
     Closed,
+    #[error("{0}")]
+    Unsupported(String),
     #[error(transparent)]
     Step(#[from] StepError),
     #[error(transparent)]
@@ -135,6 +151,7 @@ pub enum StepError {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Id(String, usize),
+    Within(String, usize, Point),
     Text(String),
     Point(Point),
 }
@@ -144,6 +161,9 @@ impl Display for Target {
         match self {
             Target::Id(name, 0) => write!(f, "{name}"),
             Target::Id(name, index) => write!(f, "{name}#{index}"),
+            Target::Within(name, index, at) => {
+                write!(f, "{}@{},{}", Target::Id(name.clone(), *index), at.x, at.y)
+            }
             Target::Text(text) => write!(f, "{text:?}"),
             Target::Point(point) => write!(f, "@{},{}", point.x, point.y),
         }
@@ -239,6 +259,7 @@ pub enum Step {
     Diff,
     Text(String),
     Rect(String),
+    Inspect(Target),
     Work,
     Shot {
         name: String,
@@ -283,6 +304,7 @@ impl Display for Step {
             Step::Diff => write!(f, "diff"),
             Step::Text(id) => write!(f, "text {id}"),
             Step::Rect(id) => write!(f, "rect {id}"),
+            Step::Inspect(target) => write!(f, "inspect {target}"),
             Step::Work => write!(f, "work"),
             Step::Shot { name, of: area } => write!(f, "shot {name}{}", of(area)),
             Step::Film {
@@ -340,16 +362,24 @@ impl Line<'_> {
         if quoted {
             return Ok(Target::Text(word));
         }
-        if let Some(point) = word.strip_prefix('@') {
-            let (x, y) = point
-                .split_once(',')
-                .ok_or_else(|| self.incomplete(needs))?;
-            return Ok(Target::Point(Point::new(number(x)?, number(y)?)));
-        }
+        let (word, at) = match word.rsplit_once('@') {
+            Some((name, at)) => (name.to_owned(), Some(at)),
+            None => (word.clone(), None),
+        };
+        let at = at
+            .map(|at| {
+                let (x, y) = at.split_once(',').ok_or_else(|| self.incomplete(needs))?;
+                Ok(Point::new(number(x)?, number(y)?))
+            })
+            .transpose()?;
         let nth = word.rsplit_once('#').filter(|(name, _)| !name.is_empty());
         let nth = nth.and_then(|(name, index)| Some((name.to_owned(), index.parse().ok()?)));
         let (name, index) = nth.unwrap_or((word, 0));
-        Ok(Target::Id(name, index))
+        Ok(match at {
+            Some(at) if name.is_empty() => Target::Point(at),
+            Some(at) => Target::Within(name, index, at),
+            None => Target::Id(name, index),
+        })
     }
 }
 
@@ -441,6 +471,7 @@ fn parse(words: &mut Line<'_>) -> Result<Step, StepError> {
         "diff" => Step::Diff,
         "text" => Step::Text(words.name("a test id")?),
         "rect" => Step::Rect(words.name("a test id")?),
+        "inspect" => Step::Inspect(words.target()?),
         "work" => Step::Work,
         "shot" => Step::Shot {
             name: words.name("a name for the image")?,
@@ -471,28 +502,81 @@ fn parse(words: &mut Line<'_>) -> Result<Step, StepError> {
 }
 
 #[derive(Default)]
-pub struct Session {
+pub(crate) struct Session {
     outline: Option<Outline>,
     work: Option<FrameStats>,
 }
 
 pub trait Stage {
-    fn ui(&mut self) -> &mut Ui;
+    fn ui(&mut self) -> impl DerefMut<Target = Ui>;
 
-    fn session(&mut self) -> &mut Session;
+    fn advance(&mut self, seconds: f64) -> impl Future<Output = ()>;
 
-    fn advance(&mut self, seconds: f64);
+    fn rest(&mut self) -> impl Future<Output = ()>;
 
-    fn run(&mut self, seconds: f64);
+    fn run(&mut self, seconds: f64) -> impl Future<Output = ()>;
 
-    fn idle(&mut self) -> Result<(), InspectError>;
+    fn idle(&mut self, strict: bool) -> impl Future<Output = Result<(), InspectError>>;
+
+    fn resize(&mut self, size: Size) -> impl Future<Output = Result<(), InspectError>>;
 
     fn image(
         &mut self,
         name: &str,
         area: Option<Rect>,
         film: Option<(usize, f64)>,
-    ) -> Result<String, InspectError>;
+    ) -> impl Future<Output = Result<String, InspectError>>;
+}
+
+pub fn immediate<T>(step: impl Future<Output = T>) -> T {
+    let mut context = Context::from_waker(Waker::noop());
+    match pin!(step).poll(&mut context) {
+        Poll::Ready(done) => done,
+        Poll::Pending => unreachable!("a headless stage never waits"),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shot {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub width: u32,
+    pub height: u32,
+    pub digest: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Shot {
+    pub fn keep(dir: Option<&Path>, name: &str, image: &Image) -> Result<Shot, InspectError> {
+        let path = dir.map(|dir| dir.join(format!("{name}.png")));
+        if let (Some(dir), Some(path)) = (dir, &path) {
+            create_dir_all(dir)?;
+            write(path, image.to_png()?)?;
+        }
+        Ok(Shot {
+            name: name.to_owned(),
+            path,
+            width: image.width,
+            height: image.height,
+            digest: image.digest(),
+        })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Display for Shot {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let place = self
+            .path
+            .as_ref()
+            .map_or_else(|| self.name.clone(), |path| path.display().to_string());
+        write!(
+            f,
+            "{place} {}x{} {:016x}",
+            self.width, self.height, self.digest
+        )
+    }
 }
 
 pub(crate) fn locate(ui: &Ui, name: &str, index: usize) -> Result<Rect, InspectError> {
@@ -503,7 +587,7 @@ pub(crate) fn locate(ui: &Ui, name: &str, index: usize) -> Result<Rect, InspectE
     })
 }
 
-fn point_of<T: Stage + ?Sized>(
+async fn point_of<T: Stage>(
     stage: &mut T,
     target: &Target,
     receives: bool,
@@ -511,52 +595,52 @@ fn point_of<T: Stage + ?Sized>(
     if let Target::Point(point) = target {
         return Ok(*point);
     }
-    stage.idle()?;
-    stage.advance(0.0);
+    stage.idle(false).await?;
+    stage.advance(0.0).await;
     let ui = stage.ui();
-    match target {
-        Target::Id(name, index) => {
-            let point = locate(ui, name, *index)?.center();
-            match ui.blocker(name, *index, point).filter(|_| receives) {
-                Some(by) => Err(InspectError::Blocked {
-                    target: target.to_string(),
-                    by,
-                    x: point.x,
-                    y: point.y,
-                }),
-                None => Ok(point),
-            }
+    let (name, index, point) = match target {
+        Target::Id(name, index) => (name, *index, locate(&ui, name, *index)?.center()),
+        Target::Within(name, index, at) => (name, *index, locate(&ui, name, *index)?.origin + *at),
+        Target::Text(needle) => {
+            let bounds = ui.text_bounds(needle);
+            let missing = || InspectError::NoText(Missing::new(needle, &ui.texts()));
+            return bounds.map(|bounds| bounds.center()).ok_or_else(missing);
         }
-        Target::Text(needle) => ui
-            .text_bounds(needle)
-            .map(|bounds| bounds.center())
-            .ok_or_else(|| InspectError::NoText(Missing::new(needle, &ui.texts()))),
-        Target::Point(point) => Ok(*point),
+        Target::Point(point) => return Ok(*point),
+    };
+    match ui.blocker(name, index, point).filter(|_| receives) {
+        Some(by) => Err(InspectError::Blocked {
+            target: target.to_string(),
+            by,
+            x: point.x,
+            y: point.y,
+        }),
+        None => Ok(point),
     }
 }
 
-pub(crate) fn settle_pointer<T: Stage + ?Sized>(stage: &mut T, point: Point) {
+pub(crate) async fn settle_pointer<T: Stage>(stage: &mut T, point: Point) {
     for _ in 0..2 {
         stage.ui().pointer_moved(point);
-        stage.advance(0.0);
+        stage.advance(0.0).await;
     }
 }
 
-fn press_pointer<T: Stage + ?Sized>(stage: &mut T, button: PointerButton) {
+async fn press_pointer<T: Stage>(stage: &mut T, button: PointerButton) {
     stage.ui().pointer_down(button);
     stage.ui().pointer_up(button);
-    stage.advance(0.0);
+    stage.advance(0.0).await;
 }
 
-pub(crate) fn drag_pointer<T: Stage + ?Sized>(stage: &mut T, from: Point, to: Point) {
+pub(crate) async fn drag_pointer<T: Stage>(stage: &mut T, from: Point, to: Point) {
     stage.ui().pointer_moved(from);
     stage.ui().pointer_down(PointerButton::Primary);
     for point in steps(from, to) {
         stage.ui().pointer_moved(point);
-        stage.advance(0.0);
+        stage.advance(0.0).await;
     }
     stage.ui().pointer_up(PointerButton::Primary);
-    stage.advance(0.0);
+    stage.advance(0.0).await;
 }
 
 pub(crate) fn steps(from: Point, to: Point) -> impl Iterator<Item = Point> {
@@ -569,35 +653,35 @@ pub(crate) fn steps(from: Point, to: Point) -> impl Iterator<Item = Point> {
     })
 }
 
-pub(crate) fn press_chords<T: Stage + ?Sized>(stage: &mut T, chords: &str) -> bool {
+pub(crate) async fn press_chords<T: Stage>(stage: &mut T, chords: &str) -> bool {
     let mut handled = true;
     for chord in chords.split_whitespace() {
         handled &= stage.ui().press_chord(chord);
-        stage.advance(0.0);
+        stage.advance(0.0).await;
     }
     handled
 }
 
-pub fn perform<T: Stage + ?Sized>(stage: &mut T, step: &Step) -> Result<String, InspectError> {
+pub async fn perform<T: Stage>(stage: &mut T, step: &Step) -> Result<String, InspectError> {
     match step {
         Step::Pointer(gesture, target) => {
-            let point = point_of(stage, target, *gesture != Gesture::Hover)?;
+            let point = point_of(stage, target, *gesture != Gesture::Hover).await?;
             if *gesture == Gesture::Tap {
                 stage.ui().touch(TouchPhase::Start, point);
                 stage.ui().touch(TouchPhase::End, point);
-                stage.advance(0.0);
+                stage.advance(0.0).await;
                 return Ok(String::new());
             }
             if *gesture != Gesture::Hover {
-                stage.advance(CLICK_PAUSE);
+                stage.rest().await;
             }
-            settle_pointer(stage, point);
+            settle_pointer(stage, point).await;
             match gesture {
-                Gesture::Click => press_pointer(stage, PointerButton::Primary),
-                Gesture::RightClick => press_pointer(stage, PointerButton::Secondary),
+                Gesture::Click => press_pointer(stage, PointerButton::Primary).await,
+                Gesture::RightClick => press_pointer(stage, PointerButton::Secondary).await,
                 Gesture::DoubleClick => {
-                    press_pointer(stage, PointerButton::Primary);
-                    press_pointer(stage, PointerButton::Primary);
+                    press_pointer(stage, PointerButton::Primary).await;
+                    press_pointer(stage, PointerButton::Primary).await;
                 }
                 Gesture::Hover | Gesture::Tap => {}
             }
@@ -606,64 +690,72 @@ pub fn perform<T: Stage + ?Sized>(stage: &mut T, step: &Step) -> Result<String, 
             for character in text.chars() {
                 stage.ui().key_down(KeyEvent::typed(&character.to_string()));
             }
-            stage.advance(0.0);
+            stage.advance(0.0).await;
         }
-        Step::Press(chords) if !press_chords(stage, chords) => {
-            return Ok("unhandled: nothing was bound to it".to_owned());
+        Step::Press(chords) => {
+            if !press_chords(stage, chords).await {
+                return Ok("unhandled: nothing was bound to it".to_owned());
+            }
         }
         Step::Scroll { target, delta } => {
-            let point = point_of(stage, target, false)?;
+            let point = point_of(stage, target, false).await?;
             stage.ui().pointer_moved(point);
             stage.ui().scroll(*delta);
-            stage.advance(0.0);
+            stage.advance(0.0).await;
         }
         Step::Drag { target, to } => {
-            let from = point_of(stage, target, false)?;
-            drag_pointer(stage, from, *to);
+            let from = point_of(stage, target, false).await?;
+            drag_pointer(stage, from, *to).await;
         }
-        Step::Size(size) => {
-            stage.ui().set_size(*size);
-            stage.advance(0.0);
-        }
-        Step::Press(_) => {}
-        Step::Advance(seconds) => stage.advance(*seconds),
-        Step::Run(seconds) => stage.run(*seconds),
-        Step::Idle => stage.idle()?,
-        step => return inspect(stage, step),
+        Step::Size(size) => stage.resize(*size).await?,
+        Step::Advance(seconds) => stage.advance(*seconds).await,
+        Step::Run(seconds) => stage.run(*seconds).await,
+        Step::Idle => stage.idle(true).await?,
+        step => return inspect(stage, step).await,
     }
     Ok(String::new())
 }
 
-fn inspect<T: Stage + ?Sized>(stage: &mut T, step: &Step) -> Result<String, InspectError> {
+async fn inspect<T: Stage>(stage: &mut T, step: &Step) -> Result<String, InspectError> {
     let area = |stage: &mut T, of: &Option<String>| {
         let id = of.as_ref();
-        id.map(|id| locate(stage.ui(), id, 0)).transpose()
+        id.map(|id| locate(&stage.ui(), id, 0)).transpose()
     };
     let text = |ui: &Ui, id: &str| locate(ui, id, 0).map(|_| ui.text_of(id).unwrap_or_default());
-    stage.advance(0.0);
+    stage.advance(0.0).await;
     Ok(match step {
         Step::Outline(query) => {
             let outline = stage.ui().outline();
             let shown = query.apply(&outline).to_string();
-            stage.session().outline = Some(outline);
+            stage.ui().session.outline = Some(outline);
             shown
         }
         Step::Diff => {
             let outline = stage.ui().outline();
-            let before = stage.session().outline.replace(outline.clone());
+            let before = stage.ui().session.outline.replace(outline.clone());
             let shown = before.map(|before| before.diff(&outline).to_string());
             shown.unwrap_or_else(|| outline.to_string())
         }
-        Step::Text(id) => text(stage.ui(), id)?,
-        Step::Rect(id) => locate(stage.ui(), id, 0)?.to_string(),
+        Step::Text(id) => text(&stage.ui(), id)?,
+        Step::Rect(id) => locate(&stage.ui(), id, 0)?.to_string(),
+        Step::Inspect(target) => {
+            let point = point_of(stage, target, false).await?;
+            let ui = stage.ui();
+            let found = match target {
+                Target::Id(name, index) => ui.inspect_named(name, *index),
+                Target::Within(..) | Target::Text(_) | Target::Point(_) => ui.inspect_at(point),
+            };
+            let (x, y) = (point.x, point.y);
+            found.ok_or(InspectError::NoElement { x, y })?
+        }
         Step::Work => {
             let now = stage.ui().stats();
-            let before = stage.session().work.replace(now).unwrap_or_default();
+            let before = stage.ui().session.work.replace(now).unwrap_or_default();
             (now - before).to_string()
         }
         Step::Shot { name, of } => {
             let area = area(stage, of)?;
-            stage.image(name, area, None)?
+            stage.image(name, area, None).await?
         }
         Step::Film {
             name,
@@ -672,17 +764,17 @@ fn inspect<T: Stage + ?Sized>(stage: &mut T, step: &Step) -> Result<String, Insp
             of,
         } => {
             let area = area(stage, of)?;
-            stage.image(name, area, Some((*frames, *seconds)))?
+            stage.image(name, area, Some((*frames, *seconds))).await?
         }
         Step::Expect(expectation) => {
             let ui = stage.ui();
             let failed = match expectation {
                 Expectation::Text { id, text: wanted } => {
-                    let actual = text(ui, id)?;
+                    let actual = text(&ui, id)?;
                     let reads = || format!("{id} to read {wanted:?}, but it reads {actual:?}");
                     (actual != *wanted).then(reads)
                 }
-                Expectation::Exists(id) => locate(ui, id, 0).map(|_| None)?,
+                Expectation::Exists(id) => locate(&ui, id, 0).map(|_| None)?,
                 Expectation::Missing(id) => {
                     let found = ui.bounds_of(id);
                     found.map(|bounds| format!("no {id:?}, but it is at {bounds}"))
@@ -694,8 +786,8 @@ fn inspect<T: Stage + ?Sized>(stage: &mut T, step: &Step) -> Result<String, Insp
         }
         Step::Explain(inner) => {
             stage.ui().start_explaining();
-            let reply = perform(stage, inner);
-            stage.advance(0.0);
+            let reply = Box::pin(perform(stage, inner)).await;
+            stage.advance(0.0).await;
             let explanation = stage.ui().take_explanation();
             let reply = reply?;
             let lead = if reply.is_empty() { "" } else { "\n" };

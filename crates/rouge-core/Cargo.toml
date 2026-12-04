@@ -24,6 +24,7 @@ rustc-hash.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+rouge-inspect.workspace = true
 zeno.workspace = true
 image.workspace = true
 swash = "0.2"

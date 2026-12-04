@@ -4,14 +4,13 @@ use crate::compositor::{CompositorActor, Message, WindowConfig, WindowId};
 use crate::event::{FileDropPhase, PointerButton, TouchPhase};
 use crate::explain::Explanation;
 use crate::inspect::{
-    CLICK_PAUSE, DRAG_STEPS, Gesture, Missing, Session, Stage, Step, Target as On, drag_pointer,
-    locate, perform, press_chords, settle_pointer, steps,
+    Actor, DRAG_STEPS, Gesture, Journal, Missing, Stage, Step, Target as On, drag_pointer,
+    immediate, locate, perform, press_chords, settle_pointer, steps,
 };
-use crate::outline::{Outline, OutlineNode};
+use crate::outline::OutlineNode;
 use crate::presentation::InputKind;
 use crate::text::{Font, TextSystem};
 use crate::theme::{Palette, Theme};
-use crate::tree::FrameStats;
 use crate::ui::{Ui, Wake};
 use crate::view::View;
 use crate::window::{Appearance, Menu, WindowCommand};
@@ -22,8 +21,7 @@ use rouge_render::{
     Color, Command, Point, Rect, RenderMemory, RenderStats, Size, Surfaces, Target, Warmup,
 };
 use rouge_theme::UiPalette;
-use std::fmt::{Display, Formatter, Result as FmtResult};
-use std::fs::{create_dir_all, write};
+use std::future::ready;
 use std::iter::from_fn;
 use std::mem::take;
 use std::ops::{Deref, DerefMut};
@@ -36,12 +34,13 @@ mod room;
 mod transcript;
 mod work;
 
-pub use crate::inspect::InspectError as TestError;
+pub use crate::inspect::{InspectError as TestError, Shot};
 
 pub use room::{Member, Room, RoomBuilder};
+pub use rouge_inspect::Entry;
 pub use rouge_reactive::testing::{TestResult, counter, recorder};
 pub use rouge_render::headless::assert_near;
-pub use transcript::{Entry, Transcript};
+pub use transcript::Transcript;
 pub use work::{Work, WorkError};
 
 pub const LINEAR: Tween = Tween::new(1.0).ease(Ease::Linear);
@@ -54,6 +53,7 @@ pub const BLACK: [u8; 4] = [0, 0, 0, 255];
 pub const CLEAR: [u8; 4] = [0, 0, 0, 0];
 
 const STEP: f64 = 0.05;
+const CLICK_PAUSE: f64 = 1.0;
 const WINDOW: WindowId = WindowId(0);
 const FILM_GAP: u32 = 2;
 const ELEMENTS_SHOWN: usize = 6;
@@ -189,8 +189,6 @@ impl TestUiBuilder {
             clock: 0.0,
             commands: Vec::new(),
             access: None,
-            session: Session::default(),
-            recorder: None,
             shots: None,
         };
         ui.advance(0.0);
@@ -207,38 +205,7 @@ pub struct TestUi {
     clock: f64,
     commands: Vec<WindowCommand>,
     access: Option<AccessTree>,
-    session: Session,
-    recorder: Option<Recorder>,
     shots: Option<PathBuf>,
-}
-
-#[derive(Default)]
-struct Recorder {
-    entries: Vec<Entry>,
-    open: Option<(Outline, FrameStats)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Shot {
-    pub name: String,
-    pub path: Option<PathBuf>,
-    pub width: u32,
-    pub height: u32,
-    pub digest: u64,
-}
-
-impl Display for Shot {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        let place = self
-            .path
-            .as_ref()
-            .map_or_else(|| self.name.clone(), |path| path.display().to_string());
-        write!(
-            f,
-            "{place} {}x{} {:016x}",
-            self.width, self.height, self.digest
-        )
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -504,7 +471,7 @@ impl TestUi {
 
     pub fn click_times(&mut self, position: Point, count: u32) {
         self.advance(CLICK_PAUSE);
-        settle_pointer(self, position);
+        immediate(settle_pointer(self, position));
         for _ in 0..count {
             self.ui.pointer_down(PointerButton::Primary);
             self.ui.pointer_up(PointerButton::Primary);
@@ -514,7 +481,7 @@ impl TestUi {
 
     pub fn drag(&mut self, from: Point, to: Point) {
         self.advance(CLICK_PAUSE);
-        drag_pointer(self, from, to);
+        immediate(drag_pointer(self, from, to));
     }
 
     pub fn drag_on(&mut self, name: &str, to: Point) -> Result<(), TestError> {
@@ -564,7 +531,7 @@ impl TestUi {
             } else {
                 return Ok(());
             };
-            perform(self, &scroll(scroller, Point::new(0.0, delta)))?;
+            immediate(perform(self, &scroll(scroller, Point::new(0.0, delta))))?;
         }
         Err(TestError::NotScrolledIntoView(name.to_owned()))
     }
@@ -582,7 +549,7 @@ impl TestUi {
     #[track_caller]
     pub fn press(&mut self, chords: &str) -> bool {
         self.log(|| format!("press {chords}"));
-        press_chords(self, chords)
+        immediate(press_chords(self, chords))
     }
 
     pub fn type_text(&mut self, text: &str) {
@@ -595,7 +562,7 @@ impl TestUi {
 
     fn step(&mut self, step: &Step) -> Result<String, TestError> {
         self.log(|| step.to_string());
-        let done = perform(self, step);
+        let done = immediate(perform(self, step));
         self.noted(done)
     }
 
@@ -693,21 +660,7 @@ impl TestUi {
     }
 
     fn keep(&mut self, name: &str, image: &Image) -> Result<Shot, TestError> {
-        let path = self
-            .shots
-            .as_ref()
-            .map(|dir| dir.join(format!("{name}.png")));
-        if let (Some(dir), Some(path)) = (&self.shots, &path) {
-            create_dir_all(dir)?;
-            write(path, image.to_png()?)?;
-        }
-        let shot = Shot {
-            name: name.to_owned(),
-            path,
-            width: image.width,
-            height: image.height,
-            digest: image.digest(),
-        };
+        let shot = Shot::keep(self.shots.as_deref(), name, image)?;
         if let Some(entry) = self.entry() {
             entry.shots.push((shot.name.clone(), shot.digest));
         }
@@ -736,7 +689,7 @@ impl TestUi {
     }
 
     pub fn record(&mut self) {
-        self.recorder = Some(Recorder::default());
+        self.ui.record(Journal::default());
     }
 
     pub fn transcript(&mut self) -> Transcript {
@@ -755,10 +708,10 @@ impl TestUi {
         }
         Transcript {
             environment,
-            entries: self
-                .recorder
-                .as_ref()
-                .map_or_default(|recorder| recorder.entries.clone()),
+            entries: self.ui.journal().map_or_default(|journal| {
+                let entries = journal.turns().map(|turn| turn.entry.clone());
+                entries.collect()
+            }),
             outline: format!("{:#}", self.ui.outline()),
             skipped: 0,
         }
@@ -768,7 +721,7 @@ impl TestUi {
         let line = line.trim();
         self.log(|| line.to_owned());
         let step = line.parse::<Step>().map_err(TestError::from);
-        let reply = step.and_then(|step| Ok((perform(self, &step)?, step.is_stable())));
+        let reply = step.and_then(|step| Ok((immediate(perform(self, &step))?, step.is_stable())));
         if let (Some(entry), Ok((text, stable))) = (self.entry(), &reply) {
             entry.output.clone_from(text);
             entry.stable = *stable;
@@ -777,7 +730,7 @@ impl TestUi {
     }
 
     pub fn run_script(&mut self, script: &str) -> Transcript {
-        if self.recorder.is_none() {
+        if self.ui.journal().is_none() {
             self.record();
         }
         let mut lines = script
@@ -793,39 +746,25 @@ impl TestUi {
     }
 
     fn entry(&mut self) -> Option<&mut Entry> {
-        self.recorder.as_mut()?.entries.last_mut()
+        Some(&mut self.ui.journal_mut()?.last_mut()?.entry)
     }
 
     fn log(&mut self, step: impl FnOnce() -> String) {
-        if self.recorder.is_none() {
+        if self.ui.journal().is_none() {
             return;
         }
         self.close_entry();
         self.advance(0.0);
-        let open = (self.ui.outline(), self.ui.stats());
-        if let Some(recorder) = &mut self.recorder {
-            recorder.open = Some(open);
-            recorder.entries.push(Entry {
-                step: step(),
-                stable: true,
-                ..Entry::default()
-            });
-        }
+        self.ui
+            .journaled(|journal, ui| journal.open(ui, Actor::Agent, step()));
     }
 
     fn close_entry(&mut self) {
-        let Some((before, stats)) = self.recorder.as_mut().and_then(|r| r.open.take()) else {
+        if !self.ui.journal().is_some_and(Journal::is_open) {
             return;
-        };
-        self.advance(0.0);
-        let changes = before.diff(&self.ui.outline());
-        let work = self.ui.stats() - stats;
-        if let Some(entry) = self.entry() {
-            if !changes.is_empty() {
-                entry.changes = changes.to_string();
-            }
-            entry.work = work.to_string();
         }
+        self.advance(0.0);
+        self.ui.journaled(Journal::close);
     }
 
     fn noted<T>(&mut self, result: Result<T, TestError>) -> Result<T, TestError> {
@@ -920,24 +859,30 @@ impl TestUi {
 }
 
 impl Stage for TestUi {
-    fn ui(&mut self) -> &mut Ui {
+    fn ui(&mut self) -> impl DerefMut<Target = Ui> {
         &mut self.ui
     }
 
-    fn session(&mut self) -> &mut Session {
-        &mut self.session
-    }
-
-    fn advance(&mut self, seconds: f64) {
+    async fn advance(&mut self, seconds: f64) {
         TestUi::advance(self, seconds);
     }
 
-    fn run(&mut self, seconds: f64) {
+    async fn rest(&mut self) {
+        TestUi::advance(self, CLICK_PAUSE);
+    }
+
+    async fn run(&mut self, seconds: f64) {
         TestUi::run(self, seconds);
     }
 
-    fn idle(&mut self) -> Result<(), TestError> {
-        self.wait_for_idle()
+    fn idle(&mut self, _strict: bool) -> impl Future<Output = Result<(), TestError>> {
+        ready(self.wait_for_idle())
+    }
+
+    fn resize(&mut self, size: Size) -> impl Future<Output = Result<(), TestError>> {
+        self.ui.set_size(size);
+        TestUi::advance(self, 0.0);
+        ready(Ok(()))
     }
 
     fn image(
@@ -945,12 +890,13 @@ impl Stage for TestUi {
         name: &str,
         area: Option<Rect>,
         film: Option<(usize, f64)>,
-    ) -> Result<String, TestError> {
+    ) -> impl Future<Output = Result<String, TestError>> {
         let image = match film {
-            Some((frames, seconds)) => self.film_area(area, frames, seconds)?,
-            None => self.render_area(area)?,
+            Some((frames, seconds)) => self.film_area(area, frames, seconds),
+            None => self.render_area(area),
         };
-        Ok(self.keep(name, &image)?.to_string())
+        let kept = image.and_then(|image| self.keep(name, &image));
+        ready(kept.map(|shot| shot.to_string()))
     }
 }
 

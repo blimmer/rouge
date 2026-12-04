@@ -7,6 +7,7 @@ use crate::event::{
     TouchPhase,
 };
 use crate::explain::{Explanation, PatchEvent};
+use crate::inspect::{Input, Journal, Session, Snapshot, Target};
 use crate::keymap::Keymap;
 use crate::motion::UiContext;
 use crate::occlusion::Occlusions;
@@ -192,6 +193,8 @@ pub struct Ui {
     frame_observers: FrameObservers,
     explained: Vec<PatchEvent>,
     explaining: Option<FrameStats>,
+    journal: Option<Box<Journal>>,
+    pub(crate) session: Session,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -331,6 +334,8 @@ impl Ui {
             frame_observers,
             explained: Vec::new(),
             explaining: None,
+            journal: None,
+            session: Session::default(),
         }
     }
 
@@ -571,7 +576,11 @@ impl Ui {
 
     pub fn resize(&mut self, pixels: (u32, u32), scale: f32) {
         self.device_scale.set_if_changed(scale);
-        self.viewport = Size::new(pixels.0 as f32 / scale, pixels.1 as f32 / scale);
+        let viewport = Size::new(pixels.0 as f32 / scale, pixels.1 as f32 / scale);
+        if viewport != self.viewport {
+            self.lift(Input::Size(viewport));
+        }
+        self.viewport = viewport;
         self.pixels = Some(pixels);
         self.rescale();
     }
@@ -720,6 +729,63 @@ impl Ui {
 
     pub fn outline(&self) -> Outline {
         self.tree.outline()
+    }
+
+    pub fn inspect_named(&self, name: &str, index: usize) -> Option<String> {
+        self.tree.inspect_named(name, index)
+    }
+
+    pub fn inspect_at(&self, position: Point) -> Option<String> {
+        self.tree.inspect_at(position)
+    }
+
+    pub fn pointer(&self) -> Option<Point> {
+        self.pointer
+    }
+
+    pub fn size(&self) -> Size {
+        self.viewport
+    }
+
+    pub fn since_press(&self) -> Option<f64> {
+        self.clicks.map(|(at, _, _)| self.time() - at)
+    }
+
+    pub fn target_at(&self, position: Point) -> Target {
+        self.tree.target_at(position)
+    }
+
+    pub fn record(&mut self, journal: Journal) {
+        self.journal = Some(Box::new(journal));
+    }
+
+    pub fn lift_input(&mut self, lifting: bool) {
+        if let Some(journal) = &mut self.journal {
+            journal.lifting = lifting;
+        }
+    }
+
+    pub fn journal(&self) -> Option<&Journal> {
+        self.journal.as_deref()
+    }
+
+    pub fn journal_mut(&mut self) -> Option<&mut Journal> {
+        self.journal.as_deref_mut()
+    }
+
+    pub fn journaled<T>(&mut self, act: impl FnOnce(&mut Journal, &Ui) -> T) -> Option<T> {
+        let mut journal = self.journal.take()?;
+        let done = act(&mut journal, self);
+        self.journal = Some(journal);
+        Some(done)
+    }
+
+    fn lift(&mut self, input: Input<'_>) {
+        self.journaled(|journal, ui| journal.input(ui, input));
+    }
+
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        (self.outline(), self.stats())
     }
 
     pub fn test_ids(&self) -> Vec<String> {
@@ -1039,6 +1105,7 @@ impl Ui {
     }
 
     pub fn key_down(&mut self, event: KeyEvent) -> bool {
+        self.lift(Input::Key(&event));
         if event.key == Key::Escape && self.drag.as_ref().is_some_and(|drag| drag.started) {
             self.release_press();
             self.touch = None;
@@ -1115,6 +1182,9 @@ impl Ui {
     }
 
     pub fn ime(&mut self, event: ImeEvent) {
+        if let ImeEvent::Commit(text) = &event {
+            self.lift(Input::Text(text));
+        }
         self.emit_focused(On::Ime, Event::Ime(&event));
     }
 
@@ -1126,18 +1196,26 @@ impl Ui {
     }
 
     pub fn pointer_down(&mut self, button: PointerButton) {
+        self.press(button, false);
+    }
+
+    fn press(&mut self, button: PointerButton, touch: bool) {
         let Some(position) = self.pointer else { return };
         self.held = Some(button);
         let now = self.time();
         self.flush();
         if button == PointerButton::Primary {
-            self.tree.press();
-            self.tree.focus_pointer();
             let repeat = self.clicks.filter(|(at, last, _)| {
                 let travel = position - *last;
                 now - at <= MULTI_CLICK_SECONDS && travel.x.hypot(travel.y) <= MULTI_CLICK_SLOP
             });
             self.clicks = Some((now, position, repeat.map_or(1, |(_, _, count)| count + 1)));
+        }
+        let clicks = self.clicks.map_or(1, |(_, _, count)| count);
+        self.lift(Input::Down(button, clicks, touch));
+        if button == PointerButton::Primary {
+            self.tree.press();
+            self.tree.focus_pointer();
         }
         let path = self.tree.hover_path().to_vec();
         self.dispatch(&path, On::PointerDown, position, button);
@@ -1163,6 +1241,7 @@ impl Ui {
 
     pub fn pointer_up(&mut self, button: PointerButton) {
         let Some(position) = self.pointer else { return };
+        self.lift(Input::Up);
         self.held = None;
         let primary = button == PointerButton::Primary;
         let dragged = self.drag.take_if(|_| primary).filter(|drag| drag.started);
@@ -1206,6 +1285,7 @@ impl Ui {
     }
 
     fn release_press(&mut self) {
+        self.lift(Input::Cancel);
         if let (Some(drag), Some(position)) =
             (self.drag.take().filter(|drag| drag.started), self.pointer)
         {
@@ -1224,7 +1304,7 @@ impl Ui {
                     self.touch(TouchPhase::Cancel, position);
                 }
                 self.pointer_moved(position);
-                self.pointer_down(PointerButton::Primary);
+                self.press(PointerButton::Primary, true);
                 self.touch = Some(Touch {
                     start: position,
                     last: position,
@@ -1296,6 +1376,7 @@ impl Ui {
         if self.pointer.is_none() {
             return false;
         }
+        self.lift(Input::Scroll(delta));
         let by = Point::ZERO - delta;
         let handled = if !self.scroll_event(delta) {
             true
@@ -1322,6 +1403,7 @@ impl Ui {
     }
 
     pub fn scroll_drag(&mut self, delta: Point) {
+        self.lift(Input::Scroll(delta));
         let by = Point::ZERO - delta;
         if self.scroll_event(delta) {
             let now = self.time();
