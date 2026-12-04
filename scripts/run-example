@@ -65,7 +65,7 @@ run_example() {
         case "$platform" in
             desktop)
                 require "$platform" cargo
-                exec cargo run -p rouge --example "$target" ${demo:+-- "$demo"}
+                exec cargo run -p rouge --features devtools --example "$target" ${demo:+-- "$demo"}
                 ;;
             web) require "$platform" cargo wasm-bindgen python3 ;;
             ios)

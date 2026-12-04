@@ -3,6 +3,8 @@ mod app;
 mod changes;
 #[cfg(not(target_arch = "wasm32"))]
 mod compositing;
+#[cfg(devtools)]
+mod devtools;
 mod driver;
 #[cfg(feature = "persist")]
 pub mod persist;

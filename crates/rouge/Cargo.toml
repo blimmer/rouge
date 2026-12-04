@@ -22,11 +22,13 @@ open-url = ["dep:block2", "dep:open"]
 syntax = ["rouge-widgets/syntax", "dep:rouge-syntax"]
 emoji-font = ["rouge-widgets/emoji-font"]
 persist = ["dep:serde", "dep:serde_json"]
+devtools = ["dep:rouge-inspect", "dep:serde_json"]
 webview = ["rouge-widgets/webview", "dep:rouge-webview"]
 tokio-rt = ["rouge-reactive/tokio-rt", "tokio/macros", "tokio/rt", "tokio/time"]
 updater = ["dep:rouge-update", "dep:isocountry", "dep:objc2-store-kit", "open-url", "persist"]
 
 [dependencies]
+rouge-inspect = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 rouge-reactive.workspace = true

@@ -5,6 +5,8 @@ use super::{
 use crate::app::{App, AppError, RootFn, WindowOptions};
 use crate::changes::Tracked;
 use crate::compositing::Compositing;
+#[cfg(devtools)]
+use crate::devtools::Devtools;
 use crate::driver::{Driver, Setup, connect};
 use crate::platform::{Current, Platform, PrimaryTouch, default_menus, web_engine, window_root};
 use crate::profile::{ProfileSettings, trace};
@@ -53,6 +55,13 @@ pub(crate) fn run(app: App) -> Result<(), AppError> {
     let runtime = Runtime::with_waker(move || {
         let _ = proxy.send_event(None);
     });
+    #[cfg(devtools)]
+    let devtools = {
+        let proxy = waker.clone();
+        Devtools::start(move || {
+            let _ = proxy.send_event(None);
+        })
+    };
     let _entered = runtime.enter();
     #[cfg(feature = "tokio-rt")]
     if let Some(handle) = app.tokio {
@@ -80,6 +89,8 @@ pub(crate) fn run(app: App) -> Result<(), AppError> {
         windows: Vec::new(),
         commands: Vec::new(),
         error: None,
+        #[cfg(devtools)]
+        devtools,
     };
     event_loop.run_app(&mut runner)?;
     let closed = runner.compositor.take().map_or(Ok(()), Compositing::close);
@@ -108,6 +119,8 @@ struct Runner {
     windows: Vec<WindowState>,
     commands: Vec<WindowCommand>,
     error: Option<AppError>,
+    #[cfg(devtools)]
+    devtools: Option<Devtools>,
 }
 
 impl Runner {
@@ -181,6 +194,8 @@ impl Runner {
             fonts: &self.fonts,
             system_fonts: self.system_fonts,
             profile: &self.profile,
+            #[cfg(devtools)]
+            inspected: self.devtools.is_some(),
         };
         let id = LinkWindow(self.next_window);
         self.next_window += 1;
@@ -200,6 +215,10 @@ impl Runner {
         };
         driver.attach(target.with_presenter(presenter));
         let driver = Rc::new(RefCell::new(driver));
+        #[cfg(devtools)]
+        if let Some(devtools) = &mut self.devtools {
+            devtools.opened(&window, &driver);
+        }
         let input = <Current as WinitPlatform>::Input::attach(&window, &driver, &self.waker);
         self.windows.push(WindowState {
             window,
@@ -374,6 +393,10 @@ impl ApplicationHandler<UserEvent> for Runner {
         if self.pump(false) {
             deadline = self.compositor.as_mut().and_then(Compositing::turn);
         }
+        #[cfg(devtools)]
+        if let Some(due) = self.devtools.as_mut().and_then(Devtools::turn) {
+            deadline = Some(deadline.map_or(due, |at| at.min(due)));
+        }
         let now = Instant::now();
         for state in self.windows.iter_mut().filter(|state| !state.occluded) {
             let due = state.driver.borrow_mut().frame_due(now);
@@ -427,6 +450,10 @@ impl ApplicationHandler<UserEvent> for Runner {
         state.access.process_event(&state.window, &event);
         match event {
             WindowEvent::CloseRequested => {
+                #[cfg(devtools)]
+                if let Some(devtools) = &mut self.devtools {
+                    devtools.closed(state.driver.borrow().window());
+                }
                 state.close(&mut self.closing);
                 self.windows.retain(|state| state.window.id() != id);
             }
@@ -442,7 +469,16 @@ impl ApplicationHandler<UserEvent> for Runner {
                 }
             }
             event => {
-                state.event(event);
+                #[cfg(devtools)]
+                let taken = self.devtools.as_mut().is_some_and(|devtools| {
+                    let window = state.driver.borrow().window();
+                    devtools.input(window, &event, state.modifiers)
+                });
+                #[cfg(not(devtools))]
+                let taken = false;
+                if !taken {
+                    state.event(event);
+                }
                 if resized {
                     self.resized(id);
                 }

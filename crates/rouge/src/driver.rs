@@ -1,7 +1,11 @@
 use crate::AppError;
+#[cfg(devtools)]
+use crate::devtools::Overlay;
 use crate::platform::warn;
 use crate::profile::{Profile, ProfileSettings};
 use crate::proof::with_proof_mark;
+#[cfg(devtools)]
+use rouge_core::Captured;
 use rouge_core::access::TreeUpdate;
 use rouge_core::text::TextSystem;
 use rouge_core::{
@@ -10,7 +14,11 @@ use rouge_core::{
 };
 use rouge_reactive::take_stale_reads;
 use rouge_render::{Gpu, Point, Size, Surfaces, Target, Warmup};
+#[cfg(devtools)]
+use std::cell::Cell;
 use std::mem::take;
+#[cfg(devtools)]
+use std::rc::Rc;
 use std::sync::mpsc::Sender;
 #[cfg(target_os = "android")]
 use std::sync::mpsc::{Receiver, channel};
@@ -53,6 +61,8 @@ pub(crate) struct Setup<'a> {
     pub(crate) fonts: &'a [Font],
     pub(crate) system_fonts: bool,
     pub(crate) profile: &'a ProfileSettings,
+    #[cfg(devtools)]
+    pub(crate) inspected: bool,
 }
 
 pub(crate) struct Inline {
@@ -107,6 +117,14 @@ pub(crate) struct Driver {
     profile: Option<Profile>,
     #[cfg(target_os = "android")]
     swapchain: (Option<PresentMode>, TextureFormat),
+    #[cfg(devtools)]
+    inspection: Inspection,
+}
+
+#[cfg(devtools)]
+struct Inspection {
+    overlay: Option<Overlay>,
+    uncommitted: bool,
 }
 
 impl Driver {
@@ -130,14 +148,29 @@ impl Driver {
             fonts,
             system_fonts,
             profile,
+            #[cfg(devtools)]
+            inspected,
         } = setup;
         let proof = profile.proof;
+        #[cfg(devtools)]
+        let overlay = Rc::new(Cell::new(None));
+        #[cfg(devtools)]
+        let shown = overlay.clone();
         let root = move || {
-            if proof {
+            let root = if proof {
                 with_proof_mark(root())
             } else {
                 root()
-            }
+            };
+            #[cfg(devtools)]
+            let root = if inspected {
+                let (root, overlay) = Overlay::wrap(root);
+                shown.set(Some(overlay));
+                root
+            } else {
+                root
+            };
+            root
         };
         let present_mode = profile.present_mode;
         let config = swapchain(gpu, &surface, (width, height), present_mode, None)?;
@@ -189,6 +222,11 @@ impl Driver {
             profile,
             #[cfg(target_os = "android")]
             swapchain: (present_mode, config.format),
+            #[cfg(devtools)]
+            inspection: Inspection {
+                overlay: overlay.take(),
+                uncommitted: false,
+            },
         };
         Ok((driver, Target::swapchain(gpu, surface, config)))
     }
@@ -247,6 +285,10 @@ impl Driver {
         if self.counts_frames() || self.unsent {
             return Some(now);
         }
+        #[cfg(devtools)]
+        if self.inspection.uncommitted {
+            return Some(now);
+        }
         match self.ui.next_frame() {
             Wake::Idle => None,
             Wake::Now => Some(now),
@@ -282,9 +324,16 @@ impl Driver {
                     at.file(),
                     at.line()
                 ));
+                if let Some(journal) = self.ui.journal_mut() {
+                    journal.note(format!("stale read ({}:{})", at.file(), at.line()));
+                }
             }
         }
         let commit = self.ui.commit();
+        #[cfg(devtools)]
+        {
+            self.inspection.uncommitted = false;
+        }
         let resized = take(&mut self.unsent);
         if resized
             || !commit.is_empty()
@@ -427,5 +476,26 @@ impl Driver {
         if let Some(profile) = &mut self.profile {
             profile.settled(waited, settled);
         }
+    }
+}
+
+#[cfg(devtools)]
+impl Driver {
+    pub(crate) fn settle(&mut self) {
+        self.ui.flush();
+        self.ui.update();
+        self.inspection.uncommitted = true;
+    }
+
+    pub(crate) fn flushed(&self) -> bool {
+        self.token && !self.inspection.uncommitted
+    }
+
+    pub(crate) fn capture(&self, reply: Captured) {
+        self.send(Message::Capture(self.window, self.ui.time(), reply));
+    }
+
+    pub(crate) fn overlay(&self) -> Option<Overlay> {
+        self.inspection.overlay
     }
 }
