@@ -5,6 +5,8 @@ use rouge_core::{AnyView, Decorations, Menu, ShaderEffect, View, Warmup};
 use rouge_render::{GpuError, Size};
 use rouge_widgets::{bundled_effects, bundled_fonts};
 use std::borrow::Cow;
+#[cfg(not(target_arch = "wasm32"))]
+use std::env::var_os;
 use std::mem::take;
 use thiserror::Error;
 #[cfg(feature = "tokio-rt")]
@@ -12,6 +14,9 @@ use tokio::runtime::Handle;
 use wgpu::CreateSurfaceError;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use winit::error::{EventLoopError, OsError};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod script;
 
 #[derive(Clone, Debug)]
 pub struct WindowOptions {
@@ -97,6 +102,9 @@ pub enum AppError {
     #[cfg(not(target_arch = "wasm32"))]
     #[error(transparent)]
     Compositor(#[from] ThreadError),
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error("the script failed: {0}")]
+    Script(String),
 }
 
 pub(crate) type RootFn = Box<dyn FnOnce() -> AnyView>;
@@ -176,6 +184,10 @@ impl App {
     }
 
     pub fn run(mut self) -> Result<(), AppError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = var_os(script::SCRIPT) {
+            return self.run_script_at(&path);
+        }
         let options = take(&mut self.platform);
         Current::run(self, options)
     }

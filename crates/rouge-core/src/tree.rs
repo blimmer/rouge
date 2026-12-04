@@ -20,11 +20,12 @@ use layers::{LayerState, Slot};
 use layout::{LayoutNode, root_layout};
 use paint::{CACHED, Pieces};
 use rouge_reactive::{Memo, ReactiveStats, Signal};
-use rouge_render::{Color, Edges, Rect, Size, SurfaceId};
+use rouge_render::{Color, Edges, Rect, Size, SurfaceId, write_counters};
 use rouge_theme::UiPalette;
 use rustc_hash::FxHashMap;
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 use std::any::{Any, TypeId};
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::mem::replace;
 use std::ops::Sub;
 use std::rc::Rc;
@@ -41,6 +42,7 @@ mod fragment;
 mod geometry;
 mod layers;
 mod layout;
+mod outline;
 mod paint;
 mod scroll;
 mod selection;
@@ -64,6 +66,7 @@ new_key_type! {
 }
 
 pub(crate) const STATES: usize = 7;
+const GAUGES: [&str; 2] = ["layers", "elements"];
 
 fn theme_at(elements: &SlotMap<ElementId, Element>, id: ElementId) -> Option<Theme> {
     let mut current = Some(id);
@@ -321,6 +324,43 @@ pub struct FrameStats {
     pub reactive: ReactiveStats,
 }
 
+impl FrameStats {
+    pub fn counters(&self) -> [(&'static str, u64); 23] {
+        [
+            ("layouts", self.layouts),
+            ("paints", self.paints),
+            ("layer_paints", self.layer_paints),
+            ("atlas_repacks", self.atlas_repacks),
+            ("relayouts", self.relayouts),
+            ("layout_computations", self.layout_computations),
+            ("bounds_visited", self.bounds_visited),
+            ("elements_painted", self.elements_painted),
+            ("patches", self.patches),
+            ("style_resolutions", self.style_resolutions),
+            ("elements_created", self.elements_created),
+            ("elements_removed", self.elements_removed),
+            ("access_nodes", self.access_nodes),
+            ("layers", self.layers as u64),
+            ("elements", self.elements as u64),
+            ("text.shapes", self.text.shapes),
+            ("text.breaks", self.text.breaks),
+            ("text.cache_hits", self.text.cache_hits),
+            ("text.glyphs_rasterized", self.text.glyphs_rasterized),
+            ("reactive.nodes_created", self.reactive.nodes_created),
+            ("reactive.nodes_disposed", self.reactive.nodes_disposed),
+            ("reactive.effects_run", self.reactive.effects_run),
+            ("reactive.memos_run", self.reactive.memos_run),
+        ]
+    }
+}
+
+impl Display for FrameStats {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let moved = |(name, _): &(&str, u64)| !GAUGES.contains(name);
+        write_counters(f, self.counters().into_iter().filter(moved))
+    }
+}
+
 impl Sub for FrameStats {
     type Output = FrameStats;
 
@@ -385,6 +425,7 @@ pub(crate) struct Tree {
     selection_scopes: Vec<ElementId>,
     selection_drag: Option<SelectionDrag>,
     access: Option<Box<Access>>,
+    probe: Option<Dirty>,
 }
 
 impl Tree {
@@ -428,6 +469,7 @@ impl Tree {
             selection_scopes: Vec::new(),
             selection_drag: None,
             access: None,
+            probe: None,
         };
         tree.root = tree.create_element(ElementSpec {
             layout: root_layout(size),
@@ -517,6 +559,28 @@ impl Tree {
 
     fn mark(&mut self, dirty: Dirty) {
         self.dirty = self.dirty.max(dirty);
+        if let Some(probe) = &mut self.probe {
+            *probe = (*probe).max(dirty);
+        }
+    }
+
+    pub(crate) fn probe(&mut self) {
+        self.probe = Some(Dirty::None);
+    }
+
+    pub(crate) fn take_probe(&mut self) -> Dirty {
+        self.probe.take().unwrap_or_default()
+    }
+
+    pub(crate) fn animating(&self) -> Vec<String> {
+        let moving = |id: &ElementId| {
+            let layers = self.elements[*id].layers.iter().flatten();
+            layers
+                .into_iter()
+                .any(|layer| self.layers.is_layer_moving(layer.id))
+        };
+        let ids: Vec<ElementId> = self.elements.keys().filter(moving).collect();
+        ids.into_iter().map(|id| self.describe(id)).collect()
     }
 
     fn mark_layer(&mut self, id: ElementId, mut inside: bool) {

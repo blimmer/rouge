@@ -15,4 +15,5 @@ mod stored_test;
 mod task_test;
 mod timer_test;
 mod tokio_test;
+mod trace_test;
 mod watch_test;

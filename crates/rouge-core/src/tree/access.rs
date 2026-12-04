@@ -122,7 +122,7 @@ impl Element {
         self.edit_scope().is_some()
     }
 
-    fn inaccessible(&self) -> bool {
+    pub(super) fn inaccessible(&self) -> bool {
         self.unseen() || self.semantics().is_some_and(|semantics| semantics.hidden)
     }
 
@@ -451,7 +451,7 @@ impl Tree {
         nodes.push((node_id(id), node));
     }
 
-    fn access_node(&self, id: ElementId) -> Node {
+    pub(super) fn access_node(&self, id: ElementId) -> Node {
         let element = &self.elements[id];
         let role = element.role(id == self.root);
         let mut node = element.semantics().map_or_default(|s| s.node.clone());

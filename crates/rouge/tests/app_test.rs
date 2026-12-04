@@ -4,6 +4,9 @@ use rouge::core::testing::{TestResult, TestUiBuilder};
 use rouge::core::{Styled, WindowCommand, div, window_handle};
 use rouge::reactive::Runtime;
 
+#[path = "app/script_test.rs"]
+mod script;
+
 #[test]
 fn quit_can_be_called_from_an_event_callback_without_capturing_context() -> TestResult {
     let _rt = Runtime::new().enter();

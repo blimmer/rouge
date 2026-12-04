@@ -7,6 +7,7 @@ use rouge_core::{
 };
 use rouge_reactive::{
     Callback, KeyedList, Memo, ReadSignal, Signal, batch, effect, memo, on_cleanup, signal, stored,
+    untrack,
 };
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -118,7 +119,8 @@ where
             }
         },
         move |key, handle| {
-            let content = key.with_untracked(|key| list.with(key, |value| row(key, value)));
+            let content =
+                untrack(|| key.with_untracked(|key| list.with(key, |value| row(key, value))));
             handle.bind(view! {
                 <div border=1.0 border_color=Color::TRANSPARENT rounded=Radius::Inner>{content}</div>
             })

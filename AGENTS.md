@@ -24,3 +24,32 @@
 5. Put non-shared test helpers at the _bottom_ of files, below the tests.
 6. Prefer using `?` in tests by making the test return a `Result` vs using `unwrap`, which is an anti-pattern. 
 7. Prefer integration tests in the crate's `tests/`dir over unit tests. Integration test files should match the name and directory structure of the file they test, e.g `src/foo/boo.rs` and `test/foo/boo_test.rs`.
+
+## Verifying a change
+
+Run `mise run verify` before you report a change as done. It runs `fmt-check`, `lint`, `test`, `doc-check` and `framer-check`, prints one line for each, and shows output only for a gate that fails. Name gates to run fewer: `mise run verify lint test`.
+
+| To prove | Use |
+|---|---|
+| What is on screen | `ui.outline()`: one line per node with role, test id, text, bounds and state. Narrow it with `.within(id)`, `.depth(n)`, `.interactive()` and `.visible()`. |
+| What an action changed | `before.diff(&ui.outline())`, or `ui.play("diff")`. |
+| Why something changed | `ui.explain(\|ui\| ...)`: the signal written, the effects that ran, each element patched and whether that needed layout or paint. |
+| What an action cost | `ui.measure(\|ui\| ...)?` then `work.at_most(&[("layouts", 0), ("paints", 1)])?`. Every counter over its limit is reported at once. |
+| How it looks | `ui.render_of(id)?` for one element, `ui.shot(name)?` to keep a PNG, `ui.film(frames, seconds)?` for an animation and `before.diff(&after, 2)` for changed regions. |
+| The whole run | `ui.record()` then `ui.transcript()`: steps, what each changed, and a digest that is the same on every run. |
+
+To drive an app without writing a test, give it a script. `ROUGE_SCRIPT=steps.txt cargo run` (or `ROUGE_SCRIPT=-` for stdin) builds the first window headless, runs one step on each line, prints the transcript and exits with an error if a step fails. `ROUGE_SHOTS=dir` keeps the images and `ROUGE_SCRIPT_FORMAT=json` prints JSON.
+
+```
+click add
+expect text count "Count: 1"
+explain click add
+outline --interactive
+shot after count
+```
+
+The steps are `click`, `double-click`, `right-click`, `hover`, `tap`, `type`, `press`, `scroll`, `drag`, `size`, `advance`, `run`, `idle`, `outline`, `diff`, `text`, `rect`, `work`, `shot`, `film`, `expect` and `explain`. A target is a test id (`row#2` for the third match), a quoted text, or `@x,y`. `TestUi::play` runs one step in a test.
+
+A failed lookup names the closest test ids on screen, a click that another element would receive names that element, and a UI that never settles names what keeps it busy. Read the error before you add a probe.
+
+In a debug build, Rouge warns when a signal is read while a view is built, because that view will not update. Read the signal in a closure, or use `get_untracked` or `untrack` when one read is what you want.

@@ -11,6 +11,7 @@ use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use rustc_hash::{FxHashMap, FxHasher};
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::hash::{Hash, Hasher};
 use std::mem::{replace, take};
 use std::ops::Range;
@@ -295,6 +296,48 @@ pub struct RenderStats {
     pub surfaces: u32,
     pub pipelines_created: u32,
     pub direct: u32,
+}
+
+impl RenderStats {
+    pub fn counters(&self) -> [(&'static str, u64); 17] {
+        [
+            ("instance_bytes_uploaded", self.instance_bytes_uploaded),
+            ("damaged", self.damaged),
+            ("presented", u64::from(self.presented)),
+            ("draw_calls", u64::from(self.draw_calls)),
+            ("layers", u64::from(self.layers)),
+            ("backdrop_passes", u64::from(self.backdrop_passes)),
+            ("backdrop_blurs", u64::from(self.backdrop_blurs)),
+            ("backdrops_reused", u64::from(self.backdrops_reused)),
+            ("groups", u64::from(self.groups)),
+            ("group_passes", u64::from(self.group_passes)),
+            ("content_blurs", u64::from(self.content_blurs)),
+            ("image_bytes_uploaded", self.image_bytes_uploaded),
+            ("atlas_bytes_uploaded", self.atlas_bytes_uploaded),
+            ("images", u64::from(self.images)),
+            ("surfaces", u64::from(self.surfaces)),
+            ("pipelines_created", u64::from(self.pipelines_created)),
+            ("direct", u64::from(self.direct)),
+        ]
+    }
+}
+
+impl Display for RenderStats {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        write_counters(f, self.counters())
+    }
+}
+
+pub fn write_counters<T: Display>(
+    f: &mut Formatter<'_>,
+    counters: impl IntoIterator<Item = (T, u64)>,
+) -> FmtResult {
+    let mut busy = counters.into_iter().filter(|(_, count)| *count > 0);
+    let Some((name, count)) = busy.next() else {
+        return write!(f, "none");
+    };
+    write!(f, "{name} {count}")?;
+    busy.try_for_each(|(name, count)| write!(f, ", {name} {count}"))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

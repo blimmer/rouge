@@ -5,8 +5,11 @@ use crate::{
 };
 use image::ExtendedColorType::Rgba8;
 use image::codecs::png::PngEncoder;
-use image::{ImageEncoder, ImageError};
+use image::imageops::replace;
+use image::{ImageBuffer, ImageEncoder, ImageError, Rgba, RgbaImage};
 use pollster::block_on;
+use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use thiserror::Error;
 use wgpu::{
     BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
@@ -19,13 +22,139 @@ use wgpu::{
 #[error("failed to encode a PNG: {0}")]
 pub struct EncodeError(#[from] ImageError);
 
+const DIFF_CELL: u32 = 8;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
 }
 
+impl Debug for Image {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("Image")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("digest", &self.digest())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageDiff {
+    pub width: u32,
+    pub height: u32,
+    pub changed: u64,
+    pub resized: bool,
+    pub regions: Vec<Rect>,
+}
+
+impl ImageDiff {
+    pub fn is_empty(&self) -> bool {
+        self.changed == 0 && !self.resized
+    }
+
+    pub fn bounds(&self) -> Option<Rect> {
+        self.regions
+            .iter()
+            .copied()
+            .reduce(|all, region| all.union(&region))
+    }
+}
+
+impl Display for ImageDiff {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        if self.is_empty() {
+            return write!(f, "no pixels changed");
+        }
+        write!(f, "{} px changed", self.changed)?;
+        if self.resized {
+            write!(f, ", size changed")?;
+        }
+        for (index, region) in self.regions.iter().enumerate() {
+            let lead = if index == 0 { " in" } else { ";" };
+            write!(f, "{lead} {region}")?;
+        }
+        Ok(())
+    }
+}
+
+impl From<RgbaImage> for Image {
+    fn from(image: RgbaImage) -> Image {
+        Image {
+            width: image.width(),
+            height: image.height(),
+            pixels: image.into_raw(),
+        }
+    }
+}
+
 impl Image {
+    fn view(&self) -> ImageBuffer<Rgba<u8>, &[u8]> {
+        ImageBuffer::from_raw(self.width, self.height, self.pixels.as_slice())
+            .expect("an image holds four bytes for each pixel")
+    }
+
+    pub fn crop(&self, area: Rect) -> Image {
+        let left = (area.origin.x.max(0.0).floor() as u32).min(self.width);
+        let top = (area.origin.y.max(0.0).floor() as u32).min(self.height);
+        let right = (area.max().x.max(0.0).ceil() as u32).clamp(left, self.width);
+        let bottom = (area.max().y.max(0.0).ceil() as u32).clamp(top, self.height);
+        let row = |y: u32| {
+            let start = ((y * self.width + left) * 4) as usize;
+            &self.pixels[start..start + ((right - left) * 4) as usize]
+        };
+        Image {
+            width: right - left,
+            height: bottom - top,
+            pixels: (top..bottom).flat_map(row).copied().collect(),
+        }
+    }
+
+    pub fn digest(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    pub fn strip(frames: &[Image], gap: u32) -> Image {
+        let height = frames.iter().map(|frame| frame.height).max().unwrap_or(0);
+        let gaps = gap * (frames.len() as u32).saturating_sub(1);
+        let width = frames.iter().map(|frame| frame.width).sum::<u32>() + gaps;
+        let mut strip = RgbaImage::new(width, height);
+        let mut left = 0;
+        for frame in frames {
+            replace(&mut strip, &frame.view(), left, 0);
+            left += i64::from(frame.width + gap);
+        }
+        strip.into()
+    }
+
+    pub fn diff(&self, other: &Image, tolerance: u8) -> ImageDiff {
+        let (width, height) = (self.width.max(other.width), self.height.max(other.height));
+        let differs = |x: u32, y: u32| {
+            let inside = |image: &Image| x < image.width && y < image.height;
+            if !inside(self) || !inside(other) {
+                return inside(self) != inside(other);
+            }
+            let (a, b) = (self.pixel(x, y), other.pixel(x, y));
+            a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > tolerance)
+        };
+        let mask: Vec<bool> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| differs(x, y))
+            .collect();
+        let changed = mask.iter().filter(|changed| **changed).count() as u64;
+        ImageDiff {
+            width,
+            height,
+            changed,
+            resized: (self.width, self.height) != (other.width, other.height),
+            regions: regions(&mask, width, height),
+        }
+    }
+
     pub fn any(&self, area: Rect, test: impl Fn([u8; 4]) -> bool) -> bool {
         let x = area.origin.x as u32..((area.origin.x + area.size.width) as u32).min(self.width);
         let y = area.origin.y as u32..((area.origin.y + area.size.height) as u32).min(self.height);
@@ -49,6 +178,53 @@ impl Image {
         PngEncoder::new(&mut png).write_image(&self.pixels, self.width, self.height, Rgba8)?;
         Ok(png)
     }
+}
+
+fn regions(mask: &[bool], width: u32, height: u32) -> Vec<Rect> {
+    let (columns, rows) = (width.div_ceil(DIFF_CELL), height.div_ceil(DIFF_CELL));
+    let cell = |x: u32, y: u32| (y / DIFF_CELL * columns + x / DIFF_CELL) as usize;
+    let mut boxes: Vec<Option<[u32; 4]>> = vec![None; (columns * rows) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            if mask[(y * width + x) as usize] {
+                let [left, top, right, bottom] = boxes[cell(x, y)].unwrap_or([x, y, x, y]);
+                boxes[cell(x, y)] = Some([left.min(x), top.min(y), right.max(x), bottom.max(y)]);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for start in 0..boxes.len() {
+        let Some(mut bounds) = boxes[start].take() else {
+            continue;
+        };
+        let mut pending = vec![start as u32];
+        while let Some(index) = pending.pop() {
+            let (column, row) = (index % columns, index / columns);
+            let across = column.saturating_sub(1)..=(column + 1).min(columns - 1);
+            for near_row in row.saturating_sub(1)..=(row + 1).min(rows - 1) {
+                for near_column in across.clone() {
+                    let near = near_row * columns + near_column;
+                    if let Some([left, top, right, bottom]) = boxes[near as usize].take() {
+                        bounds = [
+                            bounds[0].min(left),
+                            bounds[1].min(top),
+                            bounds[2].max(right),
+                            bounds[3].max(bottom),
+                        ];
+                        pending.push(near);
+                    }
+                }
+            }
+        }
+        let [left, top, right, bottom] = bounds;
+        found.push(Rect::new(
+            left as f32,
+            top as f32,
+            (right - left + 1) as f32,
+            (bottom - top + 1) as f32,
+        ));
+    }
+    found
 }
 
 pub fn assert_near(actual: [u8; 4], expected: [u8; 4], what: &str) {

@@ -1,3 +1,4 @@
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::ops::{Add, Sub};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -53,6 +54,23 @@ impl Size {
 pub struct Rect {
     pub origin: Point,
     pub size: Size,
+}
+
+fn tenths(value: f32) -> f32 {
+    (value * 10.0).round() / 10.0
+}
+
+impl Display for Point {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        write!(f, "{},{}", tenths(self.x), tenths(self.y))
+    }
+}
+
+impl Display for Rect {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let (width, height) = (tenths(self.size.width), tenths(self.size.height));
+        write!(f, "{} {width}x{height}", self.origin)
+    }
 }
 
 impl Rect {

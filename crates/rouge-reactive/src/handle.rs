@@ -1,6 +1,5 @@
 use crate::runtime::{NodeId, try_with_rt, with_rt};
 use std::hash::{Hash, Hasher};
-#[cfg(debug_assertions)]
 use std::panic::Location;
 
 #[derive(Clone, Copy, Debug)]
@@ -56,12 +55,14 @@ impl Handle {
         panic!("rouge-reactive: tried to {action} a {what} that was already disposed");
     }
 
+    #[track_caller]
     pub(crate) fn try_read<T: 'static, U>(
         &self,
         tracked: bool,
         f: impl FnOnce(&T) -> U,
     ) -> Option<U> {
-        let value = with_rt(|rt| rt.read(self.id, tracked))?;
+        let at = Location::caller();
+        let value = with_rt(|rt| rt.read(self.id, tracked, at))?;
         let guard = value.try_borrow().unwrap_or_else(|_| {
             panic!("rouge-reactive: value read while it is being mutated (read inside `update` of the same signal?)")
         });

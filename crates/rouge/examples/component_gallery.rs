@@ -1,9 +1,8 @@
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "shared/camera.rs"]
-mod camera;
 #[path = "shared/gallery/mod.rs"]
 mod gallery;
 
+#[cfg(not(target_arch = "wasm32"))]
+use rouge::core::testing::TestError;
 use rouge::{App, AppError, WindowOptions};
 #[cfg(not(target_arch = "wasm32"))]
 use std::env::args;
@@ -15,7 +14,7 @@ enum GalleryError {
     App(#[from] AppError),
     #[cfg(not(target_arch = "wasm32"))]
     #[error(transparent)]
-    Snapshot(#[from] gallery::CameraError),
+    Snapshot(#[from] TestError),
 }
 
 fn main() -> Result<(), GalleryError> {

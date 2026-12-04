@@ -22,6 +22,8 @@ taffy.workspace = true
 slotmap.workspace = true
 rustc-hash.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 zeno.workspace = true
 image.workspace = true
 swash = "0.2"
@@ -37,6 +39,7 @@ web-time.workspace = true
 
 [dev-dependencies]
 wgpu.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

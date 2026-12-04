@@ -62,6 +62,52 @@ impl Tree {
         Some(self.clipped_region(id, self.to_window(id, rect)).bounds)
     }
 
+    pub(crate) fn test_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .visible_preorder(self.root)
+            .flat_map(|id| {
+                let regions = self.elements[id]
+                    .kind
+                    .canvas()
+                    .into_iter()
+                    .flat_map(|canvas| &canvas.ops)
+                    .filter_map(|op| match op {
+                        PaintOp::Region { name, .. } => Some(name.clone()),
+                        PaintOp::Text(run) => run.run.name.clone(),
+                        _ => None,
+                    });
+                let own = self.test_id(id).map(Cow::into_owned);
+                own.into_iter().chain(regions)
+            })
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    pub(crate) fn texts(&self) -> Vec<String> {
+        self.visible_preorder(self.root)
+            .filter_map(|id| self.elements[id].kind.text())
+            .map(|text| text.content.clone())
+            .filter(|text| !text.trim().is_empty())
+            .collect()
+    }
+
+    pub(crate) fn blocker(&self, name: &str, index: usize, point: Point) -> Option<String> {
+        let (target, _) = self.named_rects(name).nth(index)?;
+        let path = self.hit_test(point);
+        if path.contains(&target) {
+            return None;
+        }
+        Some(match path.last() {
+            Some(hit) => self.describe(*hit),
+            None if self.paint_region(target).bounds.is_empty() => {
+                "nothing: it is clipped or outside the window".into()
+            }
+            None => "nothing: no element accepts the pointer there".into(),
+        })
+    }
+
     fn named_rects<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (ElementId, Rect)> + 'a {
         self.visible_preorder(self.root).flat_map(move |id| {
             let element = &self.elements[id];
@@ -208,7 +254,7 @@ impl Tree {
             .fold(rect, |rect, transform| transform.apply_rect(&rect))
     }
 
-    fn test_id(&self, id: ElementId) -> Option<Cow<'_, str>> {
+    pub(super) fn test_id(&self, id: ElementId) -> Option<Cow<'_, str>> {
         let own = self.elements[id].extras()?.test_id.as_deref()?;
         let mut parts: Vec<&str> =
             successors(self.elements[id].parent, |id| self.elements[*id].parent)
@@ -245,7 +291,7 @@ impl Tree {
         steps.flatten().collect()
     }
 
-    fn visible_preorder(&self, from: ElementId) -> impl Iterator<Item = ElementId> + '_ {
+    pub(super) fn visible_preorder(&self, from: ElementId) -> impl Iterator<Item = ElementId> + '_ {
         let mut pending = vec![from];
         from_fn(move || {
             while let Some(id) = pending.pop() {

@@ -1,6 +1,11 @@
 #[path = "testing/room_test.rs"]
 mod room;
+#[path = "testing/transcript_test.rs"]
+mod transcript;
+#[path = "testing/work_test.rs"]
+mod work;
 
+use image::load_from_memory;
 use rouge_core::testing::{
     BLUE, LINEAR, RED, TestError, TestResult, TestUi, TestUiBuilder, WHITE, assert_near,
 };
@@ -10,7 +15,9 @@ use rouge_core::{
 };
 use rouge_reactive::{Runtime, signal};
 use std::assert_matches;
+use std::fs::read;
 use std::path::PathBuf;
+use tempfile::tempdir;
 
 #[test]
 fn the_builder_sets_the_window_size_scale_and_clear_color() -> TestResult {
@@ -295,4 +302,92 @@ fn compositor_frames_counts_only_the_frames_the_compositor_wakes_for() -> TestRe
         "a slide draws at the refresh rate"
     );
     Ok(())
+}
+
+#[test]
+fn an_element_renders_alone_and_a_diff_names_the_elements_that_changed() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let mut ui = swatches();
+    let swatch = ui.render_of("second")?;
+    assert_eq!((swatch.width, swatch.height), (40, 40));
+    assert_near(swatch.pixel(20, 20), BLUE, "the second swatch at 2x");
+    let before = ui.render()?;
+    ui.click_on("second")?;
+    let diff = before.diff(&ui.render()?, 2);
+    assert_eq!(diff.regions, [Rect::new(40.0, 0.0, 40.0, 40.0)]);
+    assert_eq!(ui.elements_in(&diff), ["clickable#second"]);
+    Ok(())
+}
+
+#[test]
+fn shots_are_kept_as_png_files_named_by_the_test() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let dir = tempdir()?;
+    let mut ui = swatches();
+    let loose = ui.shot("loose")?;
+    assert_eq!(
+        (loose.path.clone(), loose.width, loose.height),
+        (None, 160, 80)
+    );
+    ui.shots_into(dir.path());
+    let whole = ui.shot("whole")?;
+    let part = ui.shot_of("part", "first")?;
+    assert_eq!(whole.digest, loose.digest);
+    assert_eq!(part.path, Some(dir.path().join("part.png")));
+    let saved = load_from_memory(&read(dir.path().join("part.png"))?)?.into_rgba8();
+    assert_eq!(saved.into_raw(), ui.render_of("first")?.pixels);
+    assert_eq!(
+        part.to_string(),
+        format!(
+            "{} 40x40 {:016x}",
+            dir.path().join("part.png").display(),
+            part.digest
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn a_film_lays_frames_of_an_animation_side_by_side() -> TestResult {
+    let _rt = Runtime::new().enter();
+    let x = signal(0.0);
+    let mut ui = TestUi::canvas(move || {
+        let moving = div().size(20.0).bg(Color::RED).translate_x(x);
+        div().size_full().child(moving.transition(LINEAR))
+    });
+    x.set(100.0);
+    let film = ui.film(3, 1.0)?;
+    assert_eq!((film.width, film.height), (3 * 200 + 2 * 2, 100));
+    let starts: Vec<u32> = (0..3)
+        .map(|frame| {
+            let left = frame * 202;
+            (left..left + 200)
+                .find(|x| film.pixel(*x, 10) == RED)
+                .map_or(0, |x| x - left)
+        })
+        .collect();
+    assert_eq!(starts, [0, 50, 100]);
+    let cropped = ui.film_of("missing", 2, 0.1);
+    assert_matches!(cropped, Err(TestError::NoTestId(_)));
+    Ok(())
+}
+
+fn swatches() -> TestUi {
+    TestUiBuilder::default()
+        .size(80.0, 40.0)
+        .scale(2.0)
+        .clear(Color::WHITE)
+        .build(|| {
+            let on = signal(false);
+            let second = div()
+                .size(20.0)
+                .bg(move || if on.get() { Color::GREEN } else { Color::BLUE })
+                .test_id("second")
+                .on_click(move |_| on.set(true));
+            div()
+                .size_full()
+                .flex()
+                .child(div().size(20.0).bg(Color::RED).test_id("first"))
+                .child(second)
+        })
 }

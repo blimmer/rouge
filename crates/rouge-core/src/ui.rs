@@ -6,9 +6,11 @@ use crate::event::{
     IntoChord, Key, KeyEvent, Modifiers, PinchEvent, PointerButton, PointerEvent, ScrollEvent,
     TouchPhase,
 };
+use crate::explain::{Explanation, PatchEvent};
 use crate::keymap::Keymap;
 use crate::motion::UiContext;
 use crate::occlusion::Occlusions;
+use crate::outline::Outline;
 use crate::presentation::{InputKind, Presentation, Presented, WidthClass};
 use crate::style::Dirty;
 use crate::text::TextSystem;
@@ -22,8 +24,8 @@ use crate::tree::{
 use crate::view::{BuildCx, Patch, Queue, View};
 use crate::window::{Appearance, EditAction, Menu, MenuItem, Sent, WindowCommand, WindowHandle};
 use rouge_reactive::{
-    ReadSignal, Scope, Signal, batch, expect_context, poll_tasks, provide_context, signal, stats,
-    untrack,
+    ReadSignal, Scope, Signal, batch, expect_context, poll_tasks, provide_context, run_once,
+    signal, start_trace, stats, take_stale_reads, take_trace, untrack,
 };
 use rouge_render::{Color, Edges, Point, Rect, Size};
 use rouge_theme::UiPalette;
@@ -93,6 +95,7 @@ pub fn modifiers() -> ReadSignal<Modifiers> {
 const DRAG_SLOP: f32 = 3.0;
 const DRAG_SCROLL_FRAME: f64 = 1.0 / 60.0;
 const TOUCH_SLOP: f32 = 8.0;
+const BUSY_SHOWN: usize = 4;
 const VELOCITY_WINDOW: f64 = 0.1;
 const MULTI_CLICK_SECONDS: f64 = 0.4;
 const MULTI_CLICK_SLOP: f32 = 4.0;
@@ -189,6 +192,8 @@ pub struct Ui {
     committed_timing: FrameTiming,
     frame_timing: FrameTiming,
     frame_observers: FrameObservers,
+    explained: Vec<PatchEvent>,
+    explaining: Option<FrameStats>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -279,7 +284,7 @@ impl Ui {
                     text: &mut text_system,
                     theme: Some((theme, None)),
                 };
-                root().build(&mut cx);
+                run_once(root).build(&mut cx);
                 (
                     size,
                     safe_area,
@@ -330,6 +335,8 @@ impl Ui {
             committed_timing: FrameTiming::default(),
             frame_timing: FrameTiming::default(),
             frame_observers,
+            explained: Vec::new(),
+            explaining: None,
         }
     }
 
@@ -415,8 +422,12 @@ impl Ui {
         loop {
             self.scope.run(|| {
                 batch(|| {
-                    while let Some(patch) = self.queue.pop() {
+                    while let Some((patch, origin)) = self.queue.pop() {
                         let theme = self.tree.theme().map(|theme| (theme, None));
+                        let traced = self.explaining.is_some().then(|| {
+                            self.tree.probe();
+                            (patch.target(), self.tree.stats.elements_created)
+                        });
                         patch.apply(&mut BuildCx {
                             parent: self.tree.content(),
                             tree: &mut self.tree,
@@ -425,6 +436,19 @@ impl Ui {
                             theme,
                         });
                         self.tree.stats.patches += 1;
+                        if let Some(((element, change), created)) = traced {
+                            let target = element.map_or_else(
+                                || "window".to_owned(),
+                                |element| self.tree.describe(element),
+                            );
+                            self.explained.push(PatchEvent {
+                                origin,
+                                target,
+                                change,
+                                created: self.tree.stats.elements_created - created,
+                                invalidated: self.tree.take_probe(),
+                            });
+                        }
                     }
                     self.tree.settle_focus();
                 });
@@ -697,6 +721,75 @@ impl Ui {
             text: self.text_system.stats(),
             reactive: stats(),
             ..self.tree.stats()
+        }
+    }
+
+    pub fn outline(&self) -> Outline {
+        self.tree.outline()
+    }
+
+    pub fn test_ids(&self) -> Vec<String> {
+        self.tree.test_ids()
+    }
+
+    pub fn texts(&self) -> Vec<String> {
+        self.tree.texts()
+    }
+
+    pub fn blocker(&self, name: &str, index: usize, position: Point) -> Option<String> {
+        self.tree.blocker(name, index, position)
+    }
+
+    pub fn busy(&self) -> Vec<String> {
+        let mut reasons = Vec::new();
+        if !self.queue.is_empty() {
+            reasons.push("patches are queued".to_owned());
+        }
+        match self.tree.dirty() {
+            Dirty::None => {}
+            Dirty::Composite => reasons.push("a layer changed".to_owned()),
+            Dirty::Paint => reasons.push("a paint is pending".to_owned()),
+            Dirty::Layout => reasons.push("a layout is pending".to_owned()),
+        }
+        if self.following {
+            reasons.push("a view follows a moving layer".to_owned());
+        }
+        let animating = self.tree.animating();
+        if !animating.is_empty() {
+            let shown: Vec<&str> = animating
+                .iter()
+                .take(BUSY_SHOWN)
+                .map(String::as_str)
+                .collect();
+            let more = animating.len().saturating_sub(BUSY_SHOWN);
+            let rest = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            reasons.push(format!("animating: {}{rest}", shown.join(", ")));
+        } else if self.tree.layers.is_animating() {
+            reasons.push("a motion value is animating".to_owned());
+        }
+        reasons
+    }
+
+    pub fn start_explaining(&mut self) {
+        self.explained.clear();
+        self.explaining = Some(self.stats());
+        self.queue.trace(true);
+        take_stale_reads();
+        start_trace();
+    }
+
+    pub fn take_explanation(&mut self) -> Explanation {
+        self.queue.trace(false);
+        let before = self.explaining.take().unwrap_or_else(|| self.stats());
+        Explanation {
+            reactive: take_trace(),
+            patches: take(&mut self.explained),
+            stale_reads: take_stale_reads(),
+            work: self.stats() - before,
         }
     }
 

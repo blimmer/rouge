@@ -1,8 +1,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use crate::common::TestResult;
-use serde_json::{Value, json, to_vec};
+use serde_json::{Value, from_str, json, to_vec};
 use std::fs::write;
+use std::path::PathBuf;
 use std::process::Command;
 use tempfile::tempdir;
 
@@ -57,5 +58,57 @@ fn reports_must_compare_the_same_work_before_scoring_it() -> TestResult {
         .ok_or("missing sample")?
         .remove("ms.cpu");
     assert!(check(&worse, &[])?.1.contains("ms.cpu"));
+    Ok(())
+}
+
+#[test]
+fn a_comparison_ends_in_one_verdict_line_and_can_be_read_as_json() -> TestResult {
+    let dir = tempdir()?;
+    let sample = json!({"frames":1,"ms.cpu":1.0,"ms.gpu_wait":0.3,"heap.allocations":2,"frame.layouts":1,"render.instance_bytes_uploaded":3,"memory.bytes":4});
+    let report =
+        |sample: &Value| json!({"schema":1,"environment":"test","passes":1,"cases":{"a":[sample]}});
+    let mut slower = sample.clone();
+    slower["ms.cpu"] = json!(1.5);
+    slower["frame.layouts"] = json!(2);
+    let (base, same, worse) = (
+        dir.path().join("base.json"),
+        dir.path().join("same.json"),
+        dir.path().join("worse.json"),
+    );
+    write(&base, to_vec(&report(&sample))?)?;
+    write(&same, to_vec(&report(&sample))?)?;
+    write(&worse, to_vec(&report(&slower))?)?;
+    let compare = |candidate: &PathBuf, flags: &[&str]| -> TestResult<String> {
+        let result = Command::new(env!("CARGO_BIN_EXE_rouge-bench"))
+            .arg("compare")
+            .arg(&base)
+            .arg(candidate)
+            .args(flags)
+            .output()?;
+        Ok(String::from_utf8(result.stdout)?)
+    };
+    let last = |output: String| output.lines().last().map(str::to_owned);
+    assert_eq!(
+        last(compare(&same, &[])?),
+        Some("verdict ok: 1 cases, 0 regressions, 0 changed".to_owned())
+    );
+    assert_eq!(
+        last(compare(&worse, &[])?),
+        Some("verdict WORSE: 1 cases, 1 regressions, 1 changed".to_owned())
+    );
+    let parsed: Value = from_str(&compare(&worse, &["--json"])?)?;
+    assert_eq!(parsed["worse"], json!(true));
+    assert_eq!(
+        (&parsed["regressions"], &parsed["changed"]),
+        (&json!(1), &json!(1))
+    );
+    let flagged: Vec<&Value> = parsed["findings"]
+        .as_array()
+        .ok_or("no findings")?
+        .iter()
+        .filter(|finding| !finding["verdict"].is_null())
+        .collect();
+    assert_eq!(flagged.len(), 2);
+    assert_eq!(flagged[0]["key"], json!("frame.layouts"));
     Ok(())
 }

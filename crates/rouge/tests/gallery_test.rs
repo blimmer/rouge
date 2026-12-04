@@ -4,7 +4,6 @@
 #[path = "../examples/shared/gallery/mod.rs"]
 mod gallery;
 
-use crate::shared::camera;
 use rouge::core::Rect;
 use rouge::core::access::{Action, Role};
 use rouge::core::testing::TestResult;
@@ -82,4 +81,29 @@ fn every_interactive_gallery_element_has_a_role_and_a_name() -> TestResult {
         .collect();
     assert!(unnamed.is_empty(), "without a role or a name: {unnamed:#?}");
     Ok(())
+}
+
+#[test]
+fn building_the_gallery_reads_no_signal_that_a_view_would_then_ignore() {
+    let _entered = Runtime::new().enter();
+    let mut ui = component_test()
+        .size(WINDOW.0, WINDOW.1)
+        .build(gallery::gallery);
+    ui.run(1.0);
+    let stale: Vec<String> = ui.stale_reads().iter().map(ToString::to_string).collect();
+    assert!(stale.is_empty(), "stale reads: {stale:#?}");
+}
+
+#[test]
+fn the_visible_gallery_outline_stays_small_enough_to_read_in_one_go() {
+    let _entered = Runtime::new().enter();
+    let mut ui = component_test()
+        .size(WINDOW.0, 800.0)
+        .build(gallery::gallery);
+    ui.run(1.0);
+    let outline = ui.outline();
+    let near = outline.visible().depth(3).to_string();
+    assert!(near.lines().count() < 60, "{near}");
+    assert!(near.contains("switch#grid \"Grid\""), "{near}");
+    assert!(outline.interactive().nodes.len() > 20);
 }

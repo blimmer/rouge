@@ -9,8 +9,6 @@ mod stage;
 mod streaming;
 mod touch;
 
-#[cfg(not(target_arch = "wasm32"))]
-use super::camera;
 use rouge::core::{
     AnyView, Appearance, Div, Rgba, Role, Styled, Theme, UiPalette, View, appearance, component,
     div, presentation, scroll, text, view,
@@ -22,7 +20,7 @@ use rouge::widgets::{
     scroll_view, segment, segmented_control, toggle,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use {camera::CameraError, snapshot::snapshot};
+pub(crate) use snapshot::snapshot;
 
 pub(crate) fn gallery() -> impl View {
     let size = InterfaceSize::install(16.0);

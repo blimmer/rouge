@@ -7,6 +7,7 @@ use rouge_core::{
     AnyView, Appearance, Clipboard, CompositorActor, CompositorEvent, InputKind, Mailbox, Menu,
     Message, Ui, Wake, WindowCommand, WindowConfig, WindowId,
 };
+use rouge_reactive::take_stale_reads;
 use rouge_render::{Gpu, Point, Size, Surfaces, Target, Warmup};
 use std::borrow::Cow;
 use std::mem::take;
@@ -267,6 +268,16 @@ impl Driver {
             profile.before_update(&mut self.ui, center);
         }
         self.ui.update();
+        if cfg!(debug_assertions) {
+            for at in take_stale_reads() {
+                warn(&format!(
+                    "a signal was read at {}:{} while a view was built, so that view will not \
+                     update; read it inside a closure or use get_untracked",
+                    at.file(),
+                    at.line()
+                ));
+            }
+        }
         let commit = self.ui.commit();
         let resized = take(&mut self.unsent);
         if resized

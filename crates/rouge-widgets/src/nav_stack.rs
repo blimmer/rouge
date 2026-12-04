@@ -6,7 +6,7 @@ use rouge_core::{
     MotionProp, Pose, Rect, Role, Styled, Timing, View, component, div, each, motion, route, view,
     window_handle, window_size,
 };
-use rouge_reactive::{Callback, Memo, Signal, memo, on_cleanup, signal};
+use rouge_reactive::{Callback, Memo, Signal, memo, on_cleanup, signal, untrack};
 use std::rc::Rc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -123,6 +123,7 @@ struct Deck {
 }
 
 impl Deck {
+    #[track_caller]
     fn depth(self, path: &str) -> usize {
         self.stack
             .with(|stack| stack.iter().position(|entry| entry.path == path))
@@ -156,7 +157,7 @@ impl Deck {
         let (path, window) = (Rc::<str>::from(entry.path.as_str()), window_size());
         let width = move || window.get_untracked().width;
         let (x, bounds, armed) = (motion(0.0), signal(Rect::ZERO), signal(false));
-        let pushed = self.depth(&path) > 0;
+        let pushed = untrack(|| self.depth(&path)) > 0;
         if pushed && self.settled.get_untracked() {
             x.set(width());
             x.animate_to(0.0, Pace::Gesture);

@@ -1,6 +1,7 @@
 use crate::handle::Handle;
 use crate::runtime::{Compute, with_rt};
 use std::cell::RefCell;
+use std::panic::Location;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -15,8 +16,9 @@ pub fn effect(f: impl FnMut() + 'static) -> Effect {
         (f.borrow_mut())();
         true
     });
+    let at = Location::caller();
     let handle = Handle::new(with_rt(|rt| {
-        rt.create_node(rt.current_owner(), None, Some(compute))
+        rt.create_node(rt.current_owner(), None, Some(compute), at)
     }));
     with_rt(|rt| rt.update_if_necessary(handle.id));
     Effect { handle }

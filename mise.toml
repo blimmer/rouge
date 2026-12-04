@@ -165,6 +165,11 @@ arg "[example]" default="component_gallery"
 '''
 run = 'scripts/resize-proof "$usage_mode" "$usage_seconds" "$usage_example"'
 
+[tasks.verify]
+description = "Run every gate (or the named ones), one line each, showing output only for gates that fail"
+raw_args = true
+run = "scripts/verify"
+
 [tasks.check]
 description = "Type-check every crate and target"
 run = "cargo check --workspace --all-targets --all-features"

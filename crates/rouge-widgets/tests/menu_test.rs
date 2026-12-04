@@ -1,4 +1,4 @@
-use crate::common::{builder, handheld_test, viewport};
+use crate::common::{builder, click_over, handheld_test, viewport};
 use rouge_core::access::{Action, Role};
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{
@@ -269,7 +269,7 @@ fn menu_flips_and_clamps_at_window_edges_and_activates_by_keyboard() -> TestResu
     ui.run(0.2);
     ui.press("enter");
     ui.run(0.2);
-    ui.click_on("outside")?;
+    click_over(&mut ui, "outside")?;
     ui.run(0.2);
     assert!(ui.bounds_of("menu-item-Edit").is_none());
     Ok(())

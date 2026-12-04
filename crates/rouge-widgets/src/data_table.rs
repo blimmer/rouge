@@ -38,6 +38,7 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> TableRows<U> for KeyedList<T, U
         (*self).into()
     }
 
+    #[track_caller]
     fn key(&self, index: usize) -> Option<T> {
         self.order().with(|keys| keys.get(index).cloned())
     }
@@ -239,11 +240,13 @@ impl<T: 'static, U: TableRows<T>> View for DataTable<T, U> {
                      row_height=ROW_HEIGHT let:index>
                     {
                         let key = untrack(|| rows.key(index));
-                        let cells = rows.with(index, |row| {
-                            columns
-                                .iter()
-                                .map(|column| column.sized(view! { <div>{(column.cell)(row)}</div> }))
-                                .collect::<Vec<_>>()
+                        let cells = untrack(|| {
+                            rows.with(index, |row| {
+                                columns
+                                    .iter()
+                                    .map(|column| column.sized(view! { <div>{(column.cell)(row)}</div> }))
+                                    .collect::<Vec<_>>()
+                            })
                         });
                         let (chosen, picked, opened) = (key.clone(), key.clone(), key);
                         let marked = chosen.clone();

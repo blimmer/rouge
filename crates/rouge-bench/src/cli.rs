@@ -37,6 +37,8 @@ enum Task {
         base: PathBuf,
         candidate: PathBuf,
         cases: Vec<String>,
+        #[arg(long)]
+        json: bool,
     },
     Sample {
         case: String,
@@ -110,9 +112,10 @@ pub(crate) fn main() -> Result<ExitCode, BenchError> {
             base,
             candidate,
             cases,
+            json,
         } => {
             let base: Report = from_slice(&read(base)?)?;
-            if base.compare(&from_slice(&read(candidate)?)?, &cases)? {
+            if base.compare(&from_slice(&read(candidate)?)?, &cases, json)? {
                 return Ok(ExitCode::FAILURE);
             }
         }

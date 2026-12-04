@@ -11,7 +11,7 @@ use rouge_core::{
     virtual_list,
 };
 use rouge_markdown::MarkdownStream;
-use rouge_reactive::{Callback, KeyedList, ReadSignal, Signal, memo, signal};
+use rouge_reactive::{Callback, KeyedList, ReadSignal, Signal, memo, signal, untrack};
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -74,7 +74,7 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Transcript<T, U> {
                 {
                     let message = keys
                         .with_untracked(|keys| keys.get(index).cloned())
-                        .and_then(|key| messages.with(&key, |message| read(message)));
+                        .and_then(|key| untrack(|| messages.with(&key, |message| read(message))));
                     let bubble = match message {
                         Some(Message::User(said)) => view! {
                             <div flex justify_end>

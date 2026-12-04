@@ -2,10 +2,9 @@
 mod shared;
 
 use rouge::AppError;
-use rouge::core::testing::{TestError, TestUiBuilder};
+use rouge::core::testing::{TestError, TestUi, TestUiBuilder};
 use rouge::prelude::*;
 use rouge::render::GpuError;
-use shared::camera::{Camera, CameraError};
 use shared::counter_view::counter;
 use shared::diff::{Patch, SAMPLE, diff_view};
 use shared::effects_view::{Ripple, effects_demo};
@@ -29,8 +28,6 @@ enum DemoError {
     #[error(transparent)]
     Gpu(#[from] GpuError),
     #[error(transparent)]
-    Camera(#[from] CameraError),
-    #[error(transparent)]
     Test(#[from] TestError),
 }
 
@@ -38,7 +35,7 @@ struct Demo {
     name: &'static str,
     size: (f32, f32),
     root: fn(Option<&str>) -> AnyView,
-    shots: fn(&mut Camera) -> Result<(), DemoError>,
+    shots: fn(&mut TestUi) -> Result<(), DemoError>,
 }
 
 const DEMOS: [Demo; 6] = [
@@ -107,101 +104,98 @@ fn main() -> Result<(), DemoError> {
 fn snapshot(dir: &str) -> Result<(), DemoError> {
     let _entered = Runtime::new().enter();
     for demo in &DEMOS {
-        let ui = TestUiBuilder::default()
+        let mut ui = TestUiBuilder::default()
             .size(demo.size.0, demo.size.1)
             .scale(SCALE)
             .clear(DARK)
             .build(|| (demo.root)(None));
-        (demo.shots)(&mut Camera { ui, dir })?;
+        ui.shots_into(dir);
+        (demo.shots)(&mut ui)?;
     }
     Ok(())
 }
 
-impl Camera<'_> {
-    fn click(&mut self, x: f32, y: f32) {
-        self.ui.click(Point::new(x, y));
-    }
+fn save(ui: &mut TestUi, name: &str) -> Result<(), DemoError> {
+    println!("wrote {}", ui.shot(name)?);
+    Ok(())
 }
 
-fn counter_shots(camera: &mut Camera) -> Result<(), DemoError> {
-    camera.save("counter-0")?;
+fn counter_shots(ui: &mut TestUi) -> Result<(), DemoError> {
+    save(ui, "counter-0")?;
     for _ in 0..6 {
-        camera.click(346.0, 266.0);
+        ui.click(Point::new(346.0, 266.0));
     }
-    camera.ui.run(0.1);
-    Ok(camera.save("counter-6")?)
+    ui.run(0.1);
+    save(ui, "counter-6")
 }
 
-fn glass_shots(camera: &mut Camera) -> Result<(), DemoError> {
-    camera.save("glass-rest")?;
-    camera.click(300.0, 120.0);
-    camera.ui.run(0.1);
-    Ok(camera.save("glass-springing")?)
+fn glass_shots(ui: &mut TestUi) -> Result<(), DemoError> {
+    save(ui, "glass-rest")?;
+    ui.click(Point::new(300.0, 120.0));
+    ui.run(0.1);
+    save(ui, "glass-springing")
 }
 
-fn effects_shots(camera: &mut Camera) -> Result<(), DemoError> {
-    camera.save("effects-off")?;
-    camera.click(80.0, 200.0);
-    camera.ui.pointer_moved(Point::new(300.0, 170.0));
-    camera.ui.pointer_down(PointerButton::Primary);
+fn effects_shots(ui: &mut TestUi) -> Result<(), DemoError> {
+    save(ui, "effects-off")?;
+    ui.click(Point::new(80.0, 200.0));
+    ui.pointer_moved(Point::new(300.0, 170.0));
+    ui.pointer_down(PointerButton::Primary);
     for step in 1..=10u8 {
         let travel = f32::from(step) * 6.0;
-        camera
-            .ui
-            .pointer_moved(Point::new(300.0 + travel * 2.0, 170.0 - travel));
-        camera.ui.advance(0.05);
+        ui.pointer_moved(Point::new(300.0 + travel * 2.0, 170.0 - travel));
+        ui.advance(0.05);
     }
-    camera.ui.pointer_up(PointerButton::Primary);
-    Ok(camera.save("effects-on")?)
+    ui.pointer_up(PointerButton::Primary);
+    save(ui, "effects-on")
 }
 
-fn motion_shots(camera: &mut Camera) -> Result<(), DemoError> {
-    camera.shot("motion-rest")?;
-    camera.ui.pointer_moved(Point::new(200.0, 300.0));
-    camera.ui.scroll(Point::new(0.0, -1_400_000.0));
-    camera.click(500.0, 64.0);
-    camera.click(600.0, 280.0);
-    camera.click(600.0, 180.0);
-    camera.ui.run(0.1);
-    Ok(camera.save("motion-moving")?)
+fn motion_shots(ui: &mut TestUi) -> Result<(), DemoError> {
+    ui.run(1.0);
+    save(ui, "motion-rest")?;
+    ui.pointer_moved(Point::new(200.0, 300.0));
+    ui.scroll(Point::new(0.0, -1_400_000.0));
+    ui.click(Point::new(500.0, 64.0));
+    ui.click(Point::new(600.0, 280.0));
+    ui.click(Point::new(600.0, 180.0));
+    ui.run(0.1);
+    save(ui, "motion-moving")
 }
 
-fn diff_shots(camera: &mut Camera) -> Result<(), DemoError> {
-    camera.save("diff-unified")?;
-    camera.ui.pointer_moved(Point::new(700.0, 400.0));
-    camera.ui.scroll(Point::new(0.0, -2610.0));
-    camera.ui.run(0.1);
-    camera.save("diff-scrolled")?;
-    camera.ui.click_on("diff-split")?;
-    camera.ui.run(0.5);
-    camera.save("diff-split")?;
-    camera.ui.click_on("diff-file-0")?;
-    camera.ui.click_on("diff-line-Split(0, 1)-New")?;
-    camera.ui.run(0.15);
-    camera.save("diff-selected")?;
-    camera.ui.click_on("diff-line-Split(0, 1)-New-comment")?;
-    camera
-        .ui
-        .type_text("Keep the shared key bindings in the public prelude.");
-    camera.ui.run(0.1);
-    Ok(camera.save("diff-comment")?)
+fn diff_shots(ui: &mut TestUi) -> Result<(), DemoError> {
+    save(ui, "diff-unified")?;
+    ui.pointer_moved(Point::new(700.0, 400.0));
+    ui.scroll(Point::new(0.0, -2610.0));
+    ui.run(0.1);
+    save(ui, "diff-scrolled")?;
+    ui.click_on("diff-split")?;
+    ui.run(0.5);
+    save(ui, "diff-split")?;
+    ui.click_on("diff-file-0")?;
+    ui.click_on("diff-line-Split(0, 1)-New")?;
+    ui.run(0.15);
+    save(ui, "diff-selected")?;
+    ui.click_on("diff-line-Split(0, 1)-New-comment")?;
+    ui.type_text("Keep the shared key bindings in the public prelude.");
+    ui.run(0.1);
+    save(ui, "diff-comment")
 }
 
-fn settings_shots(camera: &mut Camera) -> Result<(), DemoError> {
-    camera.ui.run(0.5);
-    camera.click(400.0, 100.0);
-    camera.ui.key_down(KeyEvent::typed("!"));
-    camera.ui.run(0.5);
-    camera.save("settings-general")?;
+fn settings_shots(ui: &mut TestUi) -> Result<(), DemoError> {
+    ui.run(0.5);
+    ui.click(Point::new(400.0, 100.0));
+    ui.key_down(KeyEvent::typed("!"));
+    ui.run(0.5);
+    save(ui, "settings-general")?;
     for (name, tab, target) in [
         ("settings-dark", 120.0, (509.0, 107.0)),
         ("settings-modal", 200.0, (493.0, 150.0)),
     ] {
-        camera.click(tab, 18.0);
-        camera.ui.run(0.5);
-        camera.click(target.0, target.1);
-        camera.ui.run(0.5);
-        camera.save(name)?;
+        ui.click(Point::new(tab, 18.0));
+        ui.run(0.5);
+        ui.click(Point::new(target.0, target.1));
+        ui.run(0.5);
+        save(ui, name)?;
     }
     Ok(())
 }

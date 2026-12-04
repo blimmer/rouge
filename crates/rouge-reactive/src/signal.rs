@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::mem::replace;
 use std::ops::Deref;
+use std::panic::Location;
 use std::rc::Rc;
 
 pub struct ReadSignal<T> {
@@ -76,8 +77,9 @@ impl<T> Debug for Signal<T> {
 #[track_caller]
 pub fn signal<T: 'static>(value: T) -> Signal<T> {
     let value: Value = Rc::new(RefCell::new(Some(value)));
+    let at = Location::caller();
     Signal(ReadSignal::new(with_rt(|rt| {
-        rt.create_node(rt.current_owner(), Some(value), None)
+        rt.create_node(rt.current_owner(), Some(value), None, at)
     })))
 }
 
@@ -124,6 +126,7 @@ impl<T: 'static> ReadSignal<T> {
         self.read(false, f)
     }
 
+    #[track_caller]
     pub fn try_get(&self) -> Option<T>
     where
         T: Clone,

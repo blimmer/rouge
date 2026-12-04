@@ -3,7 +3,9 @@ use crate::prop::markers;
 use crate::tree::{FragmentId, Node, Presence};
 use crate::view::{AnyView, BuildCx, Queue, View};
 use rouge_macros::component;
-use rouge_reactive::{ReadSignal, Scope, Signal, effect, memo, on_cleanup, signal, untrack};
+use rouge_reactive::{
+    ReadSignal, Scope, Signal, effect, memo, on_cleanup, run_once, signal, untrack,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::hash::Hash;
@@ -28,7 +30,7 @@ where
     let on = memo(on);
     dynamic(move || {
         let value = on.get();
-        untrack(|| children(value))
+        untrack(|| run_once(|| children(value)))
     })
 }
 
@@ -75,7 +77,7 @@ impl View for Overlay {
     fn build(self, cx: &mut BuildCx<'_>) {
         let root = cx.tree.overlay_root();
         let fragment = cx.tree.fragment(Node::Element(root));
-        cx.within(Node::Fragment(fragment), |cx| (self.0)().build(cx));
+        cx.within(Node::Fragment(fragment), |cx| run_once(self.0).build(cx));
         remove_on_cleanup(cx.queue, fragment, Presence::default());
     }
 }
@@ -132,7 +134,7 @@ impl View for Show {
             } else {
                 otherwise.as_ref()
             };
-            view.map(untrack)
+            view.map(|view| untrack(|| run_once(view)))
         };
         Dynamic(Box::new(branch), presence).build(cx);
     }
@@ -265,7 +267,7 @@ where
                             let row = cx.tree.detached_fragment();
                             let item = scope.run(|| {
                                 let item = signal(item.clone());
-                                let view = view(item.read_only());
+                                let view = run_once(|| view(item.read_only()));
                                 cx.within(Node::Fragment(row), |cx| view.build(cx));
                                 item
                             });

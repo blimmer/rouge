@@ -17,8 +17,10 @@ mod control_test;
 mod design_test;
 mod editable_test;
 mod event_test;
+mod explain_test;
 mod focus_test;
 mod image_test;
+mod inspect_test;
 mod keymap_test;
 mod length_test;
 #[path = "macros/component_test.rs"]
@@ -26,6 +28,7 @@ mod macros_component_test;
 #[path = "macros/view_test.rs"]
 mod macros_view_test;
 mod motion_test;
+mod outline_test;
 mod path_test;
 mod prop_test;
 mod scroll_test;

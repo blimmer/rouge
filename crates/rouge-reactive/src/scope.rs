@@ -1,6 +1,7 @@
 use crate::handle::Handle;
 use crate::runtime::{Graph, NodeId, with_rt};
 use std::any::{TypeId, type_name};
+use std::panic::Location;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -33,8 +34,9 @@ impl Scope {
 
     #[track_caller]
     fn create(owner: Option<NodeId>) -> Scope {
+        let at = Location::caller();
         Scope {
-            handle: Handle::new(with_rt(|rt| rt.create_node(owner, None, None))),
+            handle: Handle::new(with_rt(|rt| rt.create_node(owner, None, None, at))),
         }
     }
 
@@ -79,7 +81,7 @@ pub fn on_cleanup(f: impl FnOnce() + 'static) {
 }
 
 pub fn untrack<T>(f: impl FnOnce() -> T) -> T {
-    with_rt(|rt| rt.with_owner(rt.current_owner(), f))
+    with_rt(|rt| rt.untracked(f))
 }
 
 pub fn batch<T>(f: impl FnOnce() -> T) -> T {

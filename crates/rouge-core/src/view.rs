@@ -21,7 +21,9 @@ use crate::tree::{
 use crate::window::Sent;
 use rouge_editor::BlockId;
 use rouge_macros::component;
-use rouge_reactive::{ReadSignal, Scope, Signal, effect, provide_context, run_in, use_context};
+use rouge_reactive::{
+    ReadSignal, Scope, Signal, effect, observer, provide_context, run_in, use_context,
+};
 use rouge_render::{BlendMode, EffectInstance, ImageData, Mask, Point, Rect, Size};
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -96,7 +98,43 @@ pub(crate) enum Patch {
     Motion(MotionId, MotionOp),
 }
 
+impl Op {
+    fn name(&self) -> &'static str {
+        match self {
+            Op::Style(_) => "style",
+            Op::Variant(..) => "variant style",
+            Op::Text(_) => "text style",
+            Op::Content(_) => "content",
+            Op::Cursor(_) => "cursor",
+            Op::State(..) => "state",
+            Op::Condition(..) => "condition",
+            Op::LayerProp(..) => "layer property",
+            Op::Effect(..) => "layer effect",
+            Op::ScrollLink(..) => "scroll link",
+            Op::ScrollTo(..) => "scroll position",
+            Op::LayoutTransition(_) => "layout transition",
+            Op::Access(_) => "accessibility",
+            Op::TestId(_) => "test id",
+            Op::Rebind(_) => "edit binding",
+        }
+    }
+}
+
 impl Patch {
+    pub(crate) fn target(&self) -> (Option<ElementId>, &'static str) {
+        match self {
+            Patch::Build(_) => (None, "built views"),
+            Patch::Element(id, op) => (Some(*id), op.name()),
+            Patch::Image(id, _) => (Some(*id), "image"),
+            Patch::Canvas(id, _) => (Some(*id), "canvas"),
+            Patch::Edit(id, _) => (Some(*id), "edit"),
+            Patch::Paste(id, ..) => (Some(*id), "paste"),
+            Patch::Autofocus(id) => (Some(*id), "autofocus"),
+            Patch::Focus(..) => (None, "focus"),
+            Patch::Motion(..) => (None, "motion"),
+        }
+    }
+
     pub(crate) fn apply(self, cx: &mut BuildCx<'_>) {
         match self {
             Patch::Build(build) => build(cx),
@@ -114,7 +152,8 @@ impl Patch {
 
 #[derive(Default)]
 struct Pending {
-    patches: VecDeque<Patch>,
+    patches: VecDeque<(Patch, Option<u64>)>,
+    traced: bool,
     sent: Vec<Sent>,
 }
 
@@ -123,14 +162,20 @@ pub(crate) struct Queue(Rc<RefCell<Pending>>);
 
 impl Queue {
     pub(crate) fn push(&self, patch: Patch) {
-        self.0.borrow_mut().patches.push_back(patch);
+        let mut pending = self.0.borrow_mut();
+        let origin = pending.traced.then(observer).flatten();
+        pending.patches.push_back((patch, origin));
+    }
+
+    pub(crate) fn trace(&self, on: bool) {
+        self.0.borrow_mut().traced = on;
     }
 
     pub(crate) fn build(&self, build: impl FnOnce(&mut BuildCx<'_>) + 'static) {
         self.push(Patch::Build(Box::new(build)));
     }
 
-    pub(crate) fn pop(&self) -> Option<Patch> {
+    pub(crate) fn pop(&self) -> Option<(Patch, Option<u64>)> {
         self.0.borrow_mut().patches.pop_front()
     }
 

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Runs every gate, prints one line per gate, and shows output only for the gates that fail.
+tasks=("$@")
+if [[ ${#tasks[@]} -eq 0 ]]; then
+    tasks=(fmt-check lint test doc-check framer-check)
+fi
+
+logs=target/verify
+mkdir -p "$logs"
+failed=()
+for task in "${tasks[@]}"; do
+    log="$logs/${task//[:\/]/-}.log"
+    started=$SECONDS
+    if mise run "$task" >"$log" 2>&1; then
+        printf 'ok    %s (%ss)\n' "$task" "$((SECONDS - started))"
+    else
+        printf 'FAIL  %s (%ss), full log in %s\n' "$task" "$((SECONDS - started))" "$log"
+        grep -v 'XDG_RUNTIME_DIR' "$log" | tail -n "${ROUGE_VERIFY_LINES:-60}"
+        failed+=("$task")
+    fi
+done
+
+if [[ ${#failed[@]} -gt 0 ]]; then
+    printf 'verify FAILED: %s\n' "${failed[*]}"
+    exit 1
+fi
+printf 'verify ok: %s\n' "${tasks[*]}"

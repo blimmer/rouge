@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use rouge_core::testing::TestUiBuilder;
+use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{Color, Div, InputKind, Styled, div};
 use rouge_widgets::testing::component_test;
 
@@ -16,6 +16,13 @@ pub(crate) fn handheld_test() -> TestUiBuilder {
 
 pub(crate) fn viewport() -> Div {
     div().test_id("viewport").size_full()
+}
+
+pub(crate) fn click_over(ui: &mut TestUi, name: &str) -> TestResult {
+    ui.wait_for_idle()?;
+    let over = ui.center_of(name)?;
+    ui.click_at(over.x, over.y);
+    Ok(())
 }
 
 pub(crate) fn line_widths(pixels: impl IntoIterator<Item = [u8; 4]>, color: [u8; 4]) -> Vec<usize> {

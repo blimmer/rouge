@@ -1,11 +1,14 @@
 #![allow(dead_code)]
 
-use rouge_core::testing::LINEAR;
+use rouge_core::access::Role;
+use rouge_core::testing::{LINEAR, TestUi, TestUiBuilder};
 use rouge_core::{
     Animation, Color, Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Frame,
     LayerId, LayerProp, Layers, Message, MotionId, Nested, Point, Pose, Quad, Rect, ShaderEffect,
     Size, SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig, WindowId,
 };
+use rouge_core::{Styled, div, show, text};
+use rouge_reactive::signal;
 use rouge_render::headless::{Image, headless_gpu};
 use rouge_render::testing::RecordingPresenter;
 use rouge_render::{
@@ -372,4 +375,29 @@ pub(crate) fn settled(animation: &mut Animation) -> Option<bool> {
         Poll::Ready(completed) => Some(completed),
         Poll::Pending => None,
     }
+}
+
+pub(crate) fn counter() -> TestUi {
+    TestUiBuilder::default().size(200.0, 100.0).build(|| {
+        let count = signal(0);
+        let add = div()
+            .role(Role::Button)
+            .h(30.0)
+            .test_id("add")
+            .on_click(move |_| count.update(|count| *count += 1))
+            .child(text("+ 1").h(20.0));
+        let lots = || text("That is a lot.").h(20.0).test_id("lots");
+        div()
+            .size_full()
+            .flex()
+            .col()
+            .test_id("page")
+            .child(
+                text(move || format!("Count: {}", count.get()))
+                    .h(20.0)
+                    .test_id("count"),
+            )
+            .child(add)
+            .child(show(move || count.get() >= 2, lots))
+    })
 }

@@ -19,6 +19,7 @@ mod task;
 pub mod testing;
 #[cfg_attr(target_arch = "wasm32", path = "timer_web.rs")]
 mod timer;
+mod trace;
 mod watch;
 
 pub use action::{Action, action};
@@ -42,4 +43,7 @@ pub use task::{Task, TaskError, poll_tasks, spawn};
 #[cfg(feature = "tokio-rt")]
 pub use task::{set_tokio, spawn_tokio};
 pub use timer::{Sleep, sleep};
+pub use trace::{
+    TraceEvent, TraceKind, observer, run_once, start_trace, take_stale_reads, take_trace,
+};
 pub use watch::watch;

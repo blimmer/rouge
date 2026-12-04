@@ -1,7 +1,9 @@
 use rouge_bench::bench::Metrics;
 use rouge_bench::error::BenchError;
 use serde::{Deserialize, Serialize};
+use serde_json::to_string;
 use std::collections::BTreeMap;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 pub(crate) const SCHEMA: u32 = 1;
 pub(crate) const CPU: &str = "ms.cpu";
@@ -57,7 +59,12 @@ impl Report {
         Ok(())
     }
 
-    pub(crate) fn compare(&self, other: &Self, requested: &[String]) -> Result<bool, BenchError> {
+    pub(crate) fn compare(
+        &self,
+        other: &Self,
+        requested: &[String],
+        json: bool,
+    ) -> Result<bool, BenchError> {
         if self.schema != SCHEMA
             || other.schema != SCHEMA
             || self.environment != other.environment
@@ -79,7 +86,7 @@ impl Report {
         } else {
             requested
         };
-        let mut worse = false;
+        let mut findings = Vec::new();
         for case in cases {
             let (frames, spread) = self.values(case, "frames")?;
             if frames == 0.0
@@ -91,7 +98,6 @@ impl Report {
                     "{case}: measured frame counts must be equal positive integers"
                 )));
             }
-            println!("{case} ({frames} frames)");
             let sample = self.cases.get(case).and_then(|samples| samples.first());
             for key in sample.into_iter().flat_map(Metrics::keys) {
                 let (old, a) = self.values(case, key)?;
@@ -112,15 +118,80 @@ impl Report {
                         .filter(|tolerance| (new - old).abs() > beyond(*tolerance))
                         .map(|_| "CHANGED")
                 };
-                worse |= verdict.is_some();
                 if verdict.is_some() || PRIMARY.contains(&key.as_str()) {
-                    println!(
-                        "  {key:<32} {old:>12.3} -> {new:>12.3} {}",
-                        verdict.unwrap_or_default()
-                    );
+                    findings.push(Finding {
+                        case: case.clone(),
+                        frames,
+                        key: key.clone(),
+                        old,
+                        new,
+                        verdict,
+                    });
                 }
             }
         }
-        Ok(worse)
+        let count = |verdict: &str| {
+            let flagged = |finding: &&Finding| finding.verdict == Some(verdict);
+            findings.iter().filter(flagged).count()
+        };
+        let comparison = Comparison {
+            cases: cases.len(),
+            changed: count("CHANGED"),
+            regressions: count("REGRESSION"),
+            worse: findings.iter().any(|finding| finding.verdict.is_some()),
+            findings,
+        };
+        if json {
+            println!("{}", to_string(&comparison)?);
+        } else {
+            print!("{comparison}");
+        }
+        Ok(comparison.worse)
+    }
+}
+
+#[derive(Serialize)]
+struct Finding {
+    case: String,
+    #[serde(skip)]
+    frames: f64,
+    key: String,
+    new: f64,
+    old: f64,
+    verdict: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Comparison {
+    cases: usize,
+    changed: usize,
+    findings: Vec<Finding>,
+    regressions: usize,
+    worse: bool,
+}
+
+impl Display for Comparison {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let mut case = None;
+        for finding in &self.findings {
+            if case != Some(&finding.case) {
+                case = Some(&finding.case);
+                writeln!(f, "{} ({} frames)", finding.case, finding.frames)?;
+            }
+            writeln!(
+                f,
+                "  {:<32} {:>12.3} -> {:>12.3} {}",
+                finding.key,
+                finding.old,
+                finding.new,
+                finding.verdict.unwrap_or_default()
+            )?;
+        }
+        let state = if self.worse { "WORSE" } else { "ok" };
+        writeln!(
+            f,
+            "verdict {state}: {} cases, {} regressions, {} changed",
+            self.cases, self.regressions, self.changed
+        )
     }
 }

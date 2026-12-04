@@ -1,6 +1,7 @@
 use crate::runtime::{Compute, Value, with_rt};
 use crate::signal::ReadSignal;
 use std::cell::RefCell;
+use std::panic::Location;
 use std::rc::Rc;
 
 pub type Memo<T> = ReadSignal<T>;
@@ -20,8 +21,9 @@ pub fn memo<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Memo<T> {
         })
     };
     let value: Value = slot;
+    let at = Location::caller();
     ReadSignal::new(with_rt(|rt| {
-        rt.create_node(rt.current_owner(), Some(value), Some(compute))
+        rt.create_node(rt.current_owner(), Some(value), Some(compute), at)
     }))
 }
 

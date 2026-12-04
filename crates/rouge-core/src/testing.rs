@@ -1,55 +1,50 @@
 use crate::access::{Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId};
 use crate::animation::{Ease, Tween};
 use crate::compositor::{CompositorActor, Message, WindowConfig, WindowId};
-use crate::event::{FileDropPhase, KeyEvent, PointerButton, TouchPhase};
+use crate::event::{FileDropPhase, PointerButton, TouchPhase};
+use crate::explain::Explanation;
+use crate::inspect::{
+    CLICK_PAUSE, DRAG_STEPS, Gesture, Missing, Session, Stage, Step, Target as On, drag_pointer,
+    locate, perform, press_chords, settle_pointer, steps,
+};
+use crate::outline::{Outline, OutlineNode};
 use crate::presentation::InputKind;
 use crate::theme::{Palette, Theme};
+use crate::tree::FrameStats;
 use crate::ui::{Ui, Wake};
 use crate::view::View;
 use crate::window::{Appearance, Menu, WindowCommand};
 use accesskit_consumer::{NodeRef, Tree as AccessTree, TreeChangeHandler, common_filter};
-use rouge_render::headless::{Image, headless_gpu};
+use rouge_reactive::take_stale_reads;
+use rouge_render::headless::{Image, ImageDiff, headless_gpu};
 use rouge_render::{
-    Color, Command, GpuError, Point, Rect, RenderMemory, RenderStats, Size, Surfaces, Target,
-    Warmup,
+    Color, Command, Point, Rect, RenderMemory, RenderStats, Size, Surfaces, Target, Warmup,
 };
 use rouge_theme::UiPalette;
 use std::borrow::Cow;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::fs::{create_dir_all, write};
 use std::iter::from_fn;
 use std::mem::take;
 use std::ops::{Deref, DerefMut};
+use std::panic::Location;
 use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::Duration;
-use thiserror::Error;
 
 mod room;
+mod transcript;
+mod work;
+
+pub use crate::inspect::InspectError as TestError;
 
 pub use room::{Member, Room, RoomBuilder};
 pub use rouge_reactive::testing::{TestResult, counter, recorder};
 pub use rouge_render::headless::assert_near;
+pub use transcript::{Entry, Transcript};
+pub use work::{Work, WorkError};
 
 pub const LINEAR: Tween = Tween::new(1.0).ease(Ease::Linear);
-
-#[derive(Debug, Error)]
-pub enum TestError {
-    #[error("no element at ({x}, {y})")]
-    NoElement { x: f32, y: f32 },
-    #[error("no element with test id {0:?}")]
-    NoTestId(String),
-    #[error("no text containing {0:?}")]
-    NoText(String),
-    #[error("no accessible {role:?} named {name:?}")]
-    NoAccessNode { role: Role, name: String },
-    #[error("{0:?} never scrolled into view")]
-    NotScrolledIntoView(String),
-    #[error("the ui was still busy after {0} frames")]
-    NeverIdle(usize),
-    #[error("the test window is closed")]
-    Closed,
-    #[error(transparent)]
-    Gpu(#[from] GpuError),
-}
 
 pub const RED: [u8; 4] = [255, 0, 0, 255];
 pub const GREEN: [u8; 4] = [0, 255, 0, 255];
@@ -60,8 +55,8 @@ pub const CLEAR: [u8; 4] = [0, 0, 0, 0];
 
 const STEP: f64 = 0.05;
 const WINDOW: WindowId = WindowId(0);
-const CLICK_PAUSE: f64 = 1.0;
-const DRAG_STEPS: u8 = 8;
+const FILM_GAP: u32 = 2;
+const ELEMENTS_SHOWN: usize = 6;
 const MAX_SCROLLS: usize = 100;
 const MAX_IDLE_FRAMES: usize = 2000;
 
@@ -186,6 +181,9 @@ impl TestUiBuilder {
             clock: 0.0,
             commands: Vec::new(),
             access: None,
+            session: Session::default(),
+            recorder: None,
+            shots: None,
         };
         ui.advance(0.0);
         (ui, extra.expect("the root view was built"))
@@ -201,6 +199,38 @@ pub struct TestUi {
     clock: f64,
     commands: Vec<WindowCommand>,
     access: Option<AccessTree>,
+    session: Session,
+    recorder: Option<Recorder>,
+    shots: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct Recorder {
+    entries: Vec<Entry>,
+    open: Option<(Outline, FrameStats)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shot {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub width: u32,
+    pub height: u32,
+    pub digest: u64,
+}
+
+impl Display for Shot {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let place = self
+            .path
+            .as_ref()
+            .map_or_else(|| self.name.clone(), |path| path.display().to_string());
+        write!(
+            f,
+            "{place} {}x{} {:016x}",
+            self.width, self.height, self.digest
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -248,6 +278,7 @@ impl TestUi {
     }
 
     pub fn set_size(&mut self, size: Size) {
+        self.log(|| Step::Size(size).to_string());
         self.ui.set_size(size);
     }
 
@@ -396,7 +427,10 @@ impl TestUi {
             };
             self.advance_to(at);
         }
-        Err(TestError::NeverIdle(MAX_IDLE_FRAMES))
+        Err(TestError::NeverIdle {
+            frames: MAX_IDLE_FRAMES,
+            busy: self.ui.busy(),
+        })
     }
 
     pub fn wait_until(&mut self, mut done: impl FnMut(&mut TestUi) -> bool) -> bool {
@@ -412,16 +446,14 @@ impl TestUi {
 
     pub fn rect_of(&mut self, name: &str) -> Result<Rect, TestError> {
         self.advance(0.0);
-        self.ui
-            .bounds_of(name)
-            .ok_or_else(|| TestError::NoTestId(name.to_owned()))
+        locate(&self.ui, name, 0)
     }
 
     pub fn visible_rect_of(&mut self, name: &str) -> Result<Rect, TestError> {
         self.advance(0.0);
         self.ui
             .visible_bounds_of(name)
-            .ok_or_else(|| TestError::NoTestId(name.to_owned()))
+            .ok_or_else(|| self.missing(name))
     }
 
     pub fn center_of(&mut self, name: &str) -> Result<Point, TestError> {
@@ -433,42 +465,23 @@ impl TestUi {
     }
 
     pub fn click_nth(&mut self, name: &str, index: usize) -> Result<(), TestError> {
-        self.wait_for_idle()?;
-        self.advance(0.0);
-        let point = self.ui.bounds_of_all(name).get(index).map(Rect::center);
-        let point = point.ok_or_else(|| TestError::NoTestId(format!("{name} #{index}")))?;
-        self.press_pointer(point, PointerButton::Primary);
-        Ok(())
+        self.point(Gesture::Click, On::Id(name.to_owned(), index))
     }
 
     pub fn click_text(&mut self, needle: &str) -> Result<(), TestError> {
-        self.wait_for_idle()?;
-        self.advance(0.0);
-        let point = self.ui.text_bounds(needle).map(|bounds| bounds.center());
-        let point = point.ok_or_else(|| TestError::NoText(needle.to_owned()))?;
-        self.press_pointer(point, PointerButton::Primary);
-        Ok(())
+        self.point(Gesture::Click, On::Text(needle.to_owned()))
     }
 
     pub fn double_click_on(&mut self, name: &str) -> Result<(), TestError> {
-        self.wait_for_idle()?;
-        let point = self.center_of(name)?;
-        self.press_pointer(point, PointerButton::Primary);
-        self.ui.pointer_down(PointerButton::Primary);
-        self.ui.pointer_up(PointerButton::Primary);
-        self.advance(0.0);
-        Ok(())
+        self.point(Gesture::DoubleClick, On::Id(name.to_owned(), 0))
     }
 
     pub fn right_click_on(&mut self, name: &str) -> Result<(), TestError> {
-        self.wait_for_idle()?;
-        let point = self.center_of(name)?;
-        self.press_pointer(point, PointerButton::Secondary);
-        Ok(())
+        self.point(Gesture::RightClick, On::Id(name.to_owned(), 0))
     }
 
     pub fn click_at(&mut self, x: f32, y: f32) {
-        self.press_pointer(Point::new(x, y), PointerButton::Primary);
+        let _ = self.point(Gesture::Click, On::Point(Point::new(x, y)));
     }
 
     pub fn click(&mut self, position: Point) {
@@ -478,15 +491,12 @@ impl TestUi {
     }
 
     pub fn hover_on(&mut self, name: &str) -> Result<(), TestError> {
-        self.wait_for_idle()?;
-        let point = self.center_of(name)?;
-        self.settle_pointer(point);
-        Ok(())
+        self.point(Gesture::Hover, On::Id(name.to_owned(), 0))
     }
 
     pub fn click_times(&mut self, position: Point, count: u32) {
         self.advance(CLICK_PAUSE);
-        self.settle_pointer(position);
+        settle_pointer(self, position);
         for _ in 0..count {
             self.ui.pointer_down(PointerButton::Primary);
             self.ui.pointer_up(PointerButton::Primary);
@@ -496,25 +506,12 @@ impl TestUi {
 
     pub fn drag(&mut self, from: Point, to: Point) {
         self.advance(CLICK_PAUSE);
-        self.drag_between(from, to);
+        drag_pointer(self, from, to);
     }
 
     pub fn drag_on(&mut self, name: &str, to: Point) -> Result<(), TestError> {
-        self.wait_for_idle()?;
-        let from = self.center_of(name)?;
-        self.drag_between(from, to);
-        Ok(())
-    }
-
-    fn drag_between(&mut self, from: Point, to: Point) {
-        self.ui.pointer_moved(from);
-        self.ui.pointer_down(PointerButton::Primary);
-        for point in steps(from, to) {
-            self.ui.pointer_moved(point);
-            self.advance(0.0);
-        }
-        self.ui.pointer_up(PointerButton::Primary);
-        self.advance(0.0);
+        let target = On::Id(name.to_owned(), 0);
+        self.step(&Step::Drag { target, to }).map(drop)
     }
 
     pub fn swipe(&mut self, from: Point, to: Point) {
@@ -534,10 +531,7 @@ impl TestUi {
     }
 
     pub fn tap_on(&mut self, name: &str) -> Result<(), TestError> {
-        self.wait_for_idle()?;
-        let point = self.center_of(name)?;
-        self.tap(point);
-        Ok(())
+        self.point(Gesture::Tap, On::Id(name.to_owned(), 0))
     }
 
     pub fn tap(&mut self, point: Point) {
@@ -547,21 +541,14 @@ impl TestUi {
     }
 
     pub fn scroll_on(&mut self, name: &str, delta: Point) -> Result<(), TestError> {
-        self.wait_for_idle()?;
-        let point = self.center_of(name)?;
-        self.ui.pointer_moved(point);
-        self.ui.scroll(delta);
-        self.advance(0.0);
-        Ok(())
+        self.step(&scroll(name, delta)).map(drop)
     }
 
     pub fn scroll_into_view(&mut self, scroller: &str, name: &str) -> Result<(), TestError> {
         for _ in 0..MAX_SCROLLS {
             self.advance(0.0);
-            let view = self.bounds_of(scroller);
-            let view = view.ok_or_else(|| TestError::NoTestId(scroller.to_owned()))?;
-            let target = self.bounds_of(name);
-            let target = target.ok_or_else(|| TestError::NoTestId(name.to_owned()))?;
+            let view = locate(&self.ui, scroller, 0)?;
+            let target = locate(&self.ui, name, 0)?;
             let delta = if target.max().y > view.max().y {
                 view.max().y - target.max().y
             } else if target.origin.y < view.origin.y {
@@ -569,7 +556,7 @@ impl TestUi {
             } else {
                 return Ok(());
             };
-            self.scroll_on(scroller, Point::new(0.0, delta))?;
+            perform(self, &scroll(scroller, Point::new(0.0, delta)))?;
         }
         Err(TestError::NotScrolledIntoView(name.to_owned()))
     }
@@ -586,19 +573,258 @@ impl TestUi {
 
     #[track_caller]
     pub fn press(&mut self, chords: &str) -> bool {
-        let mut handled = true;
-        for chord in chords.split_whitespace() {
-            handled &= self.ui.press_chord(chord);
-            self.advance(0.0);
-        }
-        handled
+        self.log(|| format!("press {chords}"));
+        press_chords(self, chords)
     }
 
     pub fn type_text(&mut self, text: &str) {
-        for character in text.chars() {
-            self.ui.key_down(KeyEvent::typed(&character.to_string()));
-        }
+        let _ = self.step(&Step::Type(text.to_owned()));
+    }
+
+    fn point(&mut self, gesture: Gesture, target: On) -> Result<(), TestError> {
+        self.step(&Step::Pointer(gesture, target)).map(drop)
+    }
+
+    fn step(&mut self, step: &Step) -> Result<String, TestError> {
+        self.log(|| step.to_string());
+        let done = perform(self, step);
+        self.noted(done)
+    }
+
+    fn missing(&self, name: &str) -> TestError {
+        TestError::NoTestId(Missing::new(name, &self.ui.test_ids()))
+    }
+
+    pub fn explain<T>(&mut self, act: impl FnOnce(&mut TestUi) -> T) -> (T, Explanation) {
         self.advance(0.0);
+        self.ui.start_explaining();
+        let value = act(self);
+        self.advance(0.0);
+        (value, self.ui.take_explanation())
+    }
+
+    pub fn stale_reads(&mut self) -> Vec<&'static Location<'static>> {
+        take_stale_reads()
+    }
+
+    pub fn measure<T>(
+        &mut self,
+        act: impl FnOnce(&mut TestUi) -> T,
+    ) -> Result<(T, Work), TestError> {
+        self.advance(0.0);
+        self.draw()?;
+        let before = self.ui.stats();
+        let value = act(self);
+        self.advance(0.0);
+        let frame = self.ui.stats() - before;
+        let render = self.draw()?;
+        let memory = self.memory()?;
+        Ok((
+            value,
+            Work {
+                frame,
+                render,
+                memory,
+            },
+        ))
+    }
+
+    pub fn render_of(&mut self, name: &str) -> Result<Image, TestError> {
+        let area = self.rect_of(name)?;
+        self.render_area(Some(area))
+    }
+
+    fn render_area(&mut self, area: Option<Rect>) -> Result<Image, TestError> {
+        self.advance(0.0);
+        let image = self.render()?;
+        let scale = self.ui.scale();
+        Ok(match area {
+            Some(area) => image.crop(area.scale(scale)),
+            None => image,
+        })
+    }
+
+    pub fn shots_into(&mut self, dir: impl Into<PathBuf>) {
+        self.shots = Some(dir.into());
+    }
+
+    pub fn shot(&mut self, name: &str) -> Result<Shot, TestError> {
+        let image = self.render_area(None)?;
+        self.keep(name, &image)
+    }
+
+    pub fn shot_of(&mut self, name: &str, of: &str) -> Result<Shot, TestError> {
+        let image = self.render_of(of)?;
+        self.keep(name, &image)
+    }
+
+    pub fn film(&mut self, frames: usize, seconds: f64) -> Result<Image, TestError> {
+        self.film_area(None, frames, seconds)
+    }
+
+    pub fn film_of(&mut self, of: &str, frames: usize, seconds: f64) -> Result<Image, TestError> {
+        let area = self.rect_of(of)?;
+        self.film_area(Some(area), frames, seconds)
+    }
+
+    fn film_area(
+        &mut self,
+        area: Option<Rect>,
+        frames: usize,
+        seconds: f64,
+    ) -> Result<Image, TestError> {
+        let step = seconds / frames.saturating_sub(1).max(1) as f64;
+        let mut strip = Vec::with_capacity(frames);
+        for frame in 0..frames {
+            if frame > 0 {
+                self.advance(step);
+            }
+            strip.push(self.render_area(area)?);
+        }
+        Ok(Image::strip(&strip, FILM_GAP))
+    }
+
+    fn keep(&mut self, name: &str, image: &Image) -> Result<Shot, TestError> {
+        let path = self
+            .shots
+            .as_ref()
+            .map(|dir| dir.join(format!("{name}.png")));
+        if let (Some(dir), Some(path)) = (&self.shots, &path) {
+            create_dir_all(dir)?;
+            write(path, image.to_png()?)?;
+        }
+        let shot = Shot {
+            name: name.to_owned(),
+            path,
+            width: image.width,
+            height: image.height,
+            digest: image.digest(),
+        };
+        if let Some(entry) = self.entry() {
+            entry.shots.push((shot.name.clone(), shot.digest));
+        }
+        Ok(shot)
+    }
+
+    pub fn adapter(&mut self) -> Result<String, TestError> {
+        let info = self.actor()?.gpu().adapter.get_info();
+        Ok(format!("{} ({:?})", info.name, info.backend))
+    }
+
+    pub fn elements_in(&mut self, diff: &ImageDiff) -> Vec<String> {
+        self.advance(0.0);
+        let scale = self.ui.scale().recip();
+        let regions: Vec<Rect> = diff.regions.iter().map(|at| at.scale(scale)).collect();
+        let over = |bounds: &Rect| regions.iter().any(|at| !at.intersect(bounds).is_empty());
+        let outline = self.ui.outline();
+        let shown = |node: &&OutlineNode| node.visible && node.depth > 0 && over(&node.bounds);
+        let touched: Vec<_> = outline.nodes.iter().filter(shown).collect();
+        let deepest = touched.iter().enumerate().filter(|(index, node)| {
+            let next = touched.get(index + 1);
+            next.is_none_or(|next| next.depth <= node.depth)
+        });
+        let heads = deepest.map(|(_, node)| node.head());
+        heads.take(ELEMENTS_SHOWN).collect()
+    }
+
+    pub fn record(&mut self) {
+        self.recorder = Some(Recorder::default());
+    }
+
+    pub fn transcript(&mut self) -> Transcript {
+        self.close_entry();
+        self.advance(0.0);
+        let size = self.ui.pixel_size();
+        let mut environment = vec![
+            ("rouge", env!("CARGO_PKG_VERSION").to_owned()),
+            ("window", format!("{}x{}", size.0, size.1)),
+            ("scale", self.ui.scale().to_string()),
+        ];
+        if self.actor.is_some()
+            && let Ok(adapter) = self.adapter()
+        {
+            environment.push(("adapter", adapter));
+        }
+        Transcript {
+            environment,
+            entries: self
+                .recorder
+                .as_ref()
+                .map_or_default(|recorder| recorder.entries.clone()),
+            outline: format!("{:#}", self.ui.outline()),
+            skipped: 0,
+        }
+    }
+
+    pub fn play(&mut self, line: &str) -> Result<String, TestError> {
+        let line = line.trim();
+        self.log(|| line.to_owned());
+        let step = line.parse::<Step>().map_err(TestError::from);
+        let reply = step.and_then(|step| Ok((perform(self, &step)?, step.is_stable())));
+        if let (Some(entry), Ok((text, stable))) = (self.entry(), &reply) {
+            entry.output.clone_from(text);
+            entry.stable = *stable;
+        }
+        self.noted(reply).map(|(text, _)| text)
+    }
+
+    pub fn run_script(&mut self, script: &str) -> Transcript {
+        if self.recorder.is_none() {
+            self.record();
+        }
+        let mut lines = script
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'));
+        let failed = lines.by_ref().any(|line| self.play(line).is_err());
+        let skipped = if failed { lines.count() } else { 0 };
+        Transcript {
+            skipped,
+            ..self.transcript()
+        }
+    }
+
+    fn entry(&mut self) -> Option<&mut Entry> {
+        self.recorder.as_mut()?.entries.last_mut()
+    }
+
+    fn log(&mut self, step: impl FnOnce() -> String) {
+        if self.recorder.is_none() {
+            return;
+        }
+        self.close_entry();
+        self.advance(0.0);
+        let open = (self.ui.outline(), self.ui.stats());
+        if let Some(recorder) = &mut self.recorder {
+            recorder.open = Some(open);
+            recorder.entries.push(Entry {
+                step: step(),
+                stable: true,
+                ..Entry::default()
+            });
+        }
+    }
+
+    fn close_entry(&mut self) {
+        let Some((before, stats)) = self.recorder.as_mut().and_then(|r| r.open.take()) else {
+            return;
+        };
+        self.advance(0.0);
+        let changes = before.diff(&self.ui.outline());
+        let work = self.ui.stats() - stats;
+        if let Some(entry) = self.entry() {
+            if !changes.is_empty() {
+                entry.changes = changes.to_string();
+            }
+            entry.work = work.to_string();
+        }
+    }
+
+    fn noted<T>(&mut self, result: Result<T, TestError>) -> Result<T, TestError> {
+        if let (Some(entry), Err(error)) = (self.entry(), &result) {
+            entry.error = Some(error.to_string());
+        }
+        result
     }
 
     pub fn access_nodes(&mut self) -> Vec<AccessNode> {
@@ -618,12 +844,20 @@ impl TestUi {
     }
 
     pub fn access_node(&mut self, role: Role, name: &str) -> Result<AccessNode, TestError> {
-        self.access_snapshots()
-            .find(|node| node.role == role && node.name == name)
-            .ok_or_else(|| TestError::NoAccessNode {
+        let found = self
+            .access_snapshots()
+            .find(|node| node.role == role && node.name == name);
+        found.ok_or_else(|| {
+            let known: Vec<String> = self
+                .access_snapshots()
+                .filter(|node| node.role == role)
+                .map(|node| node.name)
+                .collect();
+            TestError::NoAccessNode {
                 role,
-                name: name.to_owned(),
-            })
+                name: Missing::new(name, &known),
+            }
+        })
     }
 
     pub fn perform(&mut self, role: Role, name: &str, action: Action) -> Result<bool, TestError> {
@@ -675,21 +909,46 @@ impl TestUi {
             access => access.insert(AccessTree::new(ui.accessibility_tree(), true)),
         }
     }
+}
 
-    fn press_pointer(&mut self, point: Point, button: PointerButton) {
-        self.advance(CLICK_PAUSE);
-        self.settle_pointer(point);
-        self.ui.pointer_down(button);
-        self.ui.pointer_up(button);
-        self.advance(0.0);
+impl Stage for TestUi {
+    fn ui(&mut self) -> &mut Ui {
+        &mut self.ui
     }
 
-    fn settle_pointer(&mut self, point: Point) {
-        self.ui.pointer_moved(point);
-        self.advance(0.0);
-        self.ui.pointer_moved(point);
-        self.advance(0.0);
+    fn session(&mut self) -> &mut Session {
+        &mut self.session
     }
+
+    fn advance(&mut self, seconds: f64) {
+        TestUi::advance(self, seconds);
+    }
+
+    fn run(&mut self, seconds: f64) {
+        TestUi::run(self, seconds);
+    }
+
+    fn idle(&mut self) -> Result<(), TestError> {
+        self.wait_for_idle()
+    }
+
+    fn image(
+        &mut self,
+        name: &str,
+        area: Option<Rect>,
+        film: Option<(usize, f64)>,
+    ) -> Result<String, TestError> {
+        let image = match film {
+            Some((frames, seconds)) => self.film_area(area, frames, seconds)?,
+            None => self.render_area(area)?,
+        };
+        Ok(self.keep(name, &image)?.to_string())
+    }
+}
+
+fn scroll(name: &str, delta: Point) -> Step {
+    let target = On::Id(name.to_owned(), 0);
+    Step::Scroll { target, delta }
 }
 
 impl Deref for TestUi {
@@ -704,16 +963,6 @@ impl DerefMut for TestUi {
     fn deref_mut(&mut self) -> &mut Ui {
         &mut self.ui
     }
-}
-
-fn steps(from: Point, to: Point) -> impl Iterator<Item = Point> {
-    (1..=DRAG_STEPS).map(move |step| {
-        let progress = f32::from(step) / f32::from(DRAG_STEPS);
-        Point::new(
-            from.x + (to.x - from.x) * progress,
-            from.y + (to.y - from.y) * progress,
-        )
-    })
 }
 
 const ACTIONS: [Action; 8] = [

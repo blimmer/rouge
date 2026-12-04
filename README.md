@@ -15,7 +15,7 @@ Rouge is heavily inspired by [Leptos](https://leptos.dev/) and [GPUI](https://gp
 - **One codebase for three platforms.** The same code runs on macOS, on Linux and in the browser (WebAssembly with WebGPU, or WebGL2 where WebGPU is missing).
 - **Two ways to write views.** Use Rust builder chains, or use JSX-style markup with `view!`. Both make the same calls, so you can use them together.
 - **A full set of widgets.** Rouge has buttons, text inputs, menus, popovers, tabs, modals, sheets, sliders and more. For phones it adds navigation bars and stacks, grouped lists, search fields, chips, pagers, wheel pickers, alerts and a floating action button. On a phone-sized touch window the same popovers, menus and modals present as bottom sheets, tabs become a floating tab bar, sidebars become drawers and controls grow to touch size. Markdown and syntax highlighting are optional features.
-- **Easy to test.** `TestUi` runs your UI without a window. A test can click, type and press keys, and then examine the result.
+- **Easy to test.** `TestUi` runs your UI without a window. A test can click, type and press keys, and then examine the result as text, as pixels or as counted work.
 
 ## Quick start
 
@@ -182,6 +182,33 @@ fn the_button_adds_one() -> TestResult {
     Ok(())
 }
 ```
+
+A test can also show what is on screen, what an action changed and what it cost:
+
+```rust
+println!("{}", ui.outline());
+// window 0,0 200x100
+//   button#add "+ 1" 0,0 64x32
+
+let (clicked, work) = ui.measure(|ui| ui.click_on("add"))?;
+clicked?;
+work.at_most(&[("layouts", 0), ("paints", 1)])?;
+
+let (_, why) = ui.explain(|ui| ui.click_on("add"));
+println!("{why}");
+```
+
+`ui.render_of("add")?` gives the pixels of one element and `ui.shot("after")?` keeps a PNG.
+
+### Drive an app without a test
+
+Give an app a script and it builds its first window without opening it, runs one step on each line, prints what each step changed and exits. A failed step makes the app return an error.
+
+```sh
+printf 'click add\nexpect text count "Count: 1"\noutline --interactive\n' | ROUGE_SCRIPT=- cargo run
+```
+
+Set `ROUGE_SHOTS=dir` to keep the images that `shot` and `film` make, and `ROUGE_SCRIPT_FORMAT=json` to print JSON. [AGENTS.md](AGENTS.md) lists the steps.
 
 ## Run the examples
 

@@ -772,6 +772,8 @@ mod tests {
 }
 ```
 
+The same harness makes its evidence cheap to read and hard to dispute. `Ui::outline()` projects the element tree to one line per node, `TestUi::explain` records what a write caused, `TestUi::measure` counts the work, and `Image::diff` compares pixels. `rouge_core::inspect` defines one step vocabulary, and `TestUi::play` and `App::run_script` (or `ROUGE_SCRIPT`) both run it through the same `perform` function. [AGENTS.md](AGENTS.md#verifying-a-change) lists each tool and the steps.
+
 `TestSurface` exercises the full zero-copy surface protocol on the headless GPU, and [`rouge-bench`](crates/rouge-bench) runs regression workloads (keyed tables, virtual lists, large editors, scrolling, glass effects) through the same headless path, gating both CPU timings and exact work/memory counters.
 
 ### 11.2 Target Performance Budgets
@@ -797,7 +799,7 @@ On Apple Silicon or a mid-range Vulkan GPU targeting 120 Hz (8.3 ms frame interv
 
 | Trade-off | Rationale & Mitigation |
 |---|---|
-| **Run-once component footguns** (reading a signal outside a closure captures a stale value) | Fundamental cost of zero-diff reactivity; mitigated by `IntoProp` ergonomics, `view!` string interpolation, and planned devtools untracked-read diagnostics. |
+| **Run-once component footguns** (reading a signal outside a closure captures a stale value) | Fundamental cost of zero-diff reactivity; mitigated by `IntoProp` ergonomics, `view!` string interpolation, and a stale-read diagnostic that names the source line in tests and in debug builds. |
 | **Backdrop pass breaks** (many overlapping glass layers increase GPU passes) | Mitigated by pass-break merging for non-overlapping backdrops, clean-copy caching, reduced-resolution dual-Kawase blur, damage reach clipping, and `RenderStats` counters. |
 | **CPU-rasterized vector paths** (`zeno` alpha masks resample under compositor scale) | Keeps the WebGL2-compatible single pipeline simple and fast for icons and UI strokes; a GPU path tessellator/renderer can back the same primitive later without API changes. |
 | **Gamma-space blending** (blends sRGB values instead of linear light) | Intentional choice for visual parity with CSS and design tools. |
@@ -809,6 +811,6 @@ The architecture is designed to accommodate these extensions without breaking co
 
 - **Linux native surface sharing & cross-API fences:** DMA-BUF import (`VULKAN_EXTERNAL_MEMORY_DMA_BUF`) behind `Sharing::Native`, explicit sync fences on `Frame`, and timed presentation queues (`present_at`) for video and multi-planar YUV sources.
 - **Composited web content:** Driving an embeddable engine (e.g., Servo) into `SurfaceProducer` behind the existing `web_view` API so web pages participate in glass, overlays, and compositor transforms.
-- **Devtools (`rouge-devtools`):** Element/layer inspector, pass-break and invalidation visualizers, signal graph inspection, and deterministic frame replay powered directly by `LayerDelta` streams.
+- **Devtools (`rouge-devtools`):** A visual element/layer inspector, pass-break and invalidation visualizers, and deterministic frame replay powered directly by `LayerDelta` streams, built on the outline, explain and steps above. Inspecting a running app, and screenshots in the browser and on a phone, are still to do.
 - **Accessibility & text completeness:** Browser ARIA bridge, accessible canvas text, and COLRv1 color glyphs.
 - **Compositor & renderer expansions:** Clip-rect animation, non-uniform scale, backdrop effects inside rasterized groups, and GPU timestamp queries in benchmarks.

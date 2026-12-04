@@ -202,12 +202,18 @@ impl<K: Eq + Hash + Clone + 'static, V: 'static> KeyedList<K, V> {
         self.len() == 0
     }
 
+    #[track_caller]
     pub fn with<U>(&self, key: &K, f: impl FnOnce(&V) -> U) -> Option<U> {
-        self.state.with(|state| {
+        let mut changed = None;
+        let value = self.state.with(|state| {
             let entry = state.entries.get(key)?;
-            entry.changed.with(|()| ());
+            changed = Some(entry.changed);
             Some(f(&entry.value))
-        })
+        });
+        if let Some(changed) = changed {
+            changed.with(|()| ());
+        }
+        value
     }
 
     pub fn with_values<U>(&self, f: impl FnOnce(&[&V]) -> U) -> U {

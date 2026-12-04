@@ -1,4 +1,4 @@
-use crate::common::{builder, handheld_test, viewport};
+use crate::common::{builder, click_over, handheld_test, viewport};
 use rouge_core::access;
 use rouge_core::testing::{TestResult, counter};
 use rouge_core::view;
@@ -46,7 +46,7 @@ fn hover_card_floats_below_its_anchor_without_blocking_the_page() -> TestResult 
     assert!(card.origin.y > anchor.get().max().y);
     ui.hover_on("card")?;
     assert!(hovered.get(), "the card itself takes hover");
-    ui.click_on("behind")?;
+    click_over(&mut ui, "behind")?;
     assert_eq!(behind.get(), 1, "the page behind stays interactive");
     assert!(open.get(), "only its owner closes it");
     anchor.set(Rect::new(100.0, 10.0, 20.0, 16.0));
@@ -100,11 +100,11 @@ fn popover_opens_below_its_trigger_and_closes_on_outside_click_or_escape() -> Te
     ui.click_on("panel")?;
     assert_eq!(inside.get(), 1);
     assert!(open.get(), "clicks inside keep it open");
-    ui.click_on("behind")?;
+    click_over(&mut ui, "behind")?;
     assert!(!open.get(), "an outside click dismisses it");
     assert_eq!(behind.get(), 0, "and is swallowed");
     ui.run(0.6);
-    ui.click_on("behind")?;
+    click_over(&mut ui, "behind")?;
     assert_eq!(behind.get(), 1, "the page is interactive again");
 
     ui.click_on("trigger")?;
@@ -212,7 +212,7 @@ fn an_oversized_popover_scrolls_on_the_roomier_side_and_returns_below_after_resi
         ui.visible_rect_of("last")?.is_empty(),
         "overflow is clipped"
     );
-    ui.click_on("trigger")?;
+    click_over(&mut ui, "trigger")?;
     assert!(!clicked.get(), "overflow must not intercept the trigger");
     assert!(!open.get(), "the trigger lies outside the panel");
 

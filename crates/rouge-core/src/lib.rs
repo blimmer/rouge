@@ -6,12 +6,15 @@ mod compositor;
 mod control;
 mod editable;
 mod event;
+mod explain;
 mod focus;
 mod image;
+pub mod inspect;
 mod keymap;
 mod length;
 mod motion;
 mod occlusion;
+mod outline;
 mod path;
 mod presentation;
 mod prop;
@@ -48,12 +51,14 @@ pub use event::{
     FocusEvent, ImeEvent, IntoChord, Key, KeyEvent, Modifiers, PinchEvent, PointerButton,
     PointerEvent, ScrollEvent, TouchPhase,
 };
+pub use explain::{Explanation, PatchEvent};
 pub use focus::{FocusHandle, focus_handle};
 pub use image::{Fit, Image, ImageLoadError, ImageSource, decode_image, image};
 pub use keymap::use_binding;
 pub use length::{Length, auto, pct, px};
 pub use motion::{Animation, Completion, MappedMotion, Motion, MotionProp, motion};
 pub use occlusion::{occlude, occlusions};
+pub use outline::{Outline, OutlineDiff, OutlineNode};
 pub use path::{Path, PathBuilder};
 pub use presentation::{COMPACT_WIDTH, InputKind, Presentation, WidthClass, presentation};
 pub use prop::{AnyEffect, IntoProp, Prop, PropFrom};
@@ -65,7 +70,8 @@ pub use scroll::{
 };
 pub use selection::TextBreak;
 pub use style::{
-    BoxShadow, Declaration, DelegateStyle, Slot, StyleDelta, StyleState, Styled, Typography,
+    BoxShadow, Declaration, DelegateStyle, Dirty as Invalidated, Slot, StyleDelta, StyleState,
+    Styled, Typography,
 };
 pub use surface::{Surface, surface};
 pub use theme::{Fill, Palette, Theme};

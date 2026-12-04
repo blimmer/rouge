@@ -5,6 +5,7 @@ use crate::theme::Fill;
 use crate::tree::Interaction;
 use rouge_render::{Color, Corners, Point};
 use std::borrow::Cow;
+use std::fmt::{self, Formatter};
 use std::mem::{replace, take};
 use std::rc::Rc;
 use taffy::style_helpers::{evenly_sized_tracks, line, span};
@@ -14,12 +15,23 @@ use taffy::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub(crate) enum Dirty {
+pub enum Dirty {
     #[default]
     None,
     Composite,
     Paint,
     Layout,
+}
+
+impl fmt::Display for Dirty {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Dirty::None => "nothing",
+            Dirty::Composite => "composite",
+            Dirty::Paint => "paint",
+            Dirty::Layout => "layout",
+        })
+    }
 }
 
 impl Dirty {

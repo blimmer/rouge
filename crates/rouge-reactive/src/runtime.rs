@@ -2,12 +2,15 @@
 use crate::pool::Pool;
 use crate::stats::ReactiveStats;
 use crate::task::Executor;
+use crate::trace::{TraceEvent, TraceKind};
 use indexmap::IndexSet;
-use slotmap::{SlotMap, new_key_type};
+use slotmap::{Key, SecondaryMap, SlotMap, new_key_type};
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::mem::{DropGuard, take};
+use std::panic::Location;
+use std::ptr::eq;
 use std::rc::Rc;
 #[cfg(feature = "tokio-rt")]
 use tokio::runtime::Handle;
@@ -42,6 +45,16 @@ struct Node {
     children: IndexSet<NodeId>,
     cleanups: Vec<Box<dyn FnOnce()>>,
     contexts: HashMap<TypeId, Rc<dyn Any>>,
+    #[cfg(debug_assertions)]
+    created_at: Option<Site>,
+}
+
+pub(crate) type Site = &'static Location<'static>;
+
+#[derive(Default)]
+struct Trace {
+    events: Vec<TraceEvent>,
+    causes: SecondaryMap<NodeId, NodeId>,
 }
 
 #[derive(Default)]
@@ -57,6 +70,9 @@ pub(crate) struct Graph {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) pool: Pool,
     stats: Cell<ReactiveStats>,
+    run_once: Cell<bool>,
+    stale_reads: RefCell<Vec<Site>>,
+    trace: RefCell<Option<Box<Trace>>>,
     #[cfg(feature = "tokio-rt")]
     pub(crate) tokio: RefCell<Option<Handle>>,
 }
@@ -155,6 +171,7 @@ impl Graph {
         owner: Option<NodeId>,
         value: Option<Value>,
         compute: Option<Compute>,
+        at: Site,
     ) -> NodeId {
         let mut nodes = self.nodes.borrow_mut();
         let owner = owner.filter(|o| nodes.contains_key(*o));
@@ -168,13 +185,76 @@ impl Graph {
             value,
             compute,
             owner,
+            #[cfg(debug_assertions)]
+            created_at: Some(at),
             ..Default::default()
         });
+        #[cfg(not(debug_assertions))]
+        let _ = at;
         if let Some(owner) = owner {
             nodes[owner].children.insert(id);
         }
         self.count(|stats| stats.nodes_created += 1);
         id
+    }
+
+    fn site(&self, id: NodeId) -> Option<Site> {
+        #[cfg(debug_assertions)]
+        return self.nodes.borrow().get(id)?.created_at;
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = id;
+            None
+        }
+    }
+
+    fn record(&self, kind: TraceKind, id: NodeId) {
+        if self.trace.borrow().is_none() {
+            return;
+        }
+        let at = self.site(id);
+        if let Some(trace) = self.trace.borrow_mut().as_mut() {
+            let cause = trace.causes.remove(id).map(|cause| cause.data().as_ffi());
+            trace.events.push(TraceEvent {
+                kind,
+                node: id.data().as_ffi(),
+                at,
+                cause,
+            });
+        }
+    }
+
+    pub(crate) fn start_trace(&self) {
+        self.trace.replace(Some(Box::default()));
+    }
+
+    pub(crate) fn take_trace(&self) -> Vec<TraceEvent> {
+        self.trace.take().map_or_default(|trace| trace.events)
+    }
+
+    pub(crate) fn observer(&self) -> Option<u64> {
+        self.observer.get().map(|id| id.data().as_ffi())
+    }
+
+    pub(crate) fn run_once<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _run_once = scoped(&self.run_once, true);
+        f()
+    }
+
+    pub(crate) fn untracked<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _run_once = scoped(&self.run_once, false);
+        self.with_owner(self.current_owner(), f)
+    }
+
+    pub(crate) fn take_stale_reads(&self) -> Vec<Site> {
+        take(&mut *self.stale_reads.borrow_mut())
+    }
+
+    fn note_read(&self, at: Site) {
+        let mut stale = self.stale_reads.borrow_mut();
+        if !stale.iter().any(|seen| eq(*seen, at)) {
+            stale.push(at);
+        }
     }
 
     fn count(&self, f: impl FnOnce(&mut ReactiveStats)) {
@@ -195,7 +275,10 @@ impl Graph {
         self.owner.get()
     }
 
-    pub(crate) fn read(&self, id: NodeId, tracked: bool) -> Option<Value> {
+    pub(crate) fn read(&self, id: NodeId, tracked: bool, at: Site) -> Option<Value> {
+        if tracked && self.run_once.get() && self.is_alive(id) {
+            self.note_read(at);
+        }
         {
             let mut nodes = self.nodes.borrow_mut();
             let node = nodes.get(id)?;
@@ -323,6 +406,7 @@ impl Graph {
     }
 
     pub(crate) fn notify(&self, source: NodeId) {
+        self.record(TraceKind::Wrote, source);
         self.mark_subscribers(source);
         self.flush();
     }
@@ -334,6 +418,7 @@ impl Graph {
         };
         let mut pending = self.pending_effects.borrow_mut();
         let mut stack = self.marks.borrow_mut();
+        let mut trace = self.trace.borrow_mut();
         stack.extend(node.subscribers.iter().map(|s| (*s, State::Dirty, source)));
         while let Some((id, state, from)) = stack.pop() {
             let Some(node) = nodes.get_mut(id) else {
@@ -341,6 +426,11 @@ impl Graph {
             };
             if node.state >= state || (node.computing && !node.sources.contains(&from)) {
                 continue;
+            }
+            if let Some(trace) = trace.as_mut()
+                && node.state == State::Clean
+            {
+                trace.causes.insert(id, from);
             }
             if node.state == State::Clean && node.value.is_none() {
                 pending.push(id);
@@ -395,7 +485,16 @@ impl Graph {
         let Some((compute, memo)) = compute else {
             return;
         };
+        self.record(
+            if memo {
+                TraceKind::Memo
+            } else {
+                TraceKind::Effect
+            },
+            id,
+        );
         let changed = {
+            let _run_once = scoped(&self.run_once, false);
             let _batch = scoped(&self.batch_depth, self.batch_depth.get() + 1);
             let _observer = scoped(&self.observer, Some(id));
             let _owner = scoped(&self.owner, Some(id));
