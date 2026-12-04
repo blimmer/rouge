@@ -101,7 +101,9 @@ pub use effects::bundled_effects;
 pub use emoji::emoji_picker;
 pub use fab::{Fab, fab};
 pub use field::{Field, field};
-pub use fonts::{CODE_FONT, FontRole, Fonts, UI_FONT, bundled_fonts};
+#[cfg(feature = "emoji-font")]
+pub use fonts::emoji_font;
+pub use fonts::{CODE_FONT, FontRole, Fonts, UI_FONT, bundled_fonts, standalone_fonts};
 pub use grid::{column_grid, grid_cell, grid_overlay, reading_cell, reading_span};
 pub use icon::{Icon, IconName};
 pub use inline_edit::{InlineEdit, inline_edit};

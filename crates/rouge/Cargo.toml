@@ -20,6 +20,7 @@ all-languages = ["rouge-widgets/all-languages", "rouge-syntax?/all-languages", "
 markdown = ["syntax", "rouge-widgets/markdown", "dep:rouge-markdown"]
 open-url = ["dep:block2", "dep:open"]
 syntax = ["rouge-widgets/syntax", "dep:rouge-syntax"]
+emoji-font = ["rouge-widgets/emoji-font"]
 persist = ["dep:serde", "dep:serde_json"]
 webview = ["rouge-widgets/webview", "dep:rouge-webview"]
 tokio-rt = ["rouge-reactive/tokio-rt", "tokio/macros", "tokio/rt", "tokio/time"]

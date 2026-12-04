@@ -3,7 +3,11 @@ use crate::platform::{Current, Error as PlatformError, Options, Platform};
 use rouge_core::ThreadError;
 use rouge_core::{AnyView, Decorations, Font, Menu, ShaderEffect, View, Warmup};
 use rouge_render::{GpuError, Size};
-use rouge_widgets::{bundled_effects, bundled_fonts};
+use rouge_widgets::bundled_effects;
+#[cfg(not(target_arch = "wasm32"))]
+use rouge_widgets::bundled_fonts;
+#[cfg(target_arch = "wasm32")]
+use rouge_widgets::standalone_fonts;
 #[cfg(not(target_arch = "wasm32"))]
 use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
@@ -130,7 +134,10 @@ impl Default for App {
             menus: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             icon: None,
+            #[cfg(not(target_arch = "wasm32"))]
             fonts: bundled_fonts().collect(),
+            #[cfg(target_arch = "wasm32")]
+            fonts: standalone_fonts().collect(),
             system_fonts: true,
             warmup: bundled_effects(Warmup::builtin()),
             #[cfg(feature = "tokio-rt")]

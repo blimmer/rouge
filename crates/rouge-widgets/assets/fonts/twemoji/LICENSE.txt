@@ -1,0 +1,14 @@
+Twemoji-COLRv0.ttf
+
+Graphics: Copyright 2019 Twitter, Inc and other contributors.
+Copyright 2024 jdecked and other contributors.
+Source: https://github.com/jdecked/twemoji
+
+The graphics are licensed under the Creative Commons Attribution 4.0
+International license (CC-BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Font build: Twemoji_GlyfColr0.ttf from
+https://github.com/Nerixyz/twemoji-colr-font (release v0.0.2), compiled
+from the Twemoji SVGs with nanoemoji. Rouge ships it unmodified under a
+new file name.

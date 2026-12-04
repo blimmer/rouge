@@ -54,7 +54,23 @@ const FACES: [&[u8]; 8] = [
     include_bytes!("../assets/fonts/lilex/Lilex-BoldItalic.ttf"),
 ];
 
+#[cfg(feature = "emoji-font")]
+const EMOJI: &[u8] = include_bytes!("../assets/fonts/twemoji/Twemoji-COLRv0.ttf");
+
 pub fn bundled_fonts() -> impl Iterator<Item = Font> {
     let [inter, rest @ ..] = FACES;
     once(Font::new(inter).system_ui()).chain(rest.map(Font::new))
+}
+
+#[cfg(feature = "emoji-font")]
+pub fn emoji_font() -> Font {
+    Font::new(EMOJI).emoji()
+}
+
+pub fn standalone_fonts() -> impl Iterator<Item = Font> {
+    #[cfg(feature = "emoji-font")]
+    let emoji = Some(emoji_font());
+    #[cfg(not(feature = "emoji-font"))]
+    let emoji = None;
+    bundled_fonts().chain(emoji)
 }

@@ -19,6 +19,7 @@ default = ["all-languages"]
 all-languages = ["rouge-syntax?/all-languages", "rouge-markdown?/all-languages"]
 markdown = ["syntax", "dep:rouge-markdown"]
 syntax = ["dep:rouge-syntax"]
+emoji-font = []
 webview = ["dep:rouge-webview"]
 
 [dependencies]

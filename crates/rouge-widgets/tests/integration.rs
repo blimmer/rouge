@@ -20,6 +20,7 @@ mod effects_test;
 mod emoji_test;
 mod fab_test;
 mod field_test;
+mod fonts_test;
 mod grid_test;
 mod icon_test;
 mod inline_edit_test;
