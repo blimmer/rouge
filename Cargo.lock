@@ -4880,6 +4880,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rouge-stories"
+version = "0.1.0"
+dependencies = [
+ "rouge",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rouge-syntax"
 version = "0.9.3"
 dependencies = [

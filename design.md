@@ -122,6 +122,7 @@ Rouge is structured into layered crates with strict acyclic dependencies:
 | [`rouge`](crates/rouge) | User-facing facade and prelude, `App`, `WindowOptions`, shared `Driver`, platform hosts (`native`, `web`, `android`), and optional `persist` storage. |
 | [`rouge-syntax`](crates/rouge-syntax) / [`rouge-markdown`](crates/rouge-markdown) | Incremental, `Send`, renderer-neutral tree-sitter highlighting and GFM parsing (`SyntaxStream`, `MarkdownStream`). |
 | [`rouge-webview`](crates/rouge-webview) | Optional system web view overlay (`web_page`, `web_view`, `WebEngine`, isolated content scripts). |
+| [`rouge-stories`](crates/rouge-stories) | Optional component workbench built on the public API of `rouge`: `Stories`, workbench-owned `Controls`, and one `Workbench` view (a framed stage with a subtree `Presentation`, with or without the chrome) that also backs headless shots and checks through `TestUi`. |
 
 ### 3.2 Two-Half Frame Pipeline and Pacing
 

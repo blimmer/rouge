@@ -1,4 +1,4 @@
-pub(crate) mod fuzzy;
+mod fuzzy;
 mod state;
 
 use crate::avatar::{AvatarSize, avatar};
@@ -10,6 +10,7 @@ use crate::{
     typography::UiStyles,
     util::{Spot, TestId, chrome},
 };
+pub use fuzzy::fuzzy_filter;
 use rouge_core::Role;
 use rouge_core::access;
 use rouge_core::{

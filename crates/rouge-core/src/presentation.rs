@@ -1,4 +1,4 @@
-use rouge_reactive::{ReadSignal, expect_context};
+use rouge_reactive::{ReadSignal, expect_context, provide_context};
 use rouge_render::Size;
 
 pub const COMPACT_WIDTH: f32 = 600.0;
@@ -44,6 +44,10 @@ impl Presentation {
 
     pub fn is_handheld(self) -> bool {
         self.is_touch() && self.is_compact()
+    }
+
+    pub fn provide(presentation: ReadSignal<Presentation>) {
+        provide_context(Presented(presentation));
     }
 }
 

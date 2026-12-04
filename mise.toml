@@ -11,6 +11,11 @@ arg "[platform]" default="desktop"
 raw = true
 run = 'scripts/run-example run "$usage_example" "$usage_platform"'
 
+[tasks.stories]
+description = "Open the component workbench on the widget stories (pass --list, --shots <dir> or --check to run without a window)"
+raw_args = true
+run = "cargo run -p rouge-stories --example widgets --"
+
 [tasks.collab]
 description = "Open three editor panes, each a separate user on a simulated network"
 run = "scripts/run-example run collab desktop"

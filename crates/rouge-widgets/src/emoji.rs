@@ -1,6 +1,6 @@
 use crate::components::{ControlSize, icon_button, muted_text};
 use crate::icon::IconName;
-use crate::picker::fuzzy::fuzzy_filter;
+use crate::picker::fuzzy_filter;
 use crate::progress::separator;
 use crate::search_field::search_field;
 use crate::tokens::{CARD_WIDTH, GROUP_HEIGHT, ICON_SIZE_LARGE, Radius, Space, UNIT};

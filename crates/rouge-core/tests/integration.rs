@@ -30,6 +30,7 @@ mod macros_view_test;
 mod motion_test;
 mod outline_test;
 mod path_test;
+mod presentation_test;
 mod prop_test;
 mod scroll_test;
 mod selection_test;

@@ -1,0 +1,26 @@
+[package]
+name = "rouge-stories"
+description = "A component workbench for Rouge apps: browse stories in a window, and screenshot and check them headless"
+version = "0.1.0"
+edition.workspace = true
+autotests = false
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+keywords = ["gui", "ui", "storybook", "components", "testing"]
+categories = ["gui", "development-tools::testing"]
+
+[lints]
+workspace = true
+
+[dependencies]
+rouge = { path = "../rouge", version = "0.10.0", default-features = false, features = ["persist"] }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

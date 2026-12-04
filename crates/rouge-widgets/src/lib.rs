@@ -122,7 +122,7 @@ pub use number_field::{NumberField, number_field};
 pub use pager::{Pager, page_dots, pager};
 pub use picker::{
     PickerItem, PickerList, PickerMarker, Preview, SearchPicker, SearchPickerEvent,
-    SearchPickerHandle, picker_list, search_picker,
+    SearchPickerHandle, fuzzy_filter, picker_list, search_picker,
 };
 pub use popover::{Hint, HoverCard, Placement, Popover, Tooltip, hover_card, popover, tooltip};
 pub use profile_card::profile_card;
