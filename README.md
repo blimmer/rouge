@@ -223,7 +223,19 @@ Give an app a script and it builds its first window without opening it, runs one
 printf 'click add\nexpect text count "Count: 1"\noutline --interactive\n' | ROUGE_SCRIPT=- cargo run
 ```
 
-Set `ROUGE_SHOTS=dir` to keep the images that `shot` and `film` make, and `ROUGE_SCRIPT_FORMAT=json` to print JSON. [AGENTS.md](AGENTS.md) lists the steps.
+Each run starts from empty state, because `app_storage` saves nothing while a script runs. Set `ROUGE_SHOTS=dir` to keep the images that `shot` and `film` make, and `ROUGE_SCRIPT_FORMAT=json` to print JSON. [AGENTS.md](AGENTS.md) lists the steps.
+
+### Watch and drive a running app
+
+Build an app with the `devtools` feature and the `rouge` command can talk to it while you use it. What you do, what an agent does and what the app does on its own all land in one numbered journal, in the same steps a script uses.
+
+```sh
+cargo run -p rouge --features devtools --example todomvc &
+cargo run -p rouge-cli -- ui do 'click new-todo; type "Buy milk"; press Enter'
+cargo run -p rouge-cli -- ui history
+```
+
+`rouge ui wait` blocks until you have acted and paused, `rouge ui pick` asks you to click an element, and `rouge ui export` prints a session as a script. A press or key in the window takes over from an agent at once. This works on Linux and macOS desktops; [AGENTS.md](AGENTS.md) has the full list.
 
 ### Work on one component
 

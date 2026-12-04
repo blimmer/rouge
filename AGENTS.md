@@ -38,7 +38,7 @@ Run `mise run verify` before you report a change as done. It runs `fmt-check`, `
 | How it looks | `ui.render_of(id)?` for one element, `ui.shot(name)?` to keep a PNG, `ui.film(frames, seconds)?` for an animation and `before.diff(&after, 2)` for changed regions. |
 | The whole run | `ui.record()` then `ui.transcript()`: steps, what each changed, and a digest that is the same on every run. |
 
-To drive an app without writing a test, give it a script. `ROUGE_SCRIPT=steps.txt cargo run` (or `ROUGE_SCRIPT=-` for stdin) builds the first window headless, runs one step on each line, prints the transcript and exits with an error if a step fails. `ROUGE_SHOTS=dir` keeps the images and `ROUGE_SCRIPT_FORMAT=json` prints JSON.
+To drive an app without writing a test, give it a script. `ROUGE_SCRIPT=steps.txt cargo run` (or `ROUGE_SCRIPT=-` for stdin) builds the first window headless, runs one step on each line, prints the transcript and exits with an error if a step fails. `app_storage` keeps nothing between script runs, so each run starts from empty state. `ROUGE_SHOTS=dir` keeps the images and `ROUGE_SCRIPT_FORMAT=json` prints JSON.
 
 ```
 click add
@@ -48,7 +48,21 @@ outline --interactive
 shot after count
 ```
 
-The steps are `click`, `double-click`, `right-click`, `hover`, `tap`, `type`, `press`, `scroll`, `drag`, `size`, `advance`, `run`, `idle`, `outline`, `diff`, `text`, `rect`, `work`, `shot`, `film`, `expect` and `explain`. A target is a test id (`row#2` for the third match), a quoted text, or `@x,y`. `TestUi::play` runs one step in a test.
+The steps are `click`, `double-click`, `right-click`, `hover`, `tap`, `type`, `press`, `scroll`, `drag`, `size`, `advance`, `run`, `idle`, `outline`, `diff`, `text`, `rect`, `inspect`, `work`, `shot`, `film`, `expect` and `explain`. A target is a test id (`row#2` for the third match), a quoted text, `@x,y` in the window or `row@x,y` from the top-left of `row`. `TestUi::play` runs one step in a test.
+
+To watch or drive an app that is already running, build it with the `devtools` feature (`mise run run todomvc` does) and use `rouge ui` (`cargo run -p rouge-cli -- ui ...`). Every action by the user, by you or by the app itself is one numbered turn that carries the step and what it changed.
+
+| To | Use |
+|---|---|
+| Find running apps and windows | `rouge ui ls` |
+| Run steps | `rouge ui do 'click add; expect text count "Count: 1"'`. The reply also shows turns by anyone else since your last call. |
+| See what the user just did | `rouge ui history` (the last 20), `history 5` or `history --since 41` |
+| Let the user show you something | `rouge ui wait`: it returns once they have acted and then paused |
+| Ask which element they mean | `rouge ui pick`: they click it (or press Ctrl+Shift+C first) and you get its outline |
+| Act only if nothing changed unseen | `rouge ui do --at 45 'click delete'` |
+| Turn a session into a test | `rouge ui export --since 38` prints steps for `ROUGE_SCRIPT` or `ui.play` |
+
+`inspect <target>` is a step that prints one element, what it is inside and what is below it. A real press or key in the window stops your step, and the reply says `interrupted` with the user's turn. `shot` and `film` print the path of a PNG under `$XDG_RUNTIME_DIR/rouge`. Devtools listen in debug builds unless `ROUGE_DEVTOOLS=0`, and in release builds only with `ROUGE_DEVTOOLS=1`.
 
 A failed lookup names the closest test ids on screen, a click that another element would receive names that element, and a UI that never settles names what keeps it busy. Read the error before you add a probe.
 
