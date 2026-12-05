@@ -6,7 +6,7 @@ use crate::compositor::{EffectSlot, MotionId, ScrollLinked, ScrollState};
 use crate::container::{COMPACT_WIDTH, Container, InputKind, input};
 use crate::event::{
     Cursor, DragAxis, DragEvent, FileDropEvent, FocusEvent, ImeEvent, IntoChord, Key, KeyEvent,
-    Modifiers, PinchEvent, PointerEvent, ScrollEvent,
+    PinchEvent, PointerEvent, ScrollEvent,
 };
 use crate::focus::FocusHandle;
 use crate::motion::{MotionOp, MotionProp};
@@ -1061,32 +1061,18 @@ impl Text {
         self.text_prop(spans, TextOp::Spans)
     }
 
-    pub fn on_range_hover(self, f: impl Fn(Option<usize>) + 'static) -> Self {
-        self.on_range_hover_with_modifiers(move |index, _| f(index))
-    }
-
-    pub fn on_range_hover_with_modifiers(
-        mut self,
-        f: impl Fn(Option<usize>, Modifiers) + 'static,
-    ) -> Self {
+    pub fn on_range_hover(mut self, f: impl Fn(Option<usize>) + 'static) -> Self {
         let owner = Scope::current();
-        self.0.spec.extras().text_hover = Some(Rc::new(move |hit: Option<TextHit>, modifiers| {
-            run_in(owner, || f(hit.map(|hit| hit.index), modifiers));
+        self.0.spec.extras().text_hover = Some(Rc::new(move |hit: Option<TextHit>| {
+            run_in(owner, || f(hit.map(|hit| hit.index)));
         }));
         self
     }
 
-    pub fn on_range_click(self, f: impl Fn(Option<usize>) + 'static) -> Self {
-        self.on_range_click_with_modifiers(move |index, _| f(index))
-    }
-
-    pub fn on_range_click_with_modifiers(
-        mut self,
-        f: impl Fn(Option<usize>, Modifiers) + 'static,
-    ) -> Self {
+    pub fn on_range_click(mut self, f: impl Fn(Option<usize>) + 'static) -> Self {
         let owner = Scope::current();
-        self.0.spec.extras().text_click = Some(Rc::new(move |hit: Option<TextHit>, modifiers| {
-            run_in(owner, || f(hit.map(|hit| hit.index), modifiers));
+        self.0.spec.extras().text_click = Some(Rc::new(move |hit: Option<TextHit>| {
+            run_in(owner, || f(hit.map(|hit| hit.index)));
         }));
         self
     }

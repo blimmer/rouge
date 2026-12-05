@@ -101,7 +101,6 @@ pub struct VirtualListHandle {
 struct RowRequest {
     index: usize,
     align: Align,
-    top_offset: f32,
     top_inset: f32,
 }
 
@@ -135,16 +134,6 @@ impl VirtualListHandle {
         self.request.set(Some(RowRequest {
             index,
             align,
-            top_offset: 0.0,
-            top_inset: 0.0,
-        }));
-    }
-
-    pub fn scroll_to_row_offset(self, index: usize, offset: f32) {
-        self.request.set(Some(RowRequest {
-            index,
-            align: Align::Top,
-            top_offset: offset,
             top_inset: 0.0,
         }));
     }
@@ -153,7 +142,6 @@ impl VirtualListHandle {
         self.request.set(Some(RowRequest {
             index,
             align: Align::Visible,
-            top_offset: 0.0,
             top_inset,
         }));
     }
@@ -661,7 +649,6 @@ fn attach_handle<T: Clone + Eq + Hash + 'static>(
         let Some(RowRequest {
             index,
             align,
-            top_offset,
             top_inset,
         }) = handle.request.get()
         else {
@@ -681,7 +668,7 @@ fn attach_handle<T: Clone + Eq + Hash + 'static>(
             let visible_top =
                 current.offset.y + top_inset.clamp(0.0, (viewport.height - 1.0).max(0.0));
             let y = match align {
-                Align::Top => top + top_offset.clamp(0.0, (bottom - top).max(0.0)),
+                Align::Top => top,
                 Align::Center => (top + bottom - viewport.height) / 2.0,
                 Align::Bottom => bottom - viewport.height,
                 Align::Visible

@@ -1,4 +1,3 @@
-use crate::event::Modifiers;
 use crate::path::Path;
 use crate::prop::{IntoProp, Prop};
 use crate::style::{DelegateStyle, Styled};
@@ -13,7 +12,7 @@ use rouge_theme::Role;
 use std::ops::Range;
 use std::rc::Rc;
 
-pub(crate) type HitListener = Rc<dyn Fn(Option<TextHit>, Modifiers)>;
+pub(crate) type HitListener = Rc<dyn Fn(Option<TextHit>)>;
 type MeasureFn = Rc<dyn Fn(&mut Measure<'_>, f32) -> f32>;
 
 #[derive(Clone)]
@@ -316,18 +315,18 @@ impl Canvas {
         self
     }
 
-    pub fn on_text_hover(mut self, f: impl Fn(Option<TextHit>, Modifiers) + 'static) -> Self {
+    pub fn on_text_hover(mut self, f: impl Fn(Option<TextHit>) + 'static) -> Self {
         let owner = Scope::current();
-        self.div.spec.extras().text_hover = Some(Rc::new(move |hit, modifiers| {
-            run_in(owner, || f(hit, modifiers));
+        self.div.spec.extras().text_hover = Some(Rc::new(move |hit| {
+            run_in(owner, || f(hit));
         }));
         self
     }
 
-    pub fn on_text_click(mut self, f: impl Fn(Option<TextHit>, Modifiers) + 'static) -> Self {
+    pub fn on_text_click(mut self, f: impl Fn(Option<TextHit>) + 'static) -> Self {
         let owner = Scope::current();
-        self.div.spec.extras().text_click = Some(Rc::new(move |hit, modifiers| {
-            run_in(owner, || f(hit, modifiers));
+        self.div.spec.extras().text_click = Some(Rc::new(move |hit| {
+            run_in(owner, || f(hit));
         }));
         self
     }

@@ -1,7 +1,7 @@
 use super::layers::Slot;
 use super::{Element, ElementId, Interaction, Tree};
 use crate::event::{
-    Chord, Cursor, DragEvent, FileDropEvent, FocusEvent, ImeEvent, KeyEvent, Modifiers, PinchEvent,
+    Chord, Cursor, DragEvent, FileDropEvent, FocusEvent, ImeEvent, KeyEvent, PinchEvent,
     PointerEvent, ScrollEvent,
 };
 use crate::keymap::Keymap;
@@ -111,7 +111,7 @@ impl Tree {
         }
     }
 
-    pub(crate) fn effective_bindings(&self) -> Vec<(TypeId, Chord)> {
+    fn effective_bindings(&self) -> Vec<(TypeId, Chord)> {
         let path = self.focus_path();
         let mut bindings = Vec::new();
         let mut seen: Vec<Chord> = Vec::new();
@@ -190,12 +190,12 @@ impl Tree {
         .unwrap_or_default()
     }
 
-    pub(crate) fn text_click(&self, path: &[ElementId], point: Point, modifiers: Modifiers) {
+    pub(crate) fn text_click(&self, path: &[ElementId], point: Point) {
         batch(|| {
             for id in path.iter().rev() {
                 let extras = self.elements[*id].extras();
                 if let Some(callback) = extras.and_then(|extras| extras.text_click.as_ref()) {
-                    callback(self.text_hit(*id, point), modifiers);
+                    callback(self.text_hit(*id, point));
                 }
             }
         });
@@ -246,7 +246,7 @@ impl Tree {
         false
     }
 
-    pub(crate) fn set_pointer(&mut self, point: Option<Point>, modifiers: Modifiers) {
+    pub(crate) fn set_pointer(&mut self, point: Option<Point>) {
         if self.capture.is_some() {
             return;
         }
@@ -258,13 +258,13 @@ impl Tree {
         batch(|| {
             for id in self.hover_path.iter().filter(|id| !path.contains(id)) {
                 if let Some(callback) = text_hover(id) {
-                    callback(None, modifiers);
+                    callback(None);
                 }
             }
             if let Some(point) = point {
                 for id in &path {
                     if let Some(callback) = text_hover(id) {
-                        callback(self.text_hit(*id, point), modifiers);
+                        callback(self.text_hit(*id, point));
                     }
                 }
             }

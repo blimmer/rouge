@@ -121,9 +121,9 @@ fn named_regions_and_runs_are_found_by_name_and_follow_the_canvas() -> TestResul
         div().p(10.0).child(drawing.w(150.0).h(40.0))
     });
     ui.advance(0.0);
-    let region = ui.bounds_of("left-half").ok_or("region")?;
+    let region = ui.rect_of("left-half")?;
     assert_eq!(region, Rect::new(10.0, 10.0, 75.0, 40.0));
-    let label = ui.bounds_of("label").ok_or("named run")?;
+    let label = ui.rect_of("label")?;
     assert_eq!(label.origin, Point::new(90.0, 10.0));
     assert!(
         label.size.width > 20.0,
@@ -149,8 +149,8 @@ fn tagged_runs_report_the_hovered_and_clicked_byte_and_clipped_runs_report_overf
             );
         })
         .track_overflow(overflow)
-        .on_text_hover(move |hit, _| seen.borrow_mut().push(hit))
-        .on_text_click(move |hit, _| pressed.borrow_mut().push(hit))
+        .on_text_hover(move |hit| seen.borrow_mut().push(hit))
+        .on_text_click(move |hit| pressed.borrow_mut().push(hit))
         .w(300.0)
         .h(40.0)
     });
@@ -194,7 +194,7 @@ fn right_aligned_runs_end_at_their_origin() -> TestResult {
         .h(40.0)
     });
     ui.advance(0.0);
-    let number = ui.bounds_of("number").ok_or("number")?;
+    let number = ui.rect_of("number")?;
     assert!((number.max().x - 100.0).abs() < 0.01, "{number:?}");
     assert!(number.origin.x < 100.0);
     Ok(())
@@ -209,14 +209,14 @@ fn measured_canvas_sizes_to_its_wrapped_text_and_rewraps_on_resize() -> TestResu
     let mut ui = TestUiBuilder::default().size(500.0, 600.0).build(move || {
         div().flex().col().w(move || width.get()).child(
             wrapped(content, signal(Color::BLACK))
-                .on_text_click(move |hit, _| pressed.borrow_mut().push(hit))
+                .on_text_click(move |hit| pressed.borrow_mut().push(hit))
                 .element(|canvas| canvas.test_id("wrapped"))
                 .w_full(),
         )
     });
     ui.advance(0.0);
-    let wide = ui.bounds_of("wrapped").ok_or("canvas")?;
-    let body = ui.bounds_of("body").ok_or("named run")?;
+    let wide = ui.rect_of("wrapped")?;
+    let body = ui.rect_of("body")?;
     assert!(body.size.height > LINE * 1.5, "the text wraps: {body:?}");
     assert!(
         (wide.size.height - body.size.height - PADDING).abs() <= 1.0,
@@ -225,8 +225,8 @@ fn measured_canvas_sizes_to_its_wrapped_text_and_rewraps_on_resize() -> TestResu
 
     width.set(200.0);
     ui.advance(0.0);
-    let narrow = ui.bounds_of("wrapped").ok_or("canvas")?;
-    let body = ui.bounds_of("body").ok_or("named run")?;
+    let narrow = ui.rect_of("wrapped")?;
+    let body = ui.rect_of("body")?;
     assert!(
         narrow.size.height > wide.size.height,
         "{wide:?} -> {narrow:?}"
@@ -260,7 +260,7 @@ fn measured_canvas_relayouts_only_when_its_height_changes() -> TestResult {
         )
     });
     ui.advance(0.0);
-    let single = ui.bounds_of("wrapped").ok_or("canvas")?;
+    let single = ui.rect_of("wrapped")?;
 
     let (layouts, _) = ui.passes();
     color.set(Color::RED);
@@ -271,7 +271,7 @@ fn measured_canvas_relayouts_only_when_its_height_changes() -> TestResult {
 
     content.set(PARAGRAPH.to_owned());
     ui.advance(0.0);
-    let grown = ui.bounds_of("wrapped").ok_or("canvas")?;
+    let grown = ui.rect_of("wrapped")?;
     assert!(ui.passes().0 > layouts);
     assert!(
         grown.size.height > single.size.height * 2.0,
@@ -301,7 +301,7 @@ fn wrapped_runs_mark_each_continuation_line_at_the_given_edge() -> TestResult {
         .h(300.0)
     });
     ui.advance(0.0);
-    let body = ui.bounds_of("body").ok_or("named run")?;
+    let body = ui.rect_of("body")?;
     let lines = (body.size.height / LINE).round() as usize;
     let marks = ui.bounds_of_all("body:continuation");
     assert!(lines > 2, "{body:?}");
