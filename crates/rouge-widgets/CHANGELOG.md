@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1](https://github.com/jcarver989/rouge/compare/rouge-widgets-v0.11.0...rouge-widgets-v0.11.1) - 2026-12-04
+
+### Other
+
+- Rich text composer: formatting stored as marks, sent as Markdown ([#48](https://github.com/jcarver989/rouge/pull/48))
+
 ## [0.11.0](https://github.com/jcarver989/rouge/compare/rouge-widgets-v0.10.0...rouge-widgets-v0.11.0) - 2026-12-04
 
 ### Added
