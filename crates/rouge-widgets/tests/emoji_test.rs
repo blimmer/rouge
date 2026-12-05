@@ -118,3 +118,20 @@ fn arrow_keys_walk_the_grid_by_cell_and_by_row() -> TestResult {
     assert_eq!(picked.get(), ["🎉"]);
     Ok(())
 }
+
+#[test]
+fn switching_category_builds_only_the_rows_in_view() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let mut ui = component_test().size(400.0, 500.0).build(move || {
+        view! { <emoji_picker on_pick={|_: String| ()} test_id="emoji"/> }
+    });
+    let (switched, work) =
+        ui.measure(|ui| ui.perform(AccessRole::Button, "People & body", Action::Click))?;
+    assert!(switched?);
+    work.at_most(&[
+        ("elements_created", 200),
+        ("elements_painted", 260),
+        ("layout_computations", 700),
+    ])?;
+    Ok(())
+}

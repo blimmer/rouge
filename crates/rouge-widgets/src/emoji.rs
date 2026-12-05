@@ -9,10 +9,13 @@ use crate::util::TestId;
 use emojis::{Emoji, Group};
 use rouge_core::access;
 use rouge_core::{
-    Apply, Color, Div, Fill, FocusPolicy, Key, KeyEvent, Role, Styled, component, div, dynamic, px,
-    scroll, text, view,
+    Apply, Color, Div, Fill, FocusPolicy, Key, KeyEvent, Point, Role, RowKey, Styled, View,
+    VirtualListHandle, component, div, dynamic, px, show, text, view, virtual_list,
+    virtual_list_handle,
 };
-use rouge_reactive::{Callback, effect, memo, signal};
+use rouge_reactive::{
+    Callback, Memo, ReadSignal, Selector, Signal, effect, memo, selector, signal, untrack,
+};
 use std::rc::Rc;
 
 #[component]
@@ -61,21 +64,14 @@ pub fn emoji_picker(
         highlighted.set(0);
     });
     let current = memo(move || shown.with(|(_, emoji)| emoji.get(highlighted.get()).copied()));
-    let pick = move |emoji: &Emoji| on_pick.call(emoji.as_str().to_owned());
-    let keys = move |key: &Key| {
-        let Some(last) = shown.with(|(_, emoji)| emoji.len().checked_sub(1)) else {
-            return false;
-        };
-        let at = highlighted.get_untracked().min(last);
-        highlighted.set(match key {
-            Key::ArrowDown => (at + COLUMNS).min(last),
-            Key::ArrowUp => at.saturating_sub(COLUMNS),
-            Key::ArrowRight if !searching() => (at + 1).min(last),
-            Key::ArrowLeft if !searching() => at.saturating_sub(1),
-            _ => return false,
-        });
-        true
+    let grid = Grid {
+        shown,
+        highlighted,
+        selected: selector(move || highlighted.get()),
+        scroll: virtual_list_handle(),
+        on_pick,
     };
+    let keys = move |key: &Key| grid.step(key, searching());
     let tabs = sections.iter().enumerate().map(|(index, (name, icon, _))| {
         icon_button(*icon, (*name).to_owned())
             .control_size(ControlSize::Small)
@@ -84,31 +80,8 @@ pub fn emoji_picker(
             .on_click(move || {
                 query.set(String::new());
                 category.set(index);
-                highlighted.set(0);
+                grid.reset();
             })
-    });
-    let cell_id = id.clone();
-    let grid = dynamic(move || {
-        let (name, emoji) = shown.get();
-        if emoji.is_empty() {
-            return view! { <div p=Space::X2><muted_text>"No emoji found"</muted_text></div> };
-        }
-        let cells = emoji.into_iter().enumerate().map(|(position, emoji)| {
-            cell(emoji, move || highlighted.get() == position)
-                .when_some(cell_id.part(code(emoji)), Div::test_id)
-                .on_hover(move |inside| {
-                    if inside {
-                        highlighted.set(position);
-                    }
-                })
-                .on_activate(move || pick(emoji))
-        });
-        view! {
-            <div flex col gap=Space::X1>
-                <text caption muted>{name}</text>
-                <div flex flex_wrap w=GRID_WIDTH>{..cells}</div>
-            </div>
-        }
     });
     let preview = dynamic(move || {
         current.get().map(|emoji| {
@@ -135,27 +108,129 @@ pub fn emoji_picker(
                  }}
                  on_submit={move |_: String| {
                      if let Some(emoji) = current.get_untracked() {
-                         pick(emoji);
+                         grid.pick(emoji);
                      }
                  }}/>
             <div flex justify_between w=GRID_WIDTH>{..tabs}</div>
-            <scroll max_h=px(GRID_HEIGHT)>{grid}</scroll>
+            {emoji_grid(grid, id)}
             {separator().border_color(Role::BorderSubtle)}
             {preview}
         </div>
     }
 }
 
+#[derive(Clone, Copy)]
+struct Grid {
+    shown: Memo<(&'static str, Vec<&'static Emoji>)>,
+    highlighted: Signal<usize>,
+    selected: Selector<usize>,
+    scroll: VirtualListHandle,
+    on_pick: Callback<(String,)>,
+}
+
+impl Grid {
+    fn rows(self) -> usize {
+        self.shown.with(|(_, emoji)| emoji.len().div_ceil(COLUMNS))
+    }
+
+    fn row(self, row: usize) -> Vec<&'static Emoji> {
+        self.shown.with(|(_, emoji)| row_of(emoji, row).to_vec())
+    }
+
+    fn row_key(self, row: usize) -> RowKey<(usize, Vec<&'static str>)> {
+        let codes = self.row(row).iter().map(|emoji| emoji.as_str()).collect();
+        RowKey::new((row, codes), 0)
+    }
+
+    fn step(self, key: &Key, searching: bool) -> bool {
+        let Some(last) = self.shown.with(|(_, emoji)| emoji.len().checked_sub(1)) else {
+            return false;
+        };
+        let at = self.highlighted.get_untracked().min(last);
+        let Some(next) = next_highlight(key, at, last, searching) else {
+            return false;
+        };
+        self.highlighted.set(next);
+        self.scroll.reveal_row(next / COLUMNS, 0.0);
+        true
+    }
+
+    fn reset(self) {
+        self.highlighted.set(0);
+        self.scroll.scroll_to(Point::ZERO);
+    }
+
+    fn pick(self, emoji: &Emoji) {
+        self.on_pick.call(emoji.as_str().to_owned());
+    }
+}
+
+fn next_highlight(key: &Key, at: usize, last: usize, searching: bool) -> Option<usize> {
+    match key {
+        Key::ArrowDown => Some((at + COLUMNS).min(last)),
+        Key::ArrowUp => Some(at.saturating_sub(COLUMNS)),
+        Key::ArrowRight if !searching => Some((at + 1).min(last)),
+        Key::ArrowLeft if !searching => Some(at.saturating_sub(1)),
+        _ => None,
+    }
+}
+
+fn row_of<'a>(emoji: &'a [&'static Emoji], row: usize) -> &'a [&'static Emoji] {
+    let start = (row * COLUMNS).min(emoji.len());
+    &emoji[start..(start + COLUMNS).min(emoji.len())]
+}
+
+fn emoji_grid(grid: Grid, test_id: Option<String>) -> impl View {
+    let name = move || grid.shown.with(|(name, _)| *name);
+    view! {
+        <div flex col gap=Space::X1>
+            <show when={move || grid.rows() > 0} otherwise=no_results>
+                <text caption muted>{name}</text>
+            </show>
+            <virtual_list count={move || grid.rows()} row_height=CELL let:row
+                 row_identity={move |row| grid.row_key(row)} handle=grid.scroll overscan=OVERSCAN
+                 w=GRID_WIDTH max_h=px(GRID_HEIGHT)>
+                {grid_row(grid, row, test_id.clone())}
+            </virtual_list>
+        </div>
+    }
+}
+
+fn no_results() -> Div {
+    view! { <div p=Space::X2><muted_text>"No emoji found"</muted_text></div> }
+}
+
+fn grid_row(grid: Grid, row: usize, test_id: Option<String>) -> Div {
+    let cells = untrack(|| grid.row(row))
+        .into_iter()
+        .enumerate()
+        .map(|(column, emoji)| {
+            grid_cell(grid, row * COLUMNS + column, emoji)
+                .when_some(test_id.part(code(emoji)), Div::test_id)
+        });
+    view! { <div flex w=GRID_WIDTH h=CELL>{..cells}</div> }
+}
+
+fn grid_cell(grid: Grid, position: usize, emoji: &'static Emoji) -> Div {
+    cell(emoji, grid.selected.is(position))
+        .on_hover(move |inside| {
+            if inside {
+                grid.highlighted.set(position);
+            }
+        })
+        .on_activate(move || grid.pick(emoji))
+}
+
 pub(crate) fn code(emoji: &Emoji) -> &str {
     emoji.shortcode().unwrap_or(emoji.name())
 }
 
-fn cell(emoji: &'static Emoji, highlighted: impl Fn() -> bool + 'static) -> Div {
+fn cell(emoji: &'static Emoji, highlighted: ReadSignal<bool>) -> Div {
     view! {
         <div flex flex_none items_center justify_center size=CELL rounded=Radius::Inner
              border=1.0 border_color=Color::TRANSPARENT role=access::Role::Button
              access_label={format!(":{}:", code(emoji))}
-             bg={move || if highlighted() { Fill::Role(Role::SurfaceSelected) } else { Fill::Color(Color::TRANSPARENT) }}>
+             bg={move || if highlighted.get() { Fill::Role(Role::SurfaceSelected) } else { Fill::Color(Color::TRANSPARENT) }}>
             <text text_size=EMOJI_SIZE no_wrap>{emoji.as_str()}</text>
         </div>
     }
@@ -182,3 +257,4 @@ const EMOJI_SIZE: f32 = ICON_SIZE_LARGE;
 const PREVIEW_EMOJI: f32 = Space::X6.px();
 const GRID_HEIGHT: f32 = 60.0 * UNIT;
 const MAX_RESULTS: usize = COLUMNS * 12;
+const OVERSCAN: usize = 2;
