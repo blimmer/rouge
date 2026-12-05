@@ -42,15 +42,37 @@ impl Language {
         }
     }
 
-    fn comment(self) -> &'static str {
-        if self == Language::Rust { "//" } else { "#" }
-    }
-
-    fn keywords(self) -> &'static [&'static str] {
-        if self == Language::Rust {
-            RUST_KEYWORDS
+    fn token(self, rest: &str, first: char) -> (usize, Token) {
+        let (comment, keywords) = match self {
+            Language::Rust => ("//", RUST_KEYWORDS),
+            Language::Config => ("#", CONFIG_KEYWORDS),
+            Language::Plain => return (rest.len(), Token::Plain),
+        };
+        if rest.starts_with(comment) {
+            (rest.len(), Token::Comment)
+        } else if first == '"' {
+            (string_len(rest), Token::String)
+        } else if self == Language::Rust
+            && let Some(len) = char_len(rest)
+        {
+            (len, Token::String)
+        } else if first.is_ascii_digit() {
+            (number_len(rest), Token::Number)
+        } else if is_word(first) {
+            let len = rest.find(|c| !is_word(c)).unwrap_or(rest.len());
+            let (word, after) = rest.split_at(len);
+            let token = if keywords.contains(&word) {
+                Token::Keyword
+            } else if after.starts_with('(') || after.starts_with("!(") || after.starts_with("![") {
+                Token::Function
+            } else if first.is_uppercase() {
+                Token::Type
+            } else {
+                Token::Plain
+            };
+            (len, token)
         } else {
-            CONFIG_KEYWORDS
+            (first.len_utf8(), Token::Plain)
         }
     }
 }
@@ -63,95 +85,32 @@ pub(super) struct HighlightedLine {
 
 pub(super) fn highlight(line: &str, language: Language) -> Rc<HighlightedLine> {
     let text = line.replace('\t', "    ");
-    let spans = if language == Language::Plain {
-        vec![Span {
+    let mut spans = Vec::<Span>::new();
+    if language == Language::Plain {
+        spans.push(Span {
             range: 0..text.len(),
             token: Token::Plain,
-        }]
+        });
     } else {
-        let mut lexer = Lexer {
-            rest: &text,
-            offset: 0,
-            start: 0,
-            language,
-            spans: Vec::new(),
-        };
-        lexer.run();
-        lexer.spans
-    };
-    Rc::new(HighlightedLine { text, spans })
-}
-
-struct Lexer<'a> {
-    rest: &'a str,
-    offset: usize,
-    start: usize,
-    language: Language,
-    spans: Vec<Span>,
-}
-
-impl<'a> Lexer<'a> {
-    fn run(&mut self) {
+        let mut end = 0;
         loop {
-            self.take_while(char::is_whitespace);
-            let Some(first) = self.rest.chars().next() else {
+            let rest = text[end..].trim_start();
+            let Some(first) = rest.chars().next() else {
                 break;
             };
-            if self.rest.starts_with(self.language.comment()) {
-                self.push(self.rest.len(), Token::Comment);
-            } else if first == '"' {
-                self.push(string_len(self.rest), Token::String);
-            } else if let Some(len) =
-                char_len(self.rest).filter(|_| self.language == Language::Rust)
-            {
-                self.push(len, Token::String);
-            } else if first.is_ascii_digit() {
-                self.push(number_len(self.rest), Token::Number);
-            } else if is_word(first) {
-                let len = self.rest.find(|c| !is_word(c)).unwrap_or(self.rest.len());
-                let token = self.classify(&self.rest[..len], &self.rest[len..]);
-                self.push(len, token);
-            } else {
-                self.push(first.len_utf8(), Token::Plain);
+            let (len, token) = language.token(rest, first);
+            let start = end;
+            end = text.len() - rest.len() + len;
+            match spans.last_mut() {
+                Some(last) if last.token == token => last.range.end = end,
+                _ => spans.push(Span {
+                    range: start..end,
+                    token,
+                }),
             }
         }
     }
-
-    fn classify(&self, word: &str, after: &str) -> Token {
-        if self.language.keywords().contains(&word) {
-            Token::Keyword
-        } else if after.starts_with('(') || after.starts_with("!(") || after.starts_with("![") {
-            Token::Function
-        } else if word.starts_with(char::is_uppercase) {
-            Token::Type
-        } else {
-            Token::Plain
-        }
-    }
-
-    fn take(&mut self, len: usize) -> &'a str {
-        let (head, tail) = self.rest.split_at(len);
-        self.rest = tail;
-        self.offset += len;
-        head
-    }
-
-    fn take_while(&mut self, matches: impl Fn(char) -> bool) -> &'a str {
-        let len = self.rest.find(|c| !matches(c)).unwrap_or(self.rest.len());
-        self.take(len)
-    }
-
-    fn push(&mut self, len: usize, token: Token) {
-        self.take(len);
-        match self.spans.last_mut() {
-            Some(last) if last.token == token => last.range.end = self.offset,
-            _ => self.spans.push(Span {
-                range: self.start..self.offset,
-                token,
-            }),
-        }
-        self.start = self.offset;
-    }
+    Rc::new(HighlightedLine { text, spans })
 }
 
 fn is_word(c: char) -> bool {
