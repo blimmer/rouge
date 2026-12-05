@@ -2,6 +2,8 @@ use super::{App, AppError};
 use crate::platform::{default_menus, window_root};
 use rouge_core::testing::{TestUiBuilder, Transcript};
 use rouge_reactive::Runtime;
+#[cfg(feature = "tokio-rt")]
+use rouge_reactive::set_tokio;
 use rouge_widgets::standalone_fonts;
 use std::env::var_os;
 use std::ffi::OsStr;
@@ -21,6 +23,10 @@ impl App {
         shots: Option<PathBuf>,
     ) -> Result<Transcript, AppError> {
         let _entered = Runtime::new().enter();
+        #[cfg(feature = "tokio-rt")]
+        if let Some(handle) = self.tokio.take() {
+            set_tokio(handle);
+        }
         let none = || AppError::Script("the app has no window".into());
         let (options, root) = take(&mut self.windows)
             .into_iter()
