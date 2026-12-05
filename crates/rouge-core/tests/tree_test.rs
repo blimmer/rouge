@@ -1,3 +1,4 @@
+use crate::common::only_composited;
 use rouge_core::Corners;
 use rouge_core::Wake;
 use rouge_core::testing::{
@@ -134,12 +135,7 @@ fn compositor_properties_move_content_and_hit_testing_without_layout_or_paint() 
     x.set(100.0);
     assert_eq!(ui.next_frame(), Wake::Now);
     assert!(ui.update_at(0.1));
-    let work = ui.stats() - stats;
-    assert_eq!(
-        (work.layouts, work.paints, work.layer_paints),
-        (0, 0, 0),
-        "no layout pass, no paint pass and no layer repainted"
-    );
+    only_composited(ui.stats() - stats)?;
     let img = ui.render()?;
     assert_eq!(img.pixel(10, 10), WHITE, "moved away");
     assert_eq!(img.pixel(110, 10), RED, "moved here");
@@ -377,12 +373,7 @@ fn glass_on_an_element_that_paints_nothing_moves_with_its_layer_transform() -> T
         edge > 60 && edge < 200,
         "glass moved over the edge and blurs it: {edge}"
     );
-    let work = ui.stats() - stats;
-    assert_eq!(
-        (work.layouts, work.paints, work.layer_paints),
-        (0, 0, 0),
-        "moving glass is compositor-only"
-    );
+    only_composited(ui.stats() - stats)?;
     Ok(())
 }
 
