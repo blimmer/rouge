@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2](https://github.com/jcarver989/rouge/compare/rouge-v0.11.1...rouge-v0.11.2) - 2026-12-05
+
+### Added
+
+- *(rouge)* Follow the desktop portal's text scale and colour scheme on Linux
+
+### Fixed
+
+- *(rouge)* Enter the app's tokio runtime when running a script
+
 ## [0.11.1](https://github.com/jcarver989/rouge/compare/rouge-v0.11.0...rouge-v0.11.1) - 2026-12-04
 
 ### Other

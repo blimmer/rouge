@@ -3398,10 +3398,11 @@ dependencies = [
 
 [[package]]
 name = "muda"
-version = "0.22.1"
+version = "0.22.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe2b1ef95ccb2983c8459d869337c0d5a9e2a2c52b32a994f185111cb59f9b52"
+checksum = "3e7609cfd65ff44fcff6158e8213370778297a978c1bc0633be63a79b8900a73"
 dependencies = [
+ "block2 0.6.2",
  "crossbeam-channel",
  "dpi",
  "keyboard-types",
@@ -3409,6 +3410,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-ui-kit 0.3.2",
  "png",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
@@ -3758,6 +3760,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -4694,7 +4697,7 @@ dependencies = [
 
 [[package]]
 name = "rouge"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "accesskit_android",
  "accesskit_winit",
@@ -4774,7 +4777,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -4850,7 +4853,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-markdown"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "linkify",
  "pulldown-cmark",
@@ -4885,7 +4888,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-render"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "bytemuck",
  "half",
@@ -4906,7 +4909,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-stories"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rouge",
  "serde",
@@ -4916,7 +4919,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-syntax"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "arborium-asm",
  "arborium-bash",
@@ -4990,7 +4993,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-theme"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -5018,7 +5021,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-webview"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "android-activity",
  "block2 0.6.2",
@@ -5045,7 +5048,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-widgets"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "emojis",
  "kurbo",

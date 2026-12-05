@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.13.0...rouge-core-v0.14.0) - 2026-12-05
+
+### Added
+
+- *(core)* Let an app choose its appearance with appearance_mode
+
+### Fixed
+
+- *(core)* Hint glyphs drawn below twice device scale
+
 ## [0.13.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.12.0...rouge-core-v0.13.0) - 2026-12-04
 
 ### Other
