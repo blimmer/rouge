@@ -1,7 +1,7 @@
 use super::edit::block_text;
 use super::events::On;
 use super::layers::Slot;
-use super::{Element, ElementId, Interaction, Kind, TextData, Tree};
+use super::{Element, ElementId, Interaction, Kind, TextData, Tree, Walk};
 use crate::access::{AccessOp, Decrement, Increment, Semantics};
 use crate::text::{TextSelection, TextWrap, access::TextRuns};
 use accesskit::{
@@ -178,19 +178,17 @@ impl Tree {
     }
 
     pub(super) fn mark_access_subtree(&mut self, id: ElementId) {
-        let Some(access) = &mut self.access else {
+        if self.access.is_none() {
             return;
-        };
-        let mut pending = vec![id];
-        while let Some(element) = pending.pop().and_then(|id| {
-            access.dirty.push(id);
-            self.elements.get(id)
-        }) {
-            pending.extend(&element.children);
         }
-        access
-            .dirty
-            .extend(self.elements.get(id).and_then(|element| element.parent));
+        let mut dirty = vec![id];
+        if let Some(element) = self.elements.get(id) {
+            dirty.extend(self.walk(element.children.iter().copied(), |_, _| Walk::Both));
+            dirty.extend(element.parent);
+        }
+        if let Some(access) = &mut self.access {
+            access.dirty.extend(dirty);
+        }
     }
 
     pub(crate) fn set_access(&mut self, id: ElementId, op: AccessOp) {
@@ -368,36 +366,31 @@ impl Tree {
     }
 
     fn access_text(&self, id: ElementId) -> String {
-        let mut words: Vec<&str> = Vec::new();
-        let mut pending: Vec<_> = self.elements[id].children.iter().rev().copied().collect();
-        while let Some(id) = pending.pop() {
-            let element = &self.elements[id];
+        let words = self.walk(self.elements[id].children.iter().copied(), |_, element| {
             if element.inaccessible() || element.interactive() {
-                continue;
+                Walk::Prune
+            } else if spoken(element).is_some() {
+                Walk::Yield
+            } else {
+                Walk::Descend
             }
-            match element.kind.text() {
-                Some(text) if !text.content.trim().is_empty() => words.push(text.content.trim()),
-                _ => pending.extend(element.children.iter().rev()),
-            }
-        }
+        });
+        let words: Vec<&str> = words.filter_map(|id| spoken(&self.elements[id])).collect();
         words.join(" ")
     }
 
     fn access_children(&self, id: ElementId) -> Vec<ElementId> {
-        let mut children = Vec::new();
-        let mut pending: Vec<_> = self.elements[id].children.iter().rev().copied().collect();
-        while let Some(id) = pending.pop() {
-            let element = &self.elements[id];
+        let children = self.elements[id].children.iter().copied();
+        let nodes = self.walk(children, |_, element| {
             if element.inaccessible() {
-                continue;
-            }
-            if element.is_node() {
-                children.push(id);
+                Walk::Prune
+            } else if element.is_node() {
+                Walk::Yield
             } else {
-                pending.extend(element.children.iter().rev());
+                Walk::Descend
             }
-        }
-        children
+        });
+        nodes.collect()
     }
 
     fn access_poses(&self, id: ElementId) -> Poses {
@@ -530,4 +523,9 @@ impl Tree {
         }
         node
     }
+}
+
+fn spoken(element: &Element) -> Option<&str> {
+    let text = element.kind.text()?.content.trim();
+    (!text.is_empty()).then_some(text)
 }

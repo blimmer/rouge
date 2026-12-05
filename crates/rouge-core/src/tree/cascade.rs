@@ -137,14 +137,12 @@ impl Tree {
     }
 
     pub(super) fn refresh_variant_subtree(&mut self, id: ElementId) {
-        self.refresh_variant(id);
-        let children = self.elements[id].children.clone();
-        for child in children {
-            self.refresh_variant_subtree(child);
+        for id in self.subtree(id) {
+            self.refresh_variant(id);
         }
     }
 
-    fn refresh_variant(&mut self, id: ElementId) {
+    pub(super) fn refresh_variant(&mut self, id: ElementId) {
         let varies = self
             .elements
             .get(id)

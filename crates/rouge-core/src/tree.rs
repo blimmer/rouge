@@ -26,6 +26,7 @@ use rustc_hash::FxHashMap;
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 use std::any::{Any, TypeId};
 use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::iter::from_fn;
 use std::mem::replace;
 use std::ops::Sub;
 use std::rc::Rc;
@@ -385,6 +386,14 @@ impl Sub for FrameStats {
             ..self
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    Yield,
+    Descend,
+    Both,
+    Prune,
 }
 
 pub(crate) struct Tree {
@@ -766,10 +775,43 @@ impl Tree {
     }
 
     fn connect(&mut self, child: ElementId) {
-        self.refresh_variant_subtree(child);
+        let subtree = self.subtree(child);
+        for id in &subtree {
+            self.refresh_variant(*id);
+        }
         self.refresh_text_subtree(child);
-        self.sync_backing_subtree(child);
+        for id in &subtree {
+            self.sync_backing(*id);
+        }
         self.mark_access_subtree(child);
+    }
+
+    fn walk(
+        &self,
+        roots: impl IntoIterator<Item = ElementId>,
+        visit: impl Fn(ElementId, &Element) -> Walk,
+    ) -> impl Iterator<Item = ElementId> {
+        let mut pending: Vec<ElementId> = roots.into_iter().collect();
+        pending.reverse();
+        from_fn(move || {
+            while let Some(id) = pending.pop() {
+                let Some(element) = self.elements.get(id) else {
+                    continue;
+                };
+                let walk = visit(id, element);
+                if matches!(walk, Walk::Descend | Walk::Both) {
+                    pending.extend(element.children.iter().rev());
+                }
+                if matches!(walk, Walk::Yield | Walk::Both) {
+                    return Some(id);
+                }
+            }
+            None
+        })
+    }
+
+    fn subtree(&self, id: ElementId) -> Vec<ElementId> {
+        self.walk([id], |_, _| Walk::Both).collect()
     }
 
     fn restructured(&mut self, parent: ElementId) {

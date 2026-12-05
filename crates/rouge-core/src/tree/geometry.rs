@@ -1,11 +1,12 @@
 use super::layers::Slot;
-use super::{Element, ElementId, Tree};
+use super::{Element, ElementId, Tree, Walk};
 use crate::canvas::{PaintOp, TextHit};
 use crate::event::DragAxis;
 use rouge_reactive::batch;
 use rouge_render::{Affine, Corners, Point, Rect, Size};
 use std::borrow::Cow;
-use std::iter::{from_fn, successors};
+use std::cmp::Ordering;
+use std::iter::successors;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaintRegion {
@@ -304,17 +305,35 @@ impl Tree {
         steps.flatten().collect()
     }
 
+    pub(super) fn nearest<T>(
+        &self,
+        candidates: impl Iterator<Item = (ElementId, T)>,
+        position: Point,
+        target: Option<ElementId>,
+    ) -> Option<T> {
+        let gap = |value: f32, low: f32, high: f32| (low - value).max(value - high).max(0.0);
+        let scored = candidates.map(|(id, item)| {
+            let rect = self.window_bounds(id);
+            let vertical = gap(position.y, rect.origin.y, rect.max().y);
+            let horizontal = gap(position.x, rect.origin.x, rect.max().x);
+            ((target != Some(id), vertical, horizontal), item)
+        });
+        let nearest = scored.min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+        nearest.map(|(_, item)| item)
+    }
+
+    pub(super) fn scroll_ancestor(&self, id: ElementId) -> Option<ElementId> {
+        let mut chain = self.chain(id).into_iter().rev();
+        chain.find(|id| self.elements[*id].scroll().is_some())
+    }
+
     pub(super) fn visible_preorder(&self, from: ElementId) -> impl Iterator<Item = ElementId> + '_ {
-        let mut pending = vec![from];
-        from_fn(move || {
-            while let Some(id) = pending.pop() {
-                let element = &self.elements[id];
-                if !element.hidden() {
-                    pending.extend(element.children.iter().rev());
-                    return Some(id);
-                }
+        self.walk([from], |_, element| {
+            if element.hidden() {
+                Walk::Prune
+            } else {
+                Walk::Both
             }
-            None
         })
     }
 

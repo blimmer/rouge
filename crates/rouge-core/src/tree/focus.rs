@@ -1,6 +1,6 @@
 use super::edit::EditScope;
 use super::events::{Event, Listener, On};
-use super::{Element, ElementId, Interaction, Tree};
+use super::{Element, ElementId, Interaction, Tree, Walk};
 use crate::event::FocusEvent;
 use crate::style::Dirty;
 use crate::window::{Sent, WindowCommand};
@@ -275,13 +275,8 @@ impl Tree {
                     break;
                 }
                 if let Some(region) = tracked(id) {
-                    let mut found = Vec::new();
-                    self.collect(
-                        self.root,
-                        &mut |scope| extension(scope) == Some(region),
-                        &mut found,
-                    );
-                    if let Some(scope) = found.pop() {
+                    let found = self.reachable(self.root, |scope| extension(scope) == Some(region));
+                    if let Some(scope) = found.last() {
                         owner = Some(scope);
                         break;
                     }
@@ -289,28 +284,19 @@ impl Tree {
             }
             owner
         } else {
-            let mut found = Vec::new();
-            self.collect(self.root, &mut |id| scoped(&id), &mut found);
-            found.pop()
+            self.reachable(self.root, |id| scoped(&id)).last()
         };
-        let mut stops = Vec::new();
         let stop = |id: ElementId| {
             self.elements[id]
                 .focus()
                 .is_some_and(|focus| focus.tab_index >= 0)
         };
-        self.collect(scope.unwrap_or(self.root), &mut |id| stop(id), &mut stops);
+        let mut stops: Vec<_> = self.reachable(scope.unwrap_or(self.root), stop).collect();
         if let Some(region) = scope.and_then(extension)
             && !region.get_untracked().is_empty()
         {
-            let mut regions = Vec::new();
-            self.collect(
-                self.root,
-                &mut |id| tracked(id) == Some(region),
-                &mut regions,
-            );
-            for id in regions {
-                self.collect(id, &mut |id| stop(id), &mut stops);
+            for id in self.reachable(self.root, |id| tracked(id) == Some(region)) {
+                stops.extend(self.reachable(id, stop));
             }
         }
         stops.sort_by_key(
@@ -322,21 +308,19 @@ impl Tree {
         stops
     }
 
-    fn collect(
+    fn reachable(
         &self,
-        id: ElementId,
-        wanted: &mut impl FnMut(ElementId) -> bool,
-        out: &mut Vec<ElementId>,
-    ) {
-        let element = &self.elements[id];
-        if element.hidden() || element.disabled() {
-            return;
-        }
-        if wanted(id) {
-            out.push(id);
-        }
-        for child in &element.children {
-            self.collect(*child, wanted, out);
-        }
+        from: ElementId,
+        wanted: impl Fn(ElementId) -> bool,
+    ) -> impl Iterator<Item = ElementId> {
+        self.walk([from], move |id, element| {
+            if element.hidden() || element.disabled() {
+                Walk::Prune
+            } else if wanted(id) {
+                Walk::Both
+            } else {
+                Walk::Descend
+            }
+        })
     }
 }
