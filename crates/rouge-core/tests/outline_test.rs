@@ -2,11 +2,10 @@ use crate::common::counter;
 use rouge_core::access::Role;
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{Outline, Point, Styled, div, each, scroll, text};
-use rouge_reactive::{ReadSignal, Runtime, signal};
+use rouge_reactive::{ReadSignal, signal};
 
-#[test]
+#[rouge_core::test]
 fn an_outline_lists_roles_names_text_bounds_and_states_without_repeating_a_label() -> TestResult {
-    let _rt = Runtime::new().enter();
     let ui = counter();
     assert_eq!(
         ui.outline().to_string(),
@@ -24,9 +23,8 @@ fn an_outline_lists_roles_names_text_bounds_and_states_without_repeating_a_label
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_outline_narrows_to_a_subtree_a_depth_the_interactive_or_the_visible() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = list(6);
     let outline = ui.outline();
     let ids = |outline: &Outline| outline.test_ids().map(str::to_owned).collect::<Vec<_>>();
@@ -46,9 +44,8 @@ fn an_outline_narrows_to_a_subtree_a_depth_the_interactive_or_the_visible() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_diff_reports_only_what_was_added_removed_or_changed() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     let before = ui.outline();
     assert_eq!(before.diff(&before).to_string(), "no change");
@@ -78,9 +75,8 @@ fn a_diff_reports_only_what_was_added_removed_or_changed() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn nodes_that_move_together_are_reported_as_one_line() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, top) = TestUiBuilder::default().size(200.0, 400.0).build_with(|| {
         let top = signal(0.0);
         let rows = (0..4).map(|row| text(format!("row {row}")).h(20.0));
@@ -102,9 +98,8 @@ fn nodes_that_move_together_are_reported_as_one_line() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn long_text_is_cut_to_keep_one_short_line_per_node() {
-    let _rt = Runtime::new().enter();
     let long = "word ".repeat(40);
     let ui = TestUi::new(move || text(long.clone()).test_id("long"));
     let shown = ui.outline().to_string();

@@ -7,7 +7,7 @@ use rouge_core::{
     Canvas, Color, ImageFormat, Point, Styled, TextAlign, TextRun, canvas, div, editable,
     rich_text, text,
 };
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 
 #[test]
 fn utf16_and_byte_offsets_convert_and_floor_inside_a_character() {
@@ -515,10 +515,9 @@ fn truncated_text_keeps_decorations_and_selections_within_what_it_shows() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn a_truncated_label_yields_its_room_to_rigid_siblings_without_help_from_its_ancestors()
 -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div().size_full().flex().items_start().child(
             div()
@@ -567,9 +566,8 @@ fn hits_share_one_shaping_and_span_colors_apply_at_paint() {
     assert_eq!(wide.line_count(), 1);
 }
 
-#[test]
+#[rouge_core::test]
 fn steady_frames_neither_shape_nor_break_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let tint = signal(Color::RED);
     let mut ui = TestUi::new(move || {
         let field = editable(signal(String::new()))

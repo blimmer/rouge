@@ -1,10 +1,9 @@
 use rouge_core::testing::TestUi;
 use rouge_core::{BoxShadow, Color, Corners, Styled, div, pct, px};
-use rouge_reactive::{Runtime, memo, signal};
+use rouge_reactive::{memo, signal};
 
-#[test]
+#[rouge_core::test]
 fn props_accept_values_closures_signals_and_memos() {
-    let _rt = Runtime::new().enter();
     let color = signal(Color::RED);
     let width = signal(10.0f32);
     let wide = memo(move || width.get() * 2.0);

@@ -13,15 +13,14 @@ use rouge_core::{
     Color, Keyframes, Menu, MenuItem, Point, PointerButton, Rect, Styled, canvas, div, dynamic,
     scroll,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use std::assert_matches;
 use std::fs::read;
 use std::path::PathBuf;
 use tempfile::tempdir;
 
-#[test]
+#[rouge_core::test]
 fn the_builder_sets_the_window_size_scale_and_clear_color() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default()
         .size(40.0, 20.0)
         .scale(2.0)
@@ -35,9 +34,8 @@ fn the_builder_sets_the_window_size_scale_and_clear_color() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn build_with_hands_back_what_the_root_closure_made() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, clicks) = TestUiBuilder::default().build_with(|| {
         let clicks = signal(0);
         let target = div()
@@ -58,9 +56,8 @@ fn build_with_hands_back_what_the_root_closure_made() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn run_and_wait_until_advance_the_clock_in_steps() -> TestResult {
-    let _rt = Runtime::new().enter();
     let x = signal(0.0);
     let mut ui = TestUi::canvas(move || {
         let moving = div().size(20.0).bg(Color::RED).translate_x(x);
@@ -75,9 +72,8 @@ fn run_and_wait_until_advance_the_clock_in_steps() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn test_ids_follow_dynamic_replacements_and_keep_paint_order() -> TestResult {
-    let _rt = Runtime::new().enter();
     let wide = signal(false);
     let clicks = signal(0);
     let mut ui = TestUi::new(|| {
@@ -110,9 +106,8 @@ fn test_ids_follow_dynamic_replacements_and_keep_paint_order() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn visible_rect_of_distinguishes_clipped_content_from_missing_content() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         scroll()
             .test_id("scroller")
@@ -134,9 +129,8 @@ fn visible_rect_of_distinguishes_clipped_content_from_missing_content() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn visible_rect_of_clips_named_canvas_regions_to_the_window() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div().test_id("viewport").size_full().child(
             canvas(|painter| painter.region("region", Rect::new(20.0, 20.0, 40.0, 40.0)))
@@ -155,9 +149,8 @@ fn visible_rect_of_clips_named_canvas_regions_to_the_window() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn drag_on_uses_the_public_drag_gesture() -> TestResult {
-    let _rt = Runtime::new().enter();
     let moved = signal(Point::ZERO);
     let mut ui = TestUi::new(|| {
         div()
@@ -170,9 +163,8 @@ fn drag_on_uses_the_public_drag_gesture() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn input_helpers_target_elements_by_test_id() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (saved, secondary, scrolled, dropped, second) = (
         signal(0),
         signal(0),
@@ -227,9 +219,8 @@ fn input_helpers_target_elements_by_test_id() -> TestResult {
 #[derive(Clone, Copy)]
 struct Save;
 
-#[test]
+#[rouge_core::test]
 fn a_frame_that_changes_no_pixels_is_drawn_but_not_presented() -> TestResult {
-    let _rt = Runtime::new().enter();
     let color = signal(Color::RED);
     let mut ui = TestUi::new(move || div().size(10.0).bg(move || color.get()));
     assert_eq!(ui.draw()?.presented, 1, "the first frame is shown");
@@ -241,9 +232,8 @@ fn a_frame_that_changes_no_pixels_is_drawn_but_not_presented() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn memory_reports_the_bytes_the_renderer_holds_for_the_window() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default()
         .size(100.0, 50.0)
         .scale(2.0)
@@ -253,9 +243,8 @@ fn memory_reports_the_bytes_the_renderer_holds_for_the_window() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn trim_memory_frees_what_the_renderer_holds_until_the_next_frame() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| div().size(10.0).bg(Color::RED));
     ui.draw()?;
     ui.trim_memory()?;
@@ -264,9 +253,8 @@ fn trim_memory_frees_what_the_renderer_holds_until_the_next_frame() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn compositor_frames_counts_only_the_frames_the_compositor_wakes_for() -> TestResult {
-    let _rt = Runtime::new().enter();
     let steps = (0..4u8).fold(Keyframes::new(), |keyframes, step| {
         let (start, end) = (f32::from(step) / 4.0, f32::from(step + 1) / 4.0);
         let x = f32::from(step) * 10.0;
@@ -304,9 +292,8 @@ fn compositor_frames_counts_only_the_frames_the_compositor_wakes_for() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_element_renders_alone_and_a_diff_names_the_elements_that_changed() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = swatches();
     let swatch = ui.render_of("second")?;
     assert_eq!((swatch.width, swatch.height), (40, 40));
@@ -319,9 +306,8 @@ fn an_element_renders_alone_and_a_diff_names_the_elements_that_changed() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn shots_are_kept_as_png_files_named_by_the_test() -> TestResult {
-    let _rt = Runtime::new().enter();
     let dir = tempdir()?;
     let mut ui = swatches();
     let loose = ui.shot("loose")?;
@@ -347,9 +333,8 @@ fn shots_are_kept_as_png_files_named_by_the_test() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_film_lays_frames_of_an_animation_side_by_side() -> TestResult {
-    let _rt = Runtime::new().enter();
     let x = signal(0.0);
     let mut ui = TestUi::canvas(move || {
         let moving = div().size(20.0).bg(Color::RED).translate_x(x);

@@ -3,11 +3,10 @@ use rouge_core::{
     Appearance, EditAction, MenuItem, Point, Styled, WindowCommand, appearance, div, editable,
     route, window_focused, window_handle,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 
-#[test]
+#[rouge_core::test]
 fn appearance_and_title_are_reactive_and_window_commands_are_owned_by_each_ui() {
-    let _rt = Runtime::new().enter();
     let (mut ui, (window, appearance)) =
         TestUiBuilder::default().build_with(|| (div(), (window_handle(), appearance())));
     assert_eq!(appearance.get(), Appearance::Light);
@@ -26,18 +25,16 @@ fn appearance_and_title_are_reactive_and_window_commands_are_owned_by_each_ui() 
     window.close();
 }
 
-#[test]
+#[rouge_core::test]
 fn the_root_view_reads_the_system_appearance_while_it_is_built() {
-    let _rt = Runtime::new().enter();
     let (_ui, seen) = TestUiBuilder::default()
         .appearance(Appearance::Dark)
         .build_with(|| (div(), appearance().get_untracked()));
     assert_eq!(seen, Appearance::Dark);
 }
 
-#[test]
+#[rouge_core::test]
 fn shared_menu_actions_reach_the_focused_editor() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("selected".to_owned());
     let mut ui = TestUiBuilder::default().build(|| editable(value).w(180.0));
     ui.click(Point::new(15.0, 10.0));
@@ -49,9 +46,8 @@ fn shared_menu_actions_reach_the_focused_editor() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn menu_callbacks_run_in_the_dispatching_windows_scope() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().build(div);
     let mut other = TestUiBuilder::default().build(div);
     let callback = MenuItem::callback("Rename", || window_handle().set_title("callback"));
@@ -68,9 +64,8 @@ fn menu_callbacks_run_in_the_dispatching_windows_scope() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn window_focus_is_reactive_and_focusing_is_a_window_command() {
-    let _rt = Runtime::new().enter();
     let (mut ui, (window, focused)) =
         TestUiBuilder::default().build_with(|| (div(), (window_handle(), window_focused())));
     assert!(focused.get());
@@ -85,9 +80,8 @@ fn window_focus_is_reactive_and_focusing_is_a_window_command() {
     assert!(focused.get());
 }
 
-#[test]
+#[rouge_core::test]
 fn dispatching_an_action_reaches_the_focused_handlers_through_the_window() {
-    let _rt = Runtime::new().enter();
     let pings = signal(0);
     let (mut ui, window) = TestUiBuilder::default().build_with(move || {
         let root = div().on_action(move |_: &Ping| pings.update(|pings| *pings += 1));
@@ -101,9 +95,8 @@ fn dispatching_an_action_reaches_the_focused_handlers_through_the_window() {
 #[derive(Clone, Copy)]
 struct Ping;
 
-#[test]
+#[rouge_core::test]
 fn the_route_follows_the_host_and_navigation_is_sent_to_it() {
-    let _rt = Runtime::new().enter();
     let (mut ui, (route, handle)) =
         TestUiBuilder::default().build_with(|| (div(), (route(), window_handle())));
     assert_eq!(route.get_untracked(), "");

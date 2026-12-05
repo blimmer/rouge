@@ -3,11 +3,10 @@ use rouge_core::{
     Align, Cursor, EditAction, MemoryClipboard, Modifiers, Point, PointerButton, Rect, RowKey,
     Styled, TextBreak, View, VirtualListHandle, div, text, virtual_list, virtual_list_handle,
 };
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 
-#[test]
+#[rouge_core::test]
 fn dragging_across_texts_selects_and_copies_them_joined_by_lines() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(two_texts);
     scene
         .ui
@@ -16,9 +15,8 @@ fn dragging_across_texts_selects_and_copies_them_joined_by_lines() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_selection_is_painted_behind_the_selected_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(two_texts);
     let before = scene.ui.render()?;
     let area = scene.bounds("beta")?;
@@ -34,9 +32,8 @@ fn a_selection_is_painted_behind_the_selected_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn double_click_selects_a_word_and_triple_click_the_whole_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(two_texts);
     let word = scene.bounds("beta")?.center();
     scene.ui.click_times(word, 2);
@@ -46,9 +43,8 @@ fn double_click_selects_a_word_and_triple_click_the_whole_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dragging_after_a_double_click_extends_by_whole_words() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(two_texts);
     let word = scene.bounds("beta")?.center();
     let delta = scene.bounds("delta")?;
@@ -63,9 +59,8 @@ fn dragging_after_a_double_click_extends_by_whole_words() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn shift_click_extends_the_selection_from_its_anchor() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(two_texts);
     scene.ui.click_times(scene.start_of("alpha")?, 1);
     scene.ui.set_modifiers(Modifiers::SHIFT);
@@ -75,9 +70,8 @@ fn shift_click_extends_the_selection_from_its_anchor() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_click_or_escape_clears_the_selection() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(two_texts);
     scene
         .ui
@@ -94,9 +88,8 @@ fn a_click_or_escape_clears_the_selection() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn select_all_copies_every_text_with_its_separator_and_skips_unselectable_ones() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(|| {
         div()
             .flex()
@@ -126,9 +119,8 @@ fn select_all_copies_every_text_with_its_separator_and_skips_unselectable_ones()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_edit_menu_copy_action_copies_the_selection() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(two_texts);
     scene
         .ui
@@ -138,9 +130,8 @@ fn the_edit_menu_copy_action_copies_the_selection() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn clicks_inside_the_scope_still_reach_their_handlers() -> TestResult {
-    let _rt = Runtime::new().enter();
     let clicked = signal(0);
     let mut scene = Scene::new(move || {
         div().flex().col().child(text("alpha beta")).child(
@@ -160,9 +151,8 @@ fn clicks_inside_the_scope_still_reach_their_handlers() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn text_inside_an_activatable_control_is_left_out_of_a_selection() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(|| {
         div()
             .flex()
@@ -177,9 +167,8 @@ fn text_inside_an_activatable_control_is_left_out_of_a_selection() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_pointer_is_a_text_cursor_only_over_selectable_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(|| {
         div()
             .flex()
@@ -199,9 +188,8 @@ fn the_pointer_is_a_text_cursor_only_over_selectable_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn copying_rows_that_scrolled_out_of_a_virtual_list_uses_snapshots_and_row_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let list = virtual_list_handle();
     let mut scene = Scene::new(move || rows(list, signal(0)));
     let number = scene.ui.rect_of("number-1")?;
@@ -228,9 +216,8 @@ fn copying_rows_that_scrolled_out_of_a_virtual_list_uses_snapshots_and_row_text(
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dragging_past_the_bottom_of_a_list_scrolls_it_and_extends_the_selection() -> TestResult {
-    let _rt = Runtime::new().enter();
     let list = virtual_list_handle();
     let mut scene = Scene::new(move || rows(list, signal(0)));
     let from = scene.start_of("row")?;
@@ -255,9 +242,8 @@ fn dragging_past_the_bottom_of_a_list_scrolls_it_and_extends_the_selection() -> 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scrolling_a_list_mid_drag_extends_the_selection_to_the_row_under_the_pointer() -> TestResult {
-    let _rt = Runtime::new().enter();
     let list = virtual_list_handle();
     let mut scene = Scene::new(move || rows(list, signal(0)));
     let from = scene.start_of("row")?;
@@ -275,9 +261,8 @@ fn scrolling_a_list_mid_drag_extends_the_selection_to_the_row_under_the_pointer(
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_row_replaced_under_a_selection_drops_it_even_when_scrolled_out_of_view() -> TestResult {
-    let _rt = Runtime::new().enter();
     let list = virtual_list_handle();
     let revision = signal(0);
     let mut scene = Scene::new(move || rows(list, revision));
@@ -291,9 +276,8 @@ fn a_row_replaced_under_a_selection_drops_it_even_when_scrolled_out_of_view() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_selection_uses_the_list_it_started_in_and_does_not_hide_plain_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut scene = Scene::new(|| {
         let list = |label: &'static str| {
             div().h(ROW_HEIGHT).child(
@@ -321,9 +305,8 @@ fn a_selection_uses_the_list_it_started_in_and_does_not_hide_plain_text() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn shrinking_an_unkeyed_list_invalidates_a_selection_past_its_new_end() -> TestResult {
-    let _rt = Runtime::new().enter();
     let size = signal(25);
     let mut scene = Scene::new(move || {
         div().h(LIST_HEIGHT).child(

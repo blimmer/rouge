@@ -2,11 +2,10 @@ use crate::common::{counter, field, lifting, press, settle};
 use rouge_core::inspect::{Actor, Journal};
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{Point, PointerButton, Styled, Ui, div, text};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 
-#[test]
+#[rouge_core::test]
 fn each_thing_the_user_does_becomes_a_turn_with_what_it_changed() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = lifting(counter());
     assert!(!settle(&mut ui, false));
     click(&mut ui, "add")?;
@@ -26,9 +25,8 @@ fn each_thing_the_user_does_becomes_a_turn_with_what_it_changed() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_change_nobody_made_becomes_an_app_turn_unless_input_is_still_being_lifted() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, label) = labelled();
     settle(&mut ui, false);
     label.set("Saved".to_owned());
@@ -49,9 +47,8 @@ fn a_change_nobody_made_becomes_an_app_turn_unless_input_is_still_being_lifted()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn focus_that_a_press_moves_lands_on_that_press() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = lifting(field());
     settle(&mut ui, false);
     click(&mut ui, "field")?;
@@ -67,9 +64,8 @@ fn focus_that_a_press_moves_lands_on_that_press() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_press_held_while_a_turn_settles_starts_its_turn_where_that_turn_ended() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, label) = labelled();
     settle(&mut ui, false);
     ui.journaled(|journal, ui| journal.open(ui, Actor::Agent, "idle".to_owned()));
@@ -88,9 +84,8 @@ fn a_press_held_while_a_turn_settles_starts_its_turn_where_that_turn_ended() -> 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_agent_turn_opened_during_a_press_keeps_the_journal_in_order() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, label) = labelled();
     settle(&mut ui, false);
     let status = ui.center_of("status")?;
@@ -108,9 +103,8 @@ fn an_agent_turn_opened_during_a_press_keeps_the_journal_in_order() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_element_that_only_moves_makes_no_app_turn_and_a_small_move_no_change() {
-    let _rt = Runtime::new().enter();
     let top = signal(0.0);
     let mut ui = TestUiBuilder::default().size(200.0, 100.0).build(move || {
         let marker = text("Here").h(20.0).mt(move || top.get()).test_id("marker");
@@ -128,9 +122,8 @@ fn an_element_that_only_moves_makes_no_app_turn_and_a_small_move_no_change() {
     assert_eq!(shown(&ui), ["#1 [agent] idle"]);
 }
 
-#[test]
+#[rouge_core::test]
 fn the_journal_keeps_its_newest_turns_and_numbers_never_restart() {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     Ui::record(&mut ui, Journal::new(2));
     for step in ["one", "two", "three"] {

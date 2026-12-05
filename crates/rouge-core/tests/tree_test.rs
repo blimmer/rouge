@@ -4,12 +4,11 @@ use rouge_core::testing::{
     BLACK, BLUE, GREEN, RED, TestResult, TestUi, TestUiBuilder, WHITE, assert_near, counter,
 };
 use rouge_core::{Color, Div, Glass, Point, Spring, Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_render::Command;
 
-#[test]
+#[rouge_core::test]
 fn elements_get_layers_only_when_they_use_compositor_features() {
-    let _rt = Runtime::new().enter();
     let ui = TestUi::canvas(|| {
         div()
             .size_full()
@@ -25,9 +24,8 @@ fn elements_get_layers_only_when_they_use_compositor_features() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn relayouts_count_the_nodes_they_compute_and_the_bounds_they_visit() {
-    let _rt = Runtime::new().enter();
     let width = signal(10.0);
     let mut ui = TestUi::new(move || {
         div()
@@ -52,9 +50,8 @@ fn relayouts_count_the_nodes_they_compute_and_the_bounds_they_visit() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn repaints_count_only_the_elements_of_the_dirty_layer() {
-    let _rt = Runtime::new().enter();
     let color = signal(Color::RED);
     let mut ui = TestUi::new(move || {
         div().size_full().child(div().size(10.0)).child(
@@ -80,9 +77,8 @@ fn repaints_count_only_the_elements_of_the_dirty_layer() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn adjacent_row_layers_share_device_pixel_edges() -> TestResult {
-    let _rt = Runtime::new().enter();
     for (scale, top, start, end, rasterized) in [
         (1.8125, 0.0, 0, 145, false),
         (1.8125, 0.0, 0, 145, true),
@@ -122,9 +118,8 @@ fn adjacent_row_layers_share_device_pixel_edges() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn compositor_properties_move_content_and_hit_testing_without_layout_or_paint() -> TestResult {
-    let _rt = Runtime::new().enter();
     let x = signal(0.0f32);
     let (clicks, click) = counter();
     let mut ui = TestUi::canvas(|| {
@@ -159,9 +154,8 @@ fn compositor_properties_move_content_and_hit_testing_without_layout_or_paint() 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn transforms_compose_through_nested_layers() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         let inner = div()
             .size(20.0)
@@ -182,9 +176,8 @@ fn transforms_compose_through_nested_layers() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scale_and_rotation_pivot_on_the_element_center() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         let square = div()
             .absolute()
@@ -218,9 +211,8 @@ fn scale_and_rotation_pivot_on_the_element_center() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn paint_changes_repaint_only_the_layer_they_are_in() -> TestResult {
-    let _rt = Runtime::new().enter();
     let inner = signal(Color::RED);
     let outer = signal(Color::WHITE);
     let mut ui = TestUi::canvas(|| {
@@ -256,9 +248,8 @@ fn paint_changes_repaint_only_the_layer_they_are_in() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn content_after_a_nested_layer_composites_above_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         div()
             .size_full()
@@ -297,9 +288,8 @@ fn content_after_a_nested_layer_composites_above_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn invisible_layers_are_skipped_and_not_hittable() -> TestResult {
-    let _rt = Runtime::new().enter();
     let opacity = signal(0.0f32);
     let clicks = signal(0);
     let mut ui = TestUi::canvas(|| {
@@ -326,9 +316,8 @@ fn invisible_layers_are_skipped_and_not_hittable() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn backdrop_blurs_content_behind_the_element_and_keeps_children_sharp() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         let glass = div()
             .absolute()
@@ -362,9 +351,8 @@ fn backdrop_blurs_content_behind_the_element_and_keeps_children_sharp() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn glass_on_an_element_that_paints_nothing_moves_with_its_layer_transform() -> TestResult {
-    let _rt = Runtime::new().enter();
     let x = signal(0.0f32);
     let mut ui = TestUi::canvas(|| {
         let glass = div()
@@ -398,9 +386,8 @@ fn glass_on_an_element_that_paints_nothing_moves_with_its_layer_transform() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn nested_layers_are_clipped_by_an_ancestor_that_hides_overflow() -> TestResult {
-    let _rt = Runtime::new().enter();
     let x = signal(0.0f32);
     let mut ui = TestUi::canvas(|| {
         let wide = div().w(80.0).h(20.0).bg(Color::RED).translate_x(x);

@@ -1,7 +1,7 @@
 use crate::tree_common::{Random, edit};
 use rouge_core::testing::{RED, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{Color, Palette, Role, StyleDelta, Styled, Theme, div, each, scroll, text};
-use rouge_reactive::{ReadSignal, Runtime, Signal, signal};
+use rouge_reactive::{ReadSignal, Signal, signal};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Rows {
@@ -10,9 +10,8 @@ enum Rows {
     Wrapped,
 }
 
-#[test]
+#[rouge_core::test]
 fn edited_scroll_content_matches_a_fresh_frame() -> TestResult {
-    let _rt = Runtime::new().enter();
     let ids = signal((0..128).collect::<Vec<u32>>());
     let hot = signal(false);
     let width = signal(49.0);
@@ -47,9 +46,8 @@ fn edited_scroll_content_matches_a_fresh_frame() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn cached_rows_match_a_fresh_frame_after_any_edit() -> TestResult {
-    let _rt = Runtime::new().enter();
     let ids = signal(Vec::<u32>::new());
     let tall = signal(0u32);
     for wrapped in [false, true] {
@@ -75,9 +73,8 @@ fn cached_rows_match_a_fresh_frame_after_any_edit() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn cached_rows_follow_text_styles_inherited_from_outside_them() -> TestResult {
-    let _rt = Runtime::new().enter();
     let warm = signal(false);
     let build = move || {
         TestUiBuilder::default().size(96.0, 200.0).build(move || {
@@ -99,9 +96,8 @@ fn cached_rows_follow_text_styles_inherited_from_outside_them() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn content_hidden_during_a_theme_change_repaints_when_shown() -> TestResult {
-    let _rt = Runtime::new().enter();
     let hidden = signal(false);
     let (mut ui, theme) = TestUiBuilder::default().build_with(|| {
         let rows = (0..128).map(|_| div().w(80.0).h(1.0).bg(Role::Accent));
@@ -128,9 +124,8 @@ fn content_hidden_during_a_theme_change_repaints_when_shown() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn every_glyph_renders_after_the_atlas_fills_up() -> TestResult {
-    let _rt = Runtime::new().enter();
     let first = signal(200u32);
     let build = move || glyph_sheets(first);
     let mut ui = build();
@@ -147,9 +142,8 @@ fn every_glyph_renders_after_the_atlas_fills_up() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn large_glyphs_draw_as_images_outside_the_atlas() -> TestResult {
-    let _rt = Runtime::new().enter();
     let size = signal(400.0);
     let mut ui = TestUiBuilder::default().size(400.0, 500.0).build(move || {
         div()

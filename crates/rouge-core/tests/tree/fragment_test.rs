@@ -1,3 +1,4 @@
+use crate::common::row_widths;
 use crate::tree_common::{Random, edit};
 use rouge_core::Wake;
 use rouge_core::testing::{LINEAR, RED, TestResult, TestUi, TestUiBuilder};
@@ -5,11 +6,10 @@ use rouge_core::{
     Color, Key, KeyEvent, Point, Pose, Rect, Styled, View, div, dynamic, each, editable,
     focus_handle, overlay, show,
 };
-use rouge_reactive::{ReadSignal, Runtime, signal};
+use rouge_reactive::{ReadSignal, signal};
 
-#[test]
+#[rouge_core::test]
 fn shows_inside_each_rows_inside_a_show_keep_their_order_through_reorders() {
-    let _rt = Runtime::new().enter();
     let items = signal(vec![1u32, 2, 3]);
     let hidden = signal(0u32);
     let open = signal(true);
@@ -61,9 +61,8 @@ fn shows_inside_each_rows_inside_a_show_keep_their_order_through_reorders() {
     assert_eq!(row_widths(&mut ui), [5.0, 40.0, 41.0, 20.0, 21.0, 7.0]);
 }
 
-#[test]
+#[rouge_core::test]
 fn rows_removed_together_inside_a_show_animate_out_while_the_rest_close_the_gap() -> TestResult {
-    let _rt = Runtime::new().enter();
     let items = signal(vec![1u32, 2, 3]);
     let mut ui = TestUi::new(move || {
         let row = |id: ReadSignal<u32>| {
@@ -102,9 +101,8 @@ fn rows_removed_together_inside_a_show_animate_out_while_the_rest_close_the_gap(
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_focused_field_rebuilt_inside_a_reordered_each_row_keeps_focus_and_its_caret() -> TestResult {
-    let _rt = Runtime::new().enter();
     let items = signal((1..=200u32).collect::<Vec<_>>());
     let version = signal(0u32);
     let value = signal("hello".to_owned());
@@ -156,9 +154,8 @@ fn a_focused_field_rebuilt_inside_a_reordered_each_row_keeps_focus_and_its_caret
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn any_edit_to_an_each_leaves_its_rows_in_order_between_their_siblings() {
-    let _rt = Runtime::new().enter();
     let items = signal(Vec::<u32>::new());
     let hidden = signal(0u32);
     let mut ui = TestUi::new(move || {
@@ -201,9 +198,8 @@ fn any_edit_to_an_each_leaves_its_rows_in_order_between_their_siblings() {
     }
 }
 
-#[test]
+#[rouge_core::test]
 fn closing_an_autofocused_overlay_returns_focus_to_the_element_that_had_it() {
-    let _rt = Runtime::new().enter();
     let open = signal(false);
     let (mut ui, [trigger, inner]) = TestUiBuilder::default().build_with(move || {
         let (trigger, inner) = (focus_handle(), focus_handle());
@@ -229,9 +225,8 @@ fn closing_an_autofocused_overlay_returns_focus_to_the_element_that_had_it() {
     assert!(trigger.is_focused(), "and closing it gives focus back");
 }
 
-#[test]
+#[rouge_core::test]
 fn a_fragment_root_view_mounts_below_overlays_opened_before_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let visible = signal(false);
     let (mut ui, clicked) = TestUiBuilder::default().build_with(move || {
         let clicked = signal(Vec::new());
@@ -263,18 +258,16 @@ fn a_fragment_root_view_mounts_below_overlays_opened_before_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_empty_root_view_mounts_nothing() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| ());
     assert_eq!(ui.stats().elements, 1, "only the window root");
     assert!(!ui.focus_next(false));
     assert!(ui.bounds_at(Point::new(10.0, 10.0)).is_some());
 }
 
-#[test]
+#[rouge_core::test]
 fn a_parent_whose_only_child_is_absolutely_positioned_can_lose_and_regain_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let visible = signal(true);
     let mut ui = TestUi::new(move || {
         let child = || div().absolute().left(10.0).top(10.0).size(20.0);
@@ -291,19 +284,6 @@ fn a_parent_whose_only_child_is_absolutely_positioned_can_lose_and_regain_it() -
     ui.advance(0.0);
     assert_eq!(ui.bounds(15.0, 15.0)?, Rect::new(10.0, 10.0, 20.0, 20.0));
     Ok(())
-}
-
-fn row_widths(ui: &mut TestUi) -> Vec<f32> {
-    let mut widths = Vec::new();
-    let mut x = 0.5;
-    while let Some(b) = ui
-        .bounds_at(Point::new(x, 5.0))
-        .filter(|b| b.size.height == 10.0)
-    {
-        widths.push(b.size.width);
-        x = b.origin.x + b.size.width + 0.5;
-    }
-    widths
 }
 
 fn box_name(id: u32, index: usize) -> String {

@@ -2,7 +2,7 @@ use rouge_core::testing::TestUiBuilder;
 use rouge_core::{
     Chord, ChordError, FileDropEvent, FileDropPhase, Key, KeyEvent, Modifiers, Point, Styled, div,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 
 #[test]
 fn chords_parse_modifiers_named_keys_and_characters() -> Result<(), ChordError> {
@@ -61,9 +61,8 @@ fn typed_whitespace_control_characters_become_named_keys() {
     assert_eq!(Key::character("A"), Key::Character("a".into()));
 }
 
-#[test]
+#[rouge_core::test]
 fn dropped_files_reach_the_element_under_the_pointer_or_else_the_focus_path() {
-    let _rt = Runtime::new().enter();
     let (mut ui, dropped) = TestUiBuilder::default().size(200.0, 100.0).build_with(|| {
         let dropped = signal(Vec::new());
         let target = div()

@@ -15,9 +15,8 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn a_virtual_list_underlay_sits_behind_the_rows_and_scrolls_with_them() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(|| {
         let underlay = view! {
             <div test_id="underlay" absolute left=0.0 top=40.0 w=100.0 h=20.0 bg=Color::RED/>
@@ -37,9 +36,8 @@ fn a_virtual_list_underlay_sits_behind_the_rows_and_scrolls_with_them() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dynamic_rebuild_preserves_virtual_list_and_ordinary_scroll_offsets() -> TestResult {
-    let _rt = Runtime::new().enter();
     let version = signal(false);
     let state = signal(ScrollState::default());
     let (mut ui, handle) = TestUiBuilder::default().size(220.0, 100.0).build_with(|| {
@@ -92,9 +90,8 @@ fn dynamic_rebuild_preserves_virtual_list_and_ordinary_scroll_offsets() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scrolling_moves_content_in_the_compositor_and_clamps() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = scroller(signal(ScrollState::default()));
     assert_eq!(ui.pixel(50, 50)?, RED);
     let stats = ui.stats();
@@ -132,9 +129,8 @@ fn scrolling_moves_content_in_the_compositor_and_clamps() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scrolled_content_is_clipped_to_the_container_but_its_own_paint_stays_put() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         let container = scroll()
             .absolute()
@@ -164,9 +160,8 @@ fn scrolled_content_is_clipped_to_the_container_but_its_own_paint_stays_put() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn hit_testing_follows_scrolled_content() {
-    let _rt = Runtime::new().enter();
     let clicked = signal(Vec::new());
     let mut ui = TestUi::canvas(move || {
         let row = move |i: u32| {
@@ -187,9 +182,8 @@ fn hit_testing_follows_scrolled_content() {
     assert_eq!(clicked.get_untracked(), [0, 2, 4]);
 }
 
-#[test]
+#[rouge_core::test]
 fn a_scroller_at_its_limit_hands_the_wheel_to_its_ancestor() {
-    let _rt = Runtime::new().enter();
     let outer = signal(ScrollState::default());
     let inner = signal(ScrollState::default());
     let mut ui = TestUi::canvas(move || {
@@ -218,9 +212,8 @@ fn a_scroller_at_its_limit_hands_the_wheel_to_its_ancestor() {
     assert_eq!(offsets(), (30.0, 20.0));
 }
 
-#[test]
+#[rouge_core::test]
 fn scroll_handlers_can_veto_the_default_scroll() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         let container = scroll()
             .w(100.0)
@@ -235,9 +228,8 @@ fn scroll_handlers_can_veto_the_default_scroll() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scroll_state_reports_offset_and_extents_once_per_frame() {
-    let _rt = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let (runs, bump) = counter();
     let mut ui = TestUi::canvas(move || {
@@ -273,9 +265,8 @@ fn scroll_state_reports_offset_and_extents_once_per_frame() {
     assert_eq!(runs.get(), 3, "three wheel events, one update");
 }
 
-#[test]
+#[rouge_core::test]
 fn virtual_list_mounts_only_the_rows_near_the_viewport() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, mounted, _) = rows(100_000);
     assert_eq!(
         *mounted.borrow(),
@@ -325,9 +316,8 @@ fn virtual_list_mounts_only_the_rows_near_the_viewport() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn virtual_list_follows_its_count() {
-    let _rt = Runtime::new().enter();
     let (mut ui, mounted, count) = rows(3);
     assert_eq!(*mounted.borrow(), (0..3).collect());
     count.set(5);
@@ -338,9 +328,8 @@ fn virtual_list_follows_its_count() {
     assert_eq!(*mounted.borrow(), (0..1).collect());
 }
 
-#[test]
+#[rouge_core::test]
 fn virtual_list_places_rows_of_differing_heights() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, state) = sections();
     assert_eq!(
         state.get_untracked().content.height,
@@ -366,9 +355,8 @@ fn virtual_list_places_rows_of_differing_heights() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn writing_the_scroll_state_scrolls_to_that_offset() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, state) = sections();
     state.update(|state| state.offset.y = 200.0);
     ui.update();
@@ -391,9 +379,8 @@ fn writing_the_scroll_state_scrolls_to_that_offset() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_offset_written_before_the_content_grows_lands_after_the_next_layout() {
-    let _rt = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let height = signal(150.0);
     let mut ui = TestUi::canvas(move || {
@@ -420,9 +407,8 @@ fn an_offset_written_before_the_content_grows_lands_after_the_next_layout() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn virtual_list_reports_the_rows_in_view() {
-    let _rt = Runtime::new().enter();
     let visible = signal(0..0);
     let mut ui = TestUi::canvas(move || {
         let list = virtual_list(|| 1000, 20.0, |_| div().size_full())
@@ -439,10 +425,9 @@ fn virtual_list_reports_the_rows_in_view() {
     assert_eq!(visible.get_untracked(), 2..8, "partly visible rows count");
 }
 
-#[test]
+#[rouge_core::test]
 #[expect(clippy::similar_names)]
 fn dragged_scrolling_rubber_bands_then_springs_back() -> TestResult {
-    let _rt = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = scroller(state);
     ui.render()?;
@@ -477,9 +462,8 @@ fn dragged_scrolling_rubber_bands_then_springs_back() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn releasing_a_scroll_drag_keeps_the_finger_momentum() {
-    let _rt = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = scroller(state);
     ui.pointer_moved(Point::new(50.0, 50.0));
@@ -507,9 +491,8 @@ fn releasing_a_scroll_drag_keeps_the_finger_momentum() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn a_flick_into_the_end_bounces_past_it_once_and_settles_without_more_input() {
-    let _rt = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = scroller(state);
     ui.pointer_moved(Point::new(50.0, 50.0));
@@ -542,9 +525,8 @@ fn a_flick_into_the_end_bounces_past_it_once_and_settles_without_more_input() {
     assert_eq!(ui.next_frame(), Wake::Idle);
 }
 
-#[test]
+#[rouge_core::test]
 fn a_scroll_drag_held_still_before_lifting_does_not_coast() {
-    let _rt = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = scroller(state);
     ui.pointer_moved(Point::new(50.0, 50.0));
@@ -563,9 +545,8 @@ fn a_scroll_drag_held_still_before_lifting_does_not_coast() {
     assert_eq!(ui.next_frame(), Wake::Idle);
 }
 
-#[test]
+#[rouge_core::test]
 fn list_handle_scrolls_to_each_alignment_and_exposes_mounted_bounds() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, handle) = TestUiBuilder::default().build_with(|| {
         let handle = virtual_list_handle();
         (
@@ -605,9 +586,8 @@ fn list_handle_scrolls_to_each_alignment_and_exposes_mounted_bounds() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn list_reveal_leaves_space_for_an_overlay_at_the_top() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, handle) = TestUiBuilder::default().build_with(|| {
         let handle = virtual_list_handle();
         (
@@ -639,9 +619,8 @@ fn list_reveal_leaves_space_for_an_overlay_at_the_top() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn top_row_reports_the_first_fully_visible_row_once_after_wheel_scrolling() {
-    let _rt = Runtime::new().enter();
     let (mut ui, handle) = TestUiBuilder::default().build_with(|| {
         let handle = virtual_list_handle();
         (
@@ -666,9 +645,8 @@ fn top_row_reports_the_first_fully_visible_row_once_after_wheel_scrolling() {
     assert_eq!(runs.get(), 2);
 }
 
-#[test]
+#[rouge_core::test]
 fn reactive_row_heights_only_recompute_affected_inputs_and_preserve_the_anchor() {
-    let _rt = Runtime::new().enter();
     let first_height = signal(20.0);
     let (runs, bump) = counter();
     let (mut ui, handle) = TestUiBuilder::default().build_with(|| {
@@ -696,9 +674,8 @@ fn reactive_row_heights_only_recompute_affected_inputs_and_preserve_the_anchor()
     assert_eq!(handle.row_top(20), 420.0);
 }
 
-#[test]
+#[rouge_core::test]
 fn rows_from_a_superseded_presentation_are_not_mounted() {
-    let _rt = Runtime::new().enter();
     let count = signal(1);
     let mut ui = TestUi::canvas(move || {
         virtual_list(
@@ -717,9 +694,8 @@ fn rows_from_a_superseded_presentation_are_not_mounted() {
     ui.update();
 }
 
-#[test]
+#[rouge_core::test]
 fn keyed_rows_refresh_the_view_and_pointer_target_at_the_same_index() -> TestResult {
-    let _rt = Runtime::new().enter();
     let replacement = signal(false);
     let clicked = signal(None);
     let mut ui = TestUi::canvas(move || {
@@ -763,9 +739,8 @@ fn keyed_rows_refresh_the_view_and_pointer_target_at_the_same_index() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn keyed_edits_keep_mounted_rows_their_focus_and_a_partial_anchor() -> TestResult {
-    let _rt = Runtime::new().enter();
     let KeyedRows {
         mut ui,
         model,
@@ -839,9 +814,8 @@ fn prepending_to_a_measured_keyed_list_reads_keys_near_the_viewport_only() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn reinserting_a_key_in_a_batch_mounts_the_new_entry() -> TestResult {
-    let _rt = Runtime::new().enter();
     let KeyedRows {
         mut ui,
         model,
@@ -864,9 +838,8 @@ fn reinserting_a_key_in_a_batch_mounts_the_new_entry() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn keyed_anchor_survives_reorder_and_falls_forward_when_removed() -> TestResult {
-    let _rt = Runtime::new().enter();
     let ids = signal((0..100).collect::<Vec<_>>());
     let (mut ui, handle) = TestUiBuilder::default().size(100.0, 100.0).build_with(|| {
         let handle = virtual_list_handle();
@@ -910,9 +883,8 @@ fn keyed_anchor_survives_reorder_and_falls_forward_when_removed() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn indexed_estimates_use_the_current_presentation_and_keep_the_keyed_anchor() -> TestResult {
-    let _rt = Runtime::new().enter();
     let model = signal((0..100).map(|id| (id, 20.0)).collect::<Vec<_>>());
     let (mut ui, handle) = TestUiBuilder::default().size(100.0, 100.0).build_with(|| {
         let handle = virtual_list_handle();
@@ -943,9 +915,8 @@ fn indexed_estimates_use_the_current_presentation_and_keep_the_keyed_anchor() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn measured_rows_keep_the_partial_anchor_and_align_using_actual_heights() -> TestResult {
-    let _rt = Runtime::new().enter();
     let expanded = signal(false);
     let (mut ui, handle) = TestUiBuilder::default().size(100.0, 100.0).build_with(|| {
         let handle = virtual_list_handle();
@@ -999,9 +970,8 @@ fn measured_rows_keep_the_partial_anchor_and_align_using_actual_heights() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn measured_list_reflows_wrapped_text_and_invalidates_offscreen_cache() {
-    let _rt = Runtime::new().enter();
     let (revision, font) = (signal(0), signal(16.0));
     let (mut ui, handle) = TestUiBuilder::default().size(100.0, 100.0).build_with(|| {
         let handle = virtual_list_handle();
@@ -1050,9 +1020,8 @@ fn measured_list_reflows_wrapped_text_and_invalidates_offscreen_cache() {
     }
 }
 
-#[test]
+#[rouge_core::test]
 fn offscreen_measurements_follow_identity_but_not_content_revision() {
-    let _rt = Runtime::new().enter();
     let swapped = signal(false);
     let changed = signal(false);
     let index_id = move |index| match (swapped.get(), index) {
@@ -1106,9 +1075,8 @@ fn offscreen_measurements_follow_identity_but_not_content_revision() {
     assert_eq!(handle.top_row().get(), 5);
 }
 
-#[test]
+#[rouge_core::test]
 fn hidden_rows_and_zero_viewports_do_not_mount_offscreen_content() {
-    let _rt = Runtime::new().enter();
     let count = signal(100_000);
     let visible = signal(0..0);
     let (mounts, bump) = counter();
@@ -1148,9 +1116,8 @@ fn hidden_rows_and_zero_viewports_do_not_mount_offscreen_content() {
     assert_eq!(mounts.get(), 2);
 }
 
-#[test]
+#[rouge_core::test]
 fn scrolling_a_large_measured_list_only_mounts_nearby_rows() {
-    let _rt = Runtime::new().enter();
     let (identities, identify) = counter();
     let (mounts, mount) = counter();
     let (mut ui, handle) = TestUiBuilder::default().size(100.0, 100.0).build_with(|| {
@@ -1189,9 +1156,8 @@ fn scrolling_a_large_measured_list_only_mounts_nearby_rows() {
     assert_eq!(identities.get(), 100_000);
 }
 
-#[test]
+#[rouge_core::test]
 fn sticky_layers_pin_within_their_range_of_the_scroll_offset() {
-    let _rt = Runtime::new().enter();
     let sticky = ScrollLinked::Sticky {
         lo: 100.0,
         hi: 300.0,
@@ -1202,9 +1168,8 @@ fn sticky_layers_pin_within_their_range_of_the_scroll_offset() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn linear_links_translate_by_a_clamped_multiple_of_the_offset() {
-    let _rt = Runtime::new().enter();
     let linear = ScrollLinked::Linear {
         factor: 0.25,
         max: 40.0,
@@ -1216,9 +1181,8 @@ fn linear_links_translate_by_a_clamped_multiple_of_the_offset() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn scrolling_swaps_rows_in_and_out_in_the_same_frame() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(200.0, 130.0).build(|| {
         virtual_list(
             || 1000,
@@ -1246,9 +1210,8 @@ fn scrolling_swaps_rows_in_and_out_in_the_same_frame() {
     assert!(swaps > 0 && swaps < 40, "{swaps} frames swapped rows");
 }
 
-#[test]
+#[rouge_core::test]
 fn scrolling_within_mounted_rows_does_no_layout_paint_or_building() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(200.0, 200.0).build(|| {
         virtual_list(
             || 1000,
@@ -1286,9 +1249,8 @@ fn scrolling_within_mounted_rows_does_no_layout_paint_or_building() {
     assert!(quiet > 30, "{quiet} quiet frames");
 }
 
-#[test]
+#[rouge_core::test]
 fn a_following_list_sticks_to_its_end_until_scrolled_up_and_resumes_at_the_bottom() {
-    let _rt = Runtime::new().enter();
     let (count, following) = (signal(20_usize), signal(true));
     let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {
         virtual_list(
@@ -1323,9 +1285,8 @@ fn a_following_list_sticks_to_its_end_until_scrolled_up_and_resumes_at_the_botto
 
 const FRAME: f64 = 1.0 / 60.0;
 
-#[test]
+#[rouge_core::test]
 fn a_fling_keeps_its_momentum_when_rows_measured_above_it_reanchor_the_list() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, handle) = TestUiBuilder::default().build_with(|| {
         let handle = virtual_list_handle();
         (
@@ -1357,9 +1318,8 @@ fn a_fling_keeps_its_momentum_when_rows_measured_above_it_reanchor_the_list() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_fling_keeps_a_virtual_list_mounting_rows_until_it_settles_without_more_input() {
-    let _rt = Runtime::new().enter();
     let (mut ui, mounted, _) = rows(100_000);
     ui.pointer_moved(Point::new(50.0, 50.0));
     flick(&mut ui, 2000.0, 0.05);
@@ -1376,9 +1336,8 @@ fn a_fling_keeps_a_virtual_list_mounting_rows_until_it_settles_without_more_inpu
     assert!(frames < 600, "and the UI went idle once it settled");
 }
 
-#[test]
+#[rouge_core::test]
 fn a_pinned_row_stays_mounted_in_place_while_the_list_scrolls_far_away() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mounts, mounted) = counter();
     let pinned = signal(3_usize);
     let handle = virtual_list_handle();
@@ -1414,9 +1373,8 @@ fn a_pinned_row_stays_mounted_in_place_while_the_list_scrolls_far_away() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_fixed_link_holds_a_child_still_on_x_while_its_scroller_pans() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (clicks, clicked) = counter();
     let state = signal(ScrollState::default());
     let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {

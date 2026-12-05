@@ -1,11 +1,9 @@
 use crate::common::counter;
 use rouge_core::testing::{TestResult, Work, WorkError};
-use rouge_reactive::Runtime;
 use std::assert_matches;
 
-#[test]
+#[rouge_core::test]
 fn measuring_an_action_counts_the_ui_and_the_render_work_it_caused() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     let (clicked, work) = ui.measure(|ui| ui.click_on("add"))?;
     clicked?;
@@ -24,9 +22,8 @@ fn measuring_an_action_counts_the_ui_and_the_render_work_it_caused() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_budget_reports_every_counter_that_went_over_at_once() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     let (_, work) = ui.measure(|ui| ui.click_on("add"))?;
     work.at_most(&[("layouts", 1), ("paints", 1), ("relayouts", 0)])?;

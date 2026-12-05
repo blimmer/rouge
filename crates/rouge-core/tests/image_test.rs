@@ -3,13 +3,12 @@ use rouge_core::testing::{BLUE, CLEAR, RED, TestResult, TestUiBuilder, assert_ne
 use rouge_core::{
     Fit, ImageData, ImageError, ImageLoadError, ImageSource, Rect, Styled, decode_image, div, image,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_render::headless::Image as Pixels;
 use std::error::Error;
 
-#[test]
+#[rouge_core::test]
 fn an_image_takes_its_natural_size_and_keeps_its_ratio_when_one_side_is_set() -> TestResult {
-    let _rt = Runtime::new().enter();
     let wide = wide()?;
     let mut ui = TestUiBuilder::default().build(|| {
         div()
@@ -27,9 +26,8 @@ fn an_image_takes_its_natural_size_and_keeps_its_ratio_when_one_side_is_set() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn fit_modes_contain_cover_and_fill() -> TestResult {
-    let _rt = Runtime::new().enter();
     let wide = wide()?;
     let mut ui = TestUiBuilder::default().size(300.0, 100.0).build(|| {
         let cell = |fit: Fit| image(wide.clone()).fit(fit).size(100.0).flex_none();
@@ -61,9 +59,8 @@ fn fit_modes_contain_cover_and_fill() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn encoded_images_decode_off_the_ui_thread_and_errors_are_reported() -> TestResult {
-    let _rt = Runtime::new().enter();
     let png = encoded()?;
     assert_eq!(decode_image(&png)?.width(), 4);
     let (errors, record) = recorder();

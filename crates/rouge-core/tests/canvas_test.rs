@@ -2,13 +2,12 @@ use rouge_core::testing::{BLUE, GREEN, RED, TestResult, TestUiBuilder, WHITE, as
 use rouge_core::{
     Canvas, Color, Path, Point, Rect, Styled, TextHit, TextRun, TextStyle, canvas, div, icon,
 };
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn canvas_draws_rects_and_filled_and_stroked_paths_in_local_space() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().clear(Color::WHITE).build(|| {
         let drawing = canvas(|painter| {
             let size = painter.size();
@@ -44,9 +43,8 @@ fn canvas_draws_rects_and_filled_and_stroked_paths_in_local_space() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn canvas_redraws_when_a_signal_it_reads_changes_without_layout() -> TestResult {
-    let _rt = Runtime::new().enter();
     let color = signal(Color::RED);
     let mut ui = TestUiBuilder::default().build(move || {
         canvas(move |painter| {
@@ -68,9 +66,8 @@ fn canvas_redraws_when_a_signal_it_reads_changes_without_layout() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn canvas_text_and_icons_scale_into_their_box() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().clear(Color::WHITE).build(|| {
         let label = canvas(|painter| {
             let style = TextStyle {
@@ -104,9 +101,8 @@ fn canvas_text_and_icons_scale_into_their_box() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn named_regions_and_runs_are_found_by_name_and_follow_the_canvas() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(300.0, 100.0).build(|| {
         let drawing = canvas(|painter| {
             painter.region("left-half", Rect::new(0.0, 0.0, 75.0, 40.0));
@@ -136,10 +132,9 @@ fn named_regions_and_runs_are_found_by_name_and_follow_the_canvas() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tagged_runs_report_the_hovered_and_clicked_byte_and_clipped_runs_report_overflow() -> TestResult
 {
-    let _rt = Runtime::new().enter();
     let hovered = Rc::new(RefCell::new(Vec::new()));
     let clicked = Rc::new(RefCell::new(Vec::new()));
     let overflow = signal(0.0_f32);
@@ -184,9 +179,8 @@ fn tagged_runs_report_the_hovered_and_clicked_byte_and_clipped_runs_report_overf
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn right_aligned_runs_end_at_their_origin() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(300.0, 100.0).build(|| {
         canvas(|painter| {
             let style = TextStyle::default();
@@ -206,9 +200,8 @@ fn right_aligned_runs_end_at_their_origin() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn measured_canvas_sizes_to_its_wrapped_text_and_rewraps_on_resize() -> TestResult {
-    let _rt = Runtime::new().enter();
     let width = signal(400.0_f32);
     let content = signal(PARAGRAPH.to_owned());
     let clicked = Rc::new(RefCell::new(Vec::new()));
@@ -255,9 +248,8 @@ fn measured_canvas_sizes_to_its_wrapped_text_and_rewraps_on_resize() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn measured_canvas_relayouts_only_when_its_height_changes() -> TestResult {
-    let _rt = Runtime::new().enter();
     let content = signal("short".to_owned());
     let color = signal(Color::BLACK);
     let mut ui = TestUiBuilder::default().size(300.0, 600.0).build(move || {
@@ -288,9 +280,8 @@ fn measured_canvas_relayouts_only_when_its_height_changes() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn wrapped_runs_mark_each_continuation_line_at_the_given_edge() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(300.0, 400.0).build(|| {
         canvas(|painter| {
             let width = painter.size().width;
@@ -346,9 +337,8 @@ fn wrapped(content: Signal<String>, color: Signal<Color>) -> Canvas {
         .measure(move |measure, width| measure.text(&run(width)).max().y + PADDING / 2.0)
 }
 
-#[test]
+#[rouge_core::test]
 fn tracked_ranges_report_their_window_bounds() -> TestResult {
-    let _rt = Runtime::new().enter();
     let word = signal(Rect::ZERO);
     let whole = signal(Rect::ZERO);
     let mut ui = TestUiBuilder::default().size(300.0, 100.0).build(move || {

@@ -1,6 +1,5 @@
 use crate::common::counter;
 use rouge_core::testing::TestResult;
-use rouge_reactive::Runtime;
 
 const SCRIPT: &str = "
     # a comment
@@ -10,9 +9,8 @@ const SCRIPT: &str = "
     shot after count
 ";
 
-#[test]
+#[rouge_core::test]
 fn a_script_runs_into_a_transcript_of_steps_and_what_each_changed() {
-    let _rt = Runtime::new().enter();
     let transcript = counter().run_script(SCRIPT);
     assert!(transcript.passed());
     let steps: Vec<&str> = transcript
@@ -48,9 +46,8 @@ fn a_script_runs_into_a_transcript_of_steps_and_what_each_changed() {
     assert!(!shown.contains("work:") && format!("{transcript:#}").contains("   work: layouts 1"));
 }
 
-#[test]
+#[rouge_core::test]
 fn the_same_script_gives_the_same_digests_on_every_run() {
-    let _rt = Runtime::new().enter();
     let (first, second) = (counter().run_script(SCRIPT), counter().run_script(SCRIPT));
     assert_eq!(first.digest(), second.digest());
     assert_eq!(first.pixel_digest(), second.pixel_digest());
@@ -60,9 +57,8 @@ fn the_same_script_gives_the_same_digests_on_every_run() {
     assert_eq!(other.pixel_digest(), None);
 }
 
-#[test]
+#[rouge_core::test]
 fn a_failing_step_stops_the_script_and_is_recorded() {
-    let _rt = Runtime::new().enter();
     let transcript = counter().run_script("click add\nclick ad\nclick add\noutline");
     assert!(!transcript.passed());
     assert_eq!((transcript.entries.len(), transcript.skipped), (2, 2));
@@ -81,9 +77,8 @@ fn a_failing_step_stops_the_script_and_is_recorded() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn calls_made_from_a_test_are_recorded_like_played_steps() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     ui.record();
     ui.click_on("add")?;
@@ -101,9 +96,8 @@ fn calls_made_from_a_test_are_recorded_like_played_steps() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_transcript_is_also_one_json_object() {
-    let _rt = Runtime::new().enter();
     let transcript = counter().run_script("click add\nexpect text count \"Count: 1\"");
     let json = transcript.to_json();
     assert!(json.starts_with("{\"environment\":{\"rouge\":\""), "{json}");

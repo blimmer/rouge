@@ -1,11 +1,11 @@
+use crate::common::row_widths;
 use rouge_core::testing::{TestResult, TestUi};
-use rouge_core::{Color, Div, IntoProp, Point, Prop, Styled, View, component, div, text, view};
-use rouge_reactive::{Runtime, signal};
+use rouge_core::{Color, Div, IntoProp, Prop, Styled, View, component, div, text, view};
+use rouge_reactive::signal;
 use std::panic::Location;
 
-#[test]
+#[rouge_core::test]
 fn attributes_matching_parameters_become_arguments_in_declaration_order() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         view! {
             <div flex size_full>
@@ -20,9 +20,8 @@ fn attributes_matching_parameters_become_arguments_in_declaration_order() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_bare_attribute_naming_a_parameter_is_shorthand_for_a_variable() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         let (width, height) = (25.0, 10.0);
         view! {
@@ -34,9 +33,8 @@ fn a_bare_attribute_naming_a_parameter_is_shorthand_for_a_variable() {
     assert_eq!(row_widths(&mut ui), [25.0]);
 }
 
-#[test]
+#[rouge_core::test]
 fn view_children_are_passed_as_one_argument() -> TestResult {
-    let _rt = Runtime::new().enter();
     let ui = TestUi::new(|| {
         view! {
             <div flex size_full items_start>
@@ -52,9 +50,8 @@ fn view_children_are_passed_as_one_argument() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn closure_children_receive_let_bindings() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         view! {
             <repeat times=3 let:index>
@@ -65,9 +62,8 @@ fn closure_children_receive_let_bindings() {
     assert_eq!(row_widths(&mut ui), [10.0, 20.0, 30.0]);
 }
 
-#[test]
+#[rouge_core::test]
 fn value_children_pass_a_single_child_as_is() -> TestResult {
-    let _rt = Runtime::new().enter();
     let name = signal("short");
     let mut ui = TestUi::new(|| {
         view! {
@@ -84,9 +80,8 @@ fn value_children_pass_a_single_child_as_is() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn components_without_children_parameters_receive_content_as_child_views() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         view! {
             <row>
@@ -98,9 +93,8 @@ fn components_without_children_parameters_receive_content_as_child_views() {
     assert_eq!(row_widths(&mut ui), [10.0, 20.0]);
 }
 
-#[test]
+#[rouge_core::test]
 fn components_are_imported_like_functions_from_other_modules() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         view! {
             <row>
@@ -112,9 +106,8 @@ fn components_are_imported_like_functions_from_other_modules() {
     assert_eq!(row_widths(&mut ui), [10.0, 10.0]);
 }
 
-#[test]
+#[rouge_core::test]
 fn optional_and_defaulted_parameters_may_be_left_out() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         let known = Some(15.0);
         view! {
@@ -135,9 +128,8 @@ fn optional_and_defaulted_parameters_may_be_left_out() {
     assert_eq!(ui.bounds_of("named").map(|b| b.size.height), Some(20.0));
 }
 
-#[test]
+#[rouge_core::test]
 fn attributes_apply_conditionally_with_question_and_when() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         let (wide, none) = (Some(40.0), None::<f32>);
         view! {
@@ -153,9 +145,8 @@ fn attributes_apply_conditionally_with_question_and_when() {
     assert_eq!(row_widths(&mut ui), [40.0, 10.0, 10.0, 15.0, 200.0]);
 }
 
-#[test]
+#[rouge_core::test]
 fn branches_of_different_view_types_are_erased() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         let (first, second, kind) = (true, false, 2);
         view! {
@@ -218,19 +209,6 @@ fn row() -> Div {
 #[component]
 fn located() -> &'static Location<'static> {
     Location::caller()
-}
-
-fn row_widths(ui: &mut TestUi) -> Vec<f32> {
-    let mut widths = Vec::new();
-    let mut x = 0.5;
-    while let Some(b) = ui
-        .bounds_at(Point::new(x, 5.0))
-        .filter(|b| b.size.height == 10.0)
-    {
-        widths.push(b.size.width);
-        x = b.origin.x + b.size.width + 0.5;
-    }
-    widths
 }
 
 #[component]

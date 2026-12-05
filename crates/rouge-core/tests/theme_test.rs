@@ -4,14 +4,12 @@ use rouge_core::{
     Appearance, AppearanceMode, Color, Fill, Palette, Role, Styled, Theme, appearance,
     appearance_mode, div, text,
 };
-use rouge_reactive::Runtime;
 use rouge_theme::{
     ButtonVariant, ControlState, InteractionState, NoticeTone, Rgba, SelectionState, UiPalette,
 };
 
-#[test]
+#[rouge_core::test]
 fn a_default_theme_is_provided_and_switching_it_repaints_bound_props_only() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, theme) = TestUiBuilder::default().build_with(|| {
         let theme = Theme::current();
         let root = div()
@@ -34,9 +32,8 @@ fn a_default_theme_is_provided_and_switching_it_repaints_bound_props_only() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_shared_ui_palette_resolves_component_styles_with_its_alpha() {
-    let _rt = Runtime::new().enter();
     let ui = UiPalette {
         accent: Rgba::new(220, 140, 100, 128),
         accent_foreground: Rgba::new(30, 40, 60, 96),
@@ -68,9 +65,8 @@ fn a_shared_ui_palette_resolves_component_styles_with_its_alpha() {
     assert_eq!(theme.get_untracked().canvas, Color::from(ui.canvas));
 }
 
-#[test]
+#[rouge_core::test]
 fn a_theme_switch_runs_no_effects_and_repaints_roles_hover_and_inherited_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, theme) = TestUiBuilder::default().size(200.0, 100.0).build_with(|| {
         let theme = Theme::current();
         let cell = |index: usize| {
@@ -111,9 +107,8 @@ fn a_theme_switch_runs_no_effects_and_repaints_roles_hover_and_inherited_text() 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_layered_element_takes_its_role_background_from_the_theme_it_was_built_under() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(200.0, 100.0).build(|| {
         Theme::provide(UiPalette::dark());
         div()
@@ -129,9 +124,8 @@ fn a_layered_element_takes_its_role_background_from_the_theme_it_was_built_under
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_subtree_can_provide_its_own_theme() {
-    let _rt = Runtime::new().enter();
     let (_ui, seen) = TestUiBuilder::default().build_with(|| {
         Theme::provide(UiPalette::dark());
         (div(), Theme::current().get_untracked())
@@ -139,9 +133,8 @@ fn a_subtree_can_provide_its_own_theme() {
     assert_eq!(seen, UiPalette::dark().map(Color::from));
 }
 
-#[test]
+#[rouge_core::test]
 fn the_root_theme_and_clear_colour_start_in_the_system_appearance() {
-    let _rt = Runtime::new().enter();
     let (ui, theme) = TestUiBuilder::default()
         .appearance(Appearance::Dark)
         .build_with(|| (div(), Theme::current()));
@@ -150,9 +143,8 @@ fn the_root_theme_and_clear_colour_start_in_the_system_appearance() {
     assert_eq!(ui.clear_color(), dark.canvas);
 }
 
-#[test]
+#[rouge_core::test]
 fn the_default_root_theme_follows_the_system_appearance() {
-    let _rt = Runtime::new().enter();
     let (mut ui, theme) = TestUiBuilder::default().build_with(|| (div(), Theme::current()));
     ui.set_appearance(Appearance::Dark);
     assert_eq!(theme.get_untracked(), UiPalette::dark().map(Color::from));
@@ -160,9 +152,8 @@ fn the_default_root_theme_follows_the_system_appearance() {
     assert_eq!(theme.get_untracked(), UiPalette::light().map(Color::from));
 }
 
-#[test]
+#[rouge_core::test]
 fn a_chosen_appearance_mode_holds_until_the_app_returns_to_the_system() {
-    let _rt = Runtime::new().enter();
     let (mut ui, (mode, appearance, theme)) = TestUiBuilder::default()
         .build_with(|| (div(), (appearance_mode(), appearance(), Theme::current())));
     let dark = UiPalette::dark().map(Color::from);
@@ -186,9 +177,8 @@ fn a_chosen_appearance_mode_holds_until_the_app_returns_to_the_system() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn a_custom_root_palette_is_kept_when_the_system_appearance_changes() {
-    let _rt = Runtime::new().enter();
     let custom = UiPalette {
         accent: Rgba::new(220, 140, 100, 255),
         ..UiPalette::light()

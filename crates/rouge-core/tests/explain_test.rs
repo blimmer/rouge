@@ -1,11 +1,10 @@
 use crate::common::counter;
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{Invalidated, Styled, div, show, text};
-use rouge_reactive::{Runtime, TraceKind, signal, untrack};
+use rouge_reactive::{TraceKind, signal, untrack};
 
-#[test]
+#[rouge_core::test]
 fn an_explanation_links_a_write_to_the_effect_and_the_element_it_patched() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     let (clicked, why) = ui.explain(|ui| ui.click_on("add"));
     clicked?;
@@ -38,9 +37,8 @@ fn an_explanation_links_a_write_to_the_effect_and_the_element_it_patched() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn building_views_through_a_patch_reports_how_many_elements_it_made() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     ui.click_on("add")?;
     let (clicked, why) = ui.explain(|ui| ui.click_on("add"));
@@ -59,9 +57,8 @@ fn building_views_through_a_patch_reports_how_many_elements_it_made() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn nothing_is_traced_outside_an_explanation() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     ui.click_on("add")?;
     let ((), why) = ui.explain(|_| ());
@@ -70,9 +67,8 @@ fn nothing_is_traced_outside_an_explanation() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn reading_a_signal_while_a_view_is_built_is_reported_as_a_stale_read() {
-    let _rt = Runtime::new().enter();
     let line = line!() + 4;
     let mut ui = TestUi::new(|| {
         let count = signal(1);
@@ -86,9 +82,8 @@ fn reading_a_signal_while_a_view_is_built_is_reported_as_a_stale_read() {
     assert!(ui.stale_reads().is_empty(), "each read is reported once");
 }
 
-#[test]
+#[rouge_core::test]
 fn views_built_later_by_control_flow_are_checked_too() {
-    let _rt = Runtime::new().enter();
     let open = signal(false);
     let mut ui = TestUi::new(move || {
         let label = signal("late");
@@ -100,9 +95,8 @@ fn views_built_later_by_control_flow_are_checked_too() {
     assert!(why.to_string().contains("stale read ("), "{why}");
 }
 
-#[test]
+#[rouge_core::test]
 fn untracked_reads_and_reads_in_handlers_are_not_stale() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         let count = signal(1);
         let first = count.get_untracked();

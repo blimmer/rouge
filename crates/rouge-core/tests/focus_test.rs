@@ -5,13 +5,12 @@ use rouge_core::{
     Chord, ChordError, Color, Cursor, FocusHandle, ImeEvent, Key, KeyEvent, Modifiers, Point,
     Styled, WindowCommand, div, focus_handle, show,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn tab_moves_focus_in_order_and_wraps() {
-    let _rt = Runtime::new().enter();
     let (mut ui, handles) = TestUiBuilder::default().build_with(|| {
         let stops = [focus_handle(), focus_handle(), focus_handle()];
         let root = div()
@@ -43,9 +42,8 @@ fn tab_moves_focus_in_order_and_wraps() {
     assert_eq!(focused(&handles), [false, false, true], "shift reverses");
 }
 
-#[test]
+#[rouge_core::test]
 fn focus_variants_distinguish_keyboard_from_pointer() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div().size_full().child(
             div()
@@ -73,9 +71,8 @@ fn focus_variants_distinguish_keyboard_from_pointer() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn key_events_bubble_from_the_focused_element_and_can_be_stopped() {
-    let _rt = Runtime::new().enter();
     let log = Rc::new(RefCell::new(Vec::new()));
     let (inner, outer, ups) = (log.clone(), log.clone(), log.clone());
     let mut ui = TestUi::new(move || {
@@ -113,10 +110,9 @@ fn key_events_bubble_from_the_focused_element_and_can_be_stopped() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn with_nothing_focused_keys_and_actions_reach_the_root_view_inside_its_hosts()
 -> Result<(), ChordError> {
-    let _rt = Runtime::new().enter();
     let escape: Chord = "escape".parse()?;
     let (closed, close) = counter();
     let (pressed, press) = counter();
@@ -142,9 +138,8 @@ fn with_nothing_focused_keys_and_actions_reach_the_root_view_inside_its_hosts()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn key_bindings_dispatch_typed_actions_along_the_focus_path() -> Result<(), ChordError> {
-    let _rt = Runtime::new().enter();
     let (cmd_s, escape): (Chord, Chord) = ("cmd-s".parse()?, "escape".parse()?);
     let saved = Rc::new(RefCell::new(Vec::new()));
     let (closed, close) = counter();
@@ -186,9 +181,8 @@ fn key_bindings_dispatch_typed_actions_along_the_focus_path() -> Result<(), Chor
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn focus_handles_focus_blur_and_report_events() {
-    let _rt = Runtime::new().enter();
     let log = Rc::new(RefCell::new(Vec::new()));
     let (focus, blur) = (log.clone(), log.clone());
     let (mut ui, handle) = TestUiBuilder::default().build_with(move || {
@@ -209,9 +203,8 @@ fn focus_handles_focus_blur_and_report_events() {
     assert_eq!(*log.borrow(), [("focus", false), ("blur", false)]);
 }
 
-#[test]
+#[rouge_core::test]
 fn focusing_from_code_asks_the_host_for_the_keyboard_but_tabbing_does_not() {
-    let _rt = Runtime::new().enter();
     let (mut ui, handle) = TestUiBuilder::default().build_with(|| {
         let handle = focus_handle();
         let root = div()
@@ -233,9 +226,8 @@ fn focusing_from_code_asks_the_host_for_the_keyboard_but_tabbing_does_not() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn autofocus_takes_focus_inside_a_scope_and_restores_it_when_removed() {
-    let _rt = Runtime::new().enter();
     let open = signal(false);
     let (mut ui, handles) = TestUiBuilder::default().build_with(move || {
         let (trigger, first, second) = (focus_handle(), focus_handle(), focus_handle());
@@ -271,9 +263,8 @@ fn autofocus_takes_focus_inside_a_scope_and_restores_it_when_removed() {
     assert!(focused(&handles)[0], "focus returns to where it was");
 }
 
-#[test]
+#[rouge_core::test]
 fn removing_a_scope_does_not_restore_focus_to_an_element_removed_in_the_same_update() {
-    let _rt = Runtime::new().enter();
     let (alive, open) = (signal(true), signal(false));
     let (mut ui, editor) = TestUiBuilder::default().build_with(move || {
         let editor = focus_handle();
@@ -297,9 +288,8 @@ fn removing_a_scope_does_not_restore_focus_to_an_element_removed_in_the_same_upd
     assert!(!editor.is_focused());
 }
 
-#[test]
+#[rouge_core::test]
 fn disabled_elements_ignore_pointer_focus_and_drop_interactive_styles() -> TestResult {
-    let _rt = Runtime::new().enter();
     let enabled = signal(false);
     let (clicks, click) = counter();
     let (outer_clicks, outer_click) = counter();
@@ -336,9 +326,8 @@ fn disabled_elements_ignore_pointer_focus_and_drop_interactive_styles() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn ime_events_reach_the_focused_element_and_cursor_follows_hover() {
-    let _rt = Runtime::new().enter();
     let committed = Rc::new(RefCell::new(String::new()));
     let sink = committed.clone();
     let mut ui = TestUi::new(move || {

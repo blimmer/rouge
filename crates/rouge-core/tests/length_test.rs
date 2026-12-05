@@ -2,11 +2,9 @@ use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{
     Declaration, Length, Prop, Rect, Slot, StyleDelta, StyleState, Styled, auto, div, pct, px,
 };
-use rouge_reactive::Runtime;
 
-#[test]
+#[rouge_core::test]
 fn lengths_resolve_as_pixels_fractions_of_the_parent_or_automatically() -> TestResult {
-    let _rt = Runtime::new().enter();
     assert_eq!(
         (px(8.0), pct(25.0), auto()),
         (Length::Px(8.0), Length::Fraction(0.25), Length::Auto)
@@ -38,9 +36,8 @@ fn every_length_setter_declares_its_slots_in_pixels_or_fractions() {
     }
 }
 
-#[test]
+#[rouge_core::test]
 fn shorthand_setters_lay_out_every_side() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div().size_full().child(
             div()

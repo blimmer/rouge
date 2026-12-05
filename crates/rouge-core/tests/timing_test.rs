@@ -1,11 +1,10 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{FrameTiming, Styled, div, on_frame_timing, show, text};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use std::time::Duration;
 
-#[test]
+#[rouge_core::test]
 fn presented_frames_report_how_long_each_phase_took() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| div().size_full().child(text("timed")));
     assert_eq!(
         ui.frame_timing(),
@@ -23,9 +22,8 @@ fn presented_frames_report_how_long_each_phase_took() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn ui_work_is_reported_once_with_the_frame_that_presents_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| div().size_full().child(text("timed")));
     ui.draw()?;
     let first = ui.frame_timing();
@@ -42,9 +40,8 @@ fn ui_work_is_reported_once_with_the_frame_that_presents_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn frame_observers_hear_presented_frames_until_their_scope_ends() -> TestResult {
-    let _rt = Runtime::new().enter();
     let heard = signal(0);
     let listening = signal(true);
     let mut ui = TestUi::new(move || {

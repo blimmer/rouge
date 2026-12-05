@@ -1,12 +1,11 @@
 use rouge_core::testing::{TestResult, TestUiBuilder, assert_near};
 use rouge_core::{Apply, Color, Styled, Typography, div, text};
-use rouge_reactive::{Runtime, Signal, expect_context, provide_context, signal};
+use rouge_reactive::{Signal, expect_context, provide_context, signal};
 use std::cell::Cell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn applications_declare_their_own_theme_tokens_and_style_shorthands() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, brand) = TestUiBuilder::default().build_with(|| {
         let brand = signal(Brand {
             ink: Color::RED,
@@ -28,9 +27,8 @@ fn applications_declare_their_own_theme_tokens_and_style_shorthands() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn typography_presets_set_size_weight_and_line_height_together() -> TestResult {
-    let _rt = Runtime::new().enter();
     let preset = Typography {
         font: None,
         size: 20.0,
@@ -47,9 +45,8 @@ fn typography_presets_set_size_weight_and_line_height_together() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn on_activate_answers_clicks_and_keys_and_interactions_are_tracked() -> TestResult {
-    let _rt = Runtime::new().enter();
     let presses = Rc::new(Cell::new(0));
     let outer = Rc::new(Cell::new(0));
     let (hovered, focused) = (signal(false), signal(false));

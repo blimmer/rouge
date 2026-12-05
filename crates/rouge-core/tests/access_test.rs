@@ -6,12 +6,11 @@ use rouge_core::{
     Div, EditAction, ImeEvent, Point, Rect, ScrollState, Scrollable, Styled, div, editable, scroll,
     show, text, view,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use std::error::Error;
 
-#[test]
+#[rouge_core::test]
 fn elements_expose_roles_names_and_values() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         view! {
             <div>
@@ -38,9 +37,8 @@ fn elements_expose_roles_names_and_values() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_click_action_activates_the_element() -> TestResult {
-    let _rt = Runtime::new().enter();
     let count = signal(0);
     let enabled = signal(true);
     let mut ui = TestUi::new(move || {
@@ -60,9 +58,8 @@ fn a_click_action_activates_the_element() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_focus_action_moves_focus() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div()
             .child(button("First", || {}))
@@ -77,9 +74,8 @@ fn a_focus_action_moves_focus() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn state_and_labels_follow_signals() -> TestResult {
-    let _rt = Runtime::new().enter();
     let checked = signal(false);
     let name = signal("Off".to_owned());
     let open = signal(false);
@@ -99,9 +95,8 @@ fn state_and_labels_follow_signals() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn one_change_updates_one_node() -> TestResult {
-    let _rt = Runtime::new().enter();
     let checked = signal(false);
     let mut ui = TestUi::new(move || {
         view! {
@@ -122,9 +117,8 @@ fn one_change_updates_one_node() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn mounting_and_hiding_change_the_tree() -> TestResult {
-    let _rt = Runtime::new().enter();
     let shown = signal(false);
     let private = signal(false);
     let mut ui = TestUi::new(move || {
@@ -144,9 +138,8 @@ fn mounting_and_hiding_change_the_tree() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn bounds_follow_layout_transforms_and_scrolling() -> TestResult {
-    let _rt = Runtime::new().enter();
     let shift = signal(0.0);
     let state = signal(ScrollState::default());
     let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {
@@ -176,9 +169,8 @@ fn bounds_follow_layout_transforms_and_scrolling() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_tree_is_in_device_pixels_and_follows_the_scale() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default()
         .scale(2.0)
         .build(|| div().child(tile("Scaled")));
@@ -197,9 +189,8 @@ fn the_tree_is_in_device_pixels_and_follows_the_scale() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn increment_and_decrement_reach_typed_handlers() -> TestResult {
-    let _rt = Runtime::new().enter();
     let level = signal(5.0);
     let mut ui = TestUi::new(move || {
         view! {
@@ -223,9 +214,8 @@ fn increment_and_decrement_reach_typed_handlers() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_text_field_reports_and_accepts_its_value() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("hello".to_owned());
     let mut ui = TestUi::new(move || div().child(editable(value).access_label("Name")));
     let node = ui.access_node(Role::TextInput, "Name")?;
@@ -243,9 +233,8 @@ fn a_text_field_reports_and_accepts_its_value() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn activatable_elements_are_buttons_named_by_their_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let title = signal("Open".to_owned());
     let mixed = signal(Toggled::Mixed);
     let mut ui = TestUi::new(move || {
@@ -275,9 +264,8 @@ fn activatable_elements_are_buttons_named_by_their_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn reactivation_starts_with_current_explicit_properties() -> TestResult {
-    let _rt = Runtime::new().enter();
     let title = signal("Save".to_owned());
     let mut ui = TestUi::new(move || button("Inferred", || {}).access_label(title));
     assert!(ui.accessibility_update().is_none());
@@ -298,17 +286,15 @@ fn reactivation_starts_with_current_explicit_properties() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_missing_node_is_an_error() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| button("Here", || {}));
     let missing = ui.access_node(Role::Button, "Gone");
     assert!(matches!(missing, Err(TestError::NoAccessNode { .. })));
 }
 
-#[test]
+#[rouge_core::test]
 fn the_consumer_reads_and_replaces_a_backward_unicode_selection() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("a e\u{301} 👩‍💻 אבג".to_owned());
     let mut ui = TestUi::new(move || editable(value).w(320.).access_label("Name").autofocus());
     let field = editor(&mut ui)?;
@@ -338,9 +324,8 @@ fn the_consumer_reads_and_replaces_a_backward_unicode_selection() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn moving_the_caret_only_publishes_the_editor_and_blink_publishes_nothing() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| editable(signal("one two".to_owned())).w(200.).autofocus());
     let old = editor(&mut ui)?.document_start().to_raw();
     let before = ui.stats();
@@ -359,9 +344,8 @@ fn moving_the_caret_only_publishes_the_editor_and_blink_publishes_nothing() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn multiline_ranges_cross_wraps_newlines_and_the_trailing_empty_line() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("one two three four five six seven\nאבג abc\n".to_owned());
     let mut ui = TestUi::new(move || editable(value).w(60.).multiline().autofocus());
     assert!(editor(&mut ui)?.document_end().to_line_index() >= 3);
@@ -377,9 +361,8 @@ fn multiline_ranges_cross_wraps_newlines_and_the_trailing_empty_line() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn empty_preedit_commit_and_cancel_publish_the_real_buffer_not_the_hint() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         editable(signal(String::new()))
             .placeholder("Hint", 0xffffffu32)
@@ -404,9 +387,8 @@ fn empty_preedit_commit_and_cancel_publish_the_real_buffer_not_the_hint() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn invalid_or_retired_positions_cannot_change_a_live_editor() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("first".to_owned());
     let live = signal(true);
     let mut ui = TestUi::new(move || {
@@ -440,9 +422,8 @@ fn invalid_or_retired_positions_cannot_change_a_live_editor() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn hidden_disabled_and_deactivated_editors_reject_selection_requests() -> TestResult {
-    let _rt = Runtime::new().enter();
     let hidden = signal(false);
     let enabled = signal(true);
     let value = signal("first".to_owned());
@@ -473,9 +454,8 @@ fn hidden_disabled_and_deactivated_editors_reject_selection_requests() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn long_lines_keep_word_boundaries_across_run_splits() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal(format!("{} abc def", "x".repeat(255)));
     let mut ui = TestUi::new(move || editable(value).autofocus());
     let field = editor(&mut ui)?;
@@ -490,9 +470,8 @@ fn long_lines_keep_word_boundaries_across_run_splits() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_unrepresentable_cluster_exposes_the_value_without_corrupt_ranges() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal(String::from("ok"));
     let mut ui = TestUi::new(move || editable(value).autofocus().access_label("Field"));
     let (id, start, end) = whole(&mut ui)?;
@@ -508,9 +487,8 @@ fn an_unrepresentable_cluster_exposes_the_value_without_corrupt_ranges() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn range_geometry_tracks_editor_scroll_reflow_and_parent_translation() -> TestResult {
-    let _rt = Runtime::new().enter();
     let width = signal(85.0);
     let shift = signal(15.0);
     let value = signal("one two three four five six seven eight nine ten".to_owned());

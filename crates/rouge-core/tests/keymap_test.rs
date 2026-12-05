@@ -1,10 +1,9 @@
 use rouge_core::testing::{TestResult, TestUiBuilder};
 use rouge_core::{APPLE, Chord, Key, Modifiers, Styled, div, text, use_binding};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 
-#[test]
+#[rouge_core::test]
 fn binding_queries_follow_focus_and_ignore_shadowed_chords() -> TestResult {
-    let _rt = Runtime::new().enter();
     let save = Chord::parse("cmd-s")?;
     let local = Chord::parse("cmd-p")?;
     let (mut ui, binding) = TestUiBuilder::default().build_with(|| {
@@ -44,9 +43,8 @@ fn binding_queries_follow_focus_and_ignore_shadowed_chords() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dispatch_action_uses_the_deepest_handler_without_requiring_a_binding() -> TestResult {
-    let _rt = Runtime::new().enter();
     let seen = signal(0);
     let (mut ui, missing) = TestUiBuilder::default().build_with(|| {
         let binding = use_binding::<Save>();

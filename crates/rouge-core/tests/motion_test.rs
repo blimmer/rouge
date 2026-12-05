@@ -5,15 +5,14 @@ use rouge_core::{
     Animation, Color, Decay, DragPhase, Motion, Point, PointerButton, Spring, Styled, div, motion,
     show,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_render::headless::Image;
 use std::future::Future;
 use std::pin::{Pin, pin};
 use std::task::{Context, Poll, Waker};
 
-#[test]
+#[rouge_core::test]
 fn motion_positions_a_layer_and_set_moves_it_without_layout_or_paint() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, x) = moving_box(10.0);
     assert_eq!(ui.first_x(RED, 10)?, 10);
     assert_eq!(x.get(), 10.0);
@@ -34,9 +33,8 @@ fn motion_positions_a_layer_and_set_moves_it_without_layout_or_paint() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn animate_to_runs_in_the_compositor_and_can_be_sampled_and_awaited() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, x) = moving_box(0.0);
     let stats = ui.stats();
     let mut settled = pin!(x.animate_to(100.0, LINEAR));
@@ -64,9 +62,8 @@ fn animate_to_runs_in_the_compositor_and_can_be_sampled_and_awaited() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_motion_read_with_value_drives_layout_on_every_frame() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, width) = TestUiBuilder::default().size(200.0, 100.0).build_with(|| {
         let width = motion(20.0);
         let bar = view! { <div test_id="bar" h=10.0 w={move || width.value()}/> };
@@ -92,9 +89,8 @@ fn a_motion_read_with_value_drives_layout_on_every_frame() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn stop_and_retarget_interrupt_a_running_animation() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, x) = moving_box(0.0);
     let first = x.animate_to(100.0, Spring::smooth());
     ui.advance(0.0);
@@ -118,9 +114,8 @@ fn stop_and_retarget_interrupt_a_running_animation() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_mapped_motion_drives_a_second_prop_from_the_same_value() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, y) = TestUiBuilder::default()
         .clear(Color::WHITE)
         .build_with(move || {
@@ -155,9 +150,8 @@ fn a_mapped_motion_drives_a_second_prop_from_the_same_value() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn fling_to_starts_a_spring_from_the_release_velocity() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, x) = moving_box(50.0);
     let _settled = x.fling_to(50.0, 400.0, Spring::smooth());
     ui.advance(0.0);
@@ -173,9 +167,8 @@ fn fling_to_starts_a_spring_from_the_release_velocity() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn handlers_can_drive_motions() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         let x = motion(0.0);
         let target = div().size(20.0).bg(Color::RED).translate_x(x);
@@ -191,9 +184,8 @@ fn handlers_can_drive_motions() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn motions_are_released_with_their_scope() -> TestResult {
-    let _rt = Runtime::new().enter();
     let visible = signal(true);
     let slot = signal(None);
     let mut ui = TestUi::canvas(move || {
@@ -221,9 +213,8 @@ fn motions_are_released_with_their_scope() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_drag_moves_a_motion_and_flings_it_with_decay() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, x) = TestUiBuilder::default()
         .clear(Color::WHITE)
         .build_with(move || {
@@ -272,9 +263,8 @@ fn a_drag_moves_a_motion_and_flings_it_with_decay() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_compositor_keeps_animating_while_the_ui_is_stalled() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, x) = moving_box(0.0);
     let mut arrived = x.animate_to(100.0, LINEAR);
     ui.advance(0.0);

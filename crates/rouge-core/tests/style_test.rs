@@ -5,11 +5,10 @@ use rouge_core::{
     Color, Palette, Point, Rect, Size, Styled, Theme, UiPalette, div, dynamic, editable, rich_text,
     text,
 };
-use rouge_reactive::{Runtime, provide_context, signal};
+use rouge_reactive::{provide_context, signal};
 
-#[test]
+#[rouge_core::test]
 fn ten_props_changed_in_one_batch_resolve_the_element_once() -> TestResult {
-    let _rt = Runtime::new().enter();
     let on = signal(false);
     let mut ui = TestUi::new(move || {
         let pick = move |a: f32, b: f32| move || if on.get() { b } else { a };
@@ -43,9 +42,8 @@ fn ten_props_changed_in_one_batch_resolve_the_element_once() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn declarations_apply_in_the_order_they_are_written() -> TestResult {
-    let _rt = Runtime::new().enter();
     let wide = signal(20.0);
     let ui = TestUi::new(move || {
         div()
@@ -75,9 +73,8 @@ fn declarations_apply_in_the_order_they_are_written() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_inherited_text_size_change_resolves_only_the_changed_ancestor() -> TestResult {
-    let _rt = Runtime::new().enter();
     let size = signal(12.0);
     let mut ui = TestUi::new(move || {
         div()
@@ -96,9 +93,8 @@ fn an_inherited_text_size_change_resolves_only_the_changed_ancestor() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn borders_take_layout_space_and_paint() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div()
             .size_full()
@@ -114,9 +110,8 @@ fn borders_take_layout_space_and_paint() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn flex_row_lays_children_out_with_gap_and_padding() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div()
             .flex()
@@ -135,9 +130,8 @@ fn flex_row_lays_children_out_with_gap_and_padding() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_baseline_row_sets_mixed_sizes_on_one_line() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         div()
             .flex()
@@ -172,9 +166,8 @@ fn a_baseline_row_sets_mixed_sizes_on_one_line() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn block_children_stack_and_column_centering_works() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         let centered = div().flex().col().items_center().justify_center().h(80.0);
         div()
@@ -187,9 +180,8 @@ fn block_children_stack_and_column_centering_works() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn absolute_positioning_uses_insets() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div()
             .size_full()
@@ -199,9 +191,8 @@ fn absolute_positioning_uses_insets() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn text_inherits_parent_typography_and_local_color_wins() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(200.0, 150.0).build(|| {
         div()
             .text_color(Color::RED)
@@ -222,9 +213,8 @@ fn text_inherits_parent_typography_and_local_color_wins() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn inherited_color_changes_only_repaint_inheriting_layers() -> TestResult {
-    let _rt = Runtime::new().enter();
     let color = signal(Color::RED);
     let mut ui = TestUi::canvas(|| {
         div()
@@ -246,9 +236,8 @@ fn inherited_color_changes_only_repaint_inheriting_layers() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn inherited_size_changes_relayout_but_an_override_shields_the_leaf() -> TestResult {
-    let _rt = Runtime::new().enter();
     let size = signal(20.0);
     let mut ui = TestUi::new(|| div().text_size(size).child(div().child(text("size"))));
     assert_eq!(ui.bounds(1.0, 1.0)?.size.height, 28.0);
@@ -264,9 +253,8 @@ fn inherited_size_changes_relayout_but_an_override_shields_the_leaf() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn unstyled_leaves_fall_back_to_the_reactive_theme() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, theme) = TestUiBuilder::default().build_with(|| (text("MMMM"), Theme::current()));
     let before = ui.stats();
     theme.set(Palette {
@@ -280,9 +268,8 @@ fn unstyled_leaves_fall_back_to_the_reactive_theme() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn named_hover_groups_restyle_nested_elements_and_revert_on_leave() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         div()
             .group("row")
@@ -315,9 +302,8 @@ fn named_hover_groups_restyle_nested_elements_and_revert_on_leave() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scoped_theme_defaults_and_hover_declarations_cascade_without_masking_overrides() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, (outer, inner)) = TestUiBuilder::default().size(300.0, 200.0).build_with(|| {
         let outer = Theme::current();
         outer.set(Palette {
@@ -379,9 +365,8 @@ fn scoped_theme_defaults_and_hover_declarations_cascade_without_masking_override
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn hover_variants_track_reactive_values_and_revert_on_leave() -> TestResult {
-    let _rt = Runtime::new().enter();
     let hover = signal(Color::BLUE);
     let mut ui = TestUi::canvas(move || {
         div()
@@ -405,9 +390,8 @@ fn hover_variants_track_reactive_values_and_revert_on_leave() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn hover_variants_override_layout_until_leave_while_base_changes_still_apply() -> TestResult {
-    let _rt = Runtime::new().enter();
     let height = signal(20.0);
     let mut ui = TestUi::canvas(move || {
         div()
@@ -430,9 +414,8 @@ fn hover_variants_override_layout_until_leave_while_base_changes_still_apply() -
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn invisible_elements_keep_their_space_but_paint_and_hit_nothing_until_revealed() -> TestResult {
-    let _rt = Runtime::new().enter();
     let clicks = signal(0);
     let mut ui = TestUi::canvas(move || {
         div().group("row").test_id("row").size(80.0).flex().child(
@@ -461,9 +444,8 @@ fn invisible_elements_keep_their_space_but_paint_and_hit_nothing_until_revealed(
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_grid_child_starts_on_the_column_it_names_until_the_start_is_cleared() -> TestResult {
-    let _rt = Runtime::new().enter();
     let start = signal(3u16);
     let mut ui = TestUiBuilder::default().size(240.0, 100.0).build(move || {
         view! {
@@ -479,9 +461,8 @@ fn a_grid_child_starts_on_the_column_it_names_until_the_start_is_cleared() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn grid_columns_share_the_width_and_children_span_them() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(240.0, 100.0).build(|| {
         view! {
             <div grid grid_cols=12 w=240.0>

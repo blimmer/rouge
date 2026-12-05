@@ -1,13 +1,11 @@
 use rouge_core::editor::{BlockId, Document, EditError, ReplicaId};
 use rouge_core::testing::{Member, RED, Room, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{Color, Styled, View, div, editable};
-use rouge_reactive::Runtime;
 use std::error::Error;
 use std::time::Duration;
 
-#[test]
+#[rouge_core::test]
 fn typing_in_one_members_field_reaches_the_other_and_shows_its_caret() -> TestResult {
-    let _rt = Runtime::new().enter();
     let room = room("hello")?;
     let mut ui = panes(room)?;
 
@@ -23,9 +21,8 @@ fn typing_in_one_members_field_reaches_the_other_and_shows_its_caret() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn latency_holds_edits_until_enough_time_has_passed() -> TestResult {
-    let _rt = Runtime::new().enter();
     let room = Room::builder(Document::source(ReplicaId::new(1), "hi"))
         .member("Ada", 0xff_00_00)
         .member("Grace", 0x00_00_ff)
@@ -46,9 +43,8 @@ fn latency_holds_edits_until_enough_time_has_passed() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_offline_member_keeps_editing_and_both_converge_when_it_reconnects() -> TestResult {
-    let _rt = Runtime::new().enter();
     let room = room("ab")?;
     let ada = member(room, 0)?;
     let mut ui = panes(room)?;

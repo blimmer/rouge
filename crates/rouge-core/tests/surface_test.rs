@@ -6,7 +6,7 @@ use rouge_core::{
     Color, ColorMatrix, EffectSlot, Glass, LayerProp, Nested, Pose, Rect, ScrollState, Scrollable,
     Styled, SurfaceError, SurfaceSource, SurfaceStatus, View, div, scroll, show, surface, text,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 #[cfg(target_os = "macos")]
 use rouge_render::Sharing;
 use rouge_render::testing::{Pattern, TestSurface, TestSurfaceBuilder, TestSurfaceError};
@@ -22,9 +22,8 @@ use wgpu::{TexelCopyBufferLayout, TextureFormat};
 
 const QUADRANTS: Pattern = Pattern::quadrants([RED, GREEN, BLUE, WHITE]);
 
-#[test]
+#[rouge_core::test]
 fn a_surface_is_laid_out_like_a_leaf_and_shows_its_producers_frames() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut producer, source) = TestSurface::new();
     let mut ui = TestUiBuilder::default()
         .size(100.0, 100.0)
@@ -42,9 +41,8 @@ fn a_surface_is_laid_out_like_a_leaf_and_shows_its_producers_frames() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_new_frame_costs_no_reactive_layout_or_paint_work() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut producer, mut ui) = filled(|source| surface(source).size(100.0))?;
     producer.present(Pattern::Solid(RED))?;
     ui.render()?;
@@ -60,9 +58,8 @@ fn a_new_frame_costs_no_reactive_layout_or_paint_work() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn resizing_reconfigures_the_producer_and_stretches_the_old_frame() -> TestResult {
-    let _rt = Runtime::new().enter();
     let width = signal(50.0);
     let (mut producer, mut ui) =
         filled(move |source| surface(source).w(move || width.get()).h(100.0))?;
@@ -77,9 +74,8 @@ fn resizing_reconfigures_the_producer_and_stretches_the_old_frame() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn hidden_clipped_and_occluded_surfaces_are_not_visible() -> TestResult {
-    let _rt = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let (mut producer, mut ui) = filled(move |source| {
         scroll()
@@ -103,9 +99,8 @@ fn hidden_clipped_and_occluded_surfaces_are_not_visible() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_surface_under_an_invisible_ancestor_is_not_visible() -> TestResult {
-    let _rt = Runtime::new().enter();
     let hidden = signal(false);
     let (mut producer, mut ui) = filled(move |source| {
         div()
@@ -122,9 +117,8 @@ fn a_surface_under_an_invisible_ancestor_is_not_visible() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_failed_surface_shows_its_fallback_and_reports_its_status() -> TestResult {
-    let _rt = Runtime::new().enter();
     let status = signal(SurfaceStatus::Waiting);
     let (mut producer, mut ui) = filled(move |source| {
         surface(source)
@@ -148,9 +142,8 @@ fn a_failed_surface_shows_its_fallback_and_reports_its_status() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn removing_a_surface_detaches_the_producer_after_its_exit() -> TestResult {
-    let _rt = Runtime::new().enter();
     let open = signal(true);
     let (mut producer, mut ui) = filled(move |source| {
         let source = Cell::new(Some(source));

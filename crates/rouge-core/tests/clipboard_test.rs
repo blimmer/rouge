@@ -2,7 +2,7 @@ use rouge_core::testing::{TestUi, TestUiBuilder};
 use rouge_core::{
     Clipboard, ClipboardMedia, EditAction, MemoryClipboard, Styled, div, editable, window_handle,
 };
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 
 #[test]
 fn a_memory_clipboard_shares_its_text_between_clones() {
@@ -15,9 +15,8 @@ fn a_memory_clipboard_shares_its_text_between_clones() {
     assert_eq!(handle.text().as_deref(), Some("replaced"));
 }
 
-#[test]
+#[rouge_core::test]
 fn copied_text_reaches_the_clipboard_without_the_host() {
-    let _rt = Runtime::new().enter();
     let clipboard = MemoryClipboard::new();
     let (mut ui, window) = TestUiBuilder::default().build_with(|| (div(), window_handle()));
     ui.set_clipboard(clipboard.clone());
@@ -26,10 +25,9 @@ fn copied_text_reaches_the_clipboard_without_the_host() {
     assert_eq!(clipboard.text().as_deref(), Some("review"));
 }
 
-#[test]
+#[rouge_core::test]
 fn a_paste_answered_later_lands_in_the_editor_with_sanitization_and_undo()
 -> Result<(), &'static str> {
-    let _rt = Runtime::new().enter();
     let value = signal("replace me".to_owned());
     let clipboard = MemoryClipboard::deferred();
     let mut ui = TestUi::new(|| editable(value));
@@ -52,9 +50,8 @@ fn a_paste_answered_later_lands_in_the_editor_with_sanitization_and_undo()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_multiline_paste_keeps_tabs() {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let clipboard = MemoryClipboard::new();
     let mut ui = TestUi::new(|| editable(value).multiline());
@@ -66,9 +63,8 @@ fn a_multiline_paste_keeps_tabs() {
     assert_eq!(value.get(), "all:\n\tmake");
 }
 
-#[test]
+#[rouge_core::test]
 fn a_late_paste_is_dropped_after_an_edit_focus_change_or_remount() {
-    let _rt = Runtime::new().enter();
     let value = signal("original".to_owned());
     let clipboard = MemoryClipboard::deferred();
     clipboard.set_text("stale");
@@ -100,9 +96,8 @@ fn a_late_paste_is_dropped_after_an_edit_focus_change_or_remount() {
     assert_eq!(value.get(), "new content", "and a remount");
 }
 
-#[test]
+#[rouge_core::test]
 fn only_editors_with_a_paste_handler_ask_for_media() {
-    let _rt = Runtime::new().enter();
     let (plain, rich) = (signal(String::new()), signal(String::new()));
     let pasted = signal(None);
     let clipboard = MemoryClipboard::new();

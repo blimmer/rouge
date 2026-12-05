@@ -10,15 +10,14 @@ use rouge_core::{
     Keyframes, LayoutTransition, Mask, Point, PointerButton, Pose, Rect, SpanStyle, Spring,
     StyleDelta, Styled, Timing, Underline, View, div, dynamic, rich_text, show, text,
 };
-use rouge_reactive::{Runtime, Signal, signal, stored, use_context};
+use rouge_reactive::{Signal, signal, stored, use_context};
 use rouge_render::headless::Image;
 use std::assert_matches;
 use std::cell::Cell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn on_press_reports_the_press_and_its_release_wherever_the_pointer_ends() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (pressed, enabled) = (signal(false), signal(true));
     let mut ui = TestUiBuilder::default().build(move || {
         view! {
@@ -46,9 +45,8 @@ fn on_press_reports_the_press_and_its_release_wherever_the_pointer_ends() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_activated_control_follows_its_enabled_signal_without_remounting() -> TestResult {
-    let _rt = Runtime::new().enter();
     let enabled = signal(false);
     let (activations, activate) = counter();
     let mut ui = TestUiBuilder::default().build(move || {
@@ -87,9 +85,8 @@ fn an_activated_control_follows_its_enabled_signal_without_remounting() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn selected_checked_and_conditional_variants_follow_their_signals() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (selected, checked, warn) = (signal(false), signal(false), signal(false));
     let mut ui = TestUiBuilder::default().size(60.0, 20.0).build(move || {
         let cell = || div().size(20.0).bg(Color::WHITE);
@@ -114,9 +111,8 @@ fn selected_checked_and_conditional_variants_follow_their_signals() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn focus_policy_decides_whether_tab_reaches_a_control() {
-    let _rt = Runtime::new().enter();
     let (activations, activate) = counter();
     let mut ui = TestUiBuilder::default().build(move || {
         let control = |policy| {
@@ -135,9 +131,8 @@ fn focus_policy_decides_whether_tab_reaches_a_control() {
     assert_eq!(activations.get(), 2, "only the tab stop takes focus, twice");
 }
 
-#[test]
+#[rouge_core::test]
 fn text_content_accepts_strings_closures_and_signals() {
-    let _rt = Runtime::new().enter();
     let name = signal(String::from("signal"));
     let n = signal(1);
     let ui = build(1.0, || {
@@ -151,9 +146,8 @@ fn text_content_accepts_strings_closures_and_signals() {
     assert_eq!(ui.stats().elements, 7);
 }
 
-#[test]
+#[rouge_core::test]
 fn text_is_measured_by_layout() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = build(1.0, || {
         div()
             .flex()
@@ -176,9 +170,8 @@ fn text_is_measured_by_layout() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn text_wraps_to_its_container() -> TestResult {
-    let _rt = Runtime::new().enter();
     let sentence = "a reasonably long sentence that cannot possibly fit on a single line";
     let mut ui = build(1.0, || div().w(120.0).child(text(sentence)));
     let b = ui.bounds(5.0, 5.0)?;
@@ -188,9 +181,8 @@ fn text_wraps_to_its_container() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn no_wrap_text_keeps_one_line() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = build(1.0, || {
         div()
             .w(60.0)
@@ -200,9 +192,8 @@ fn no_wrap_text_keeps_one_line() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn content_change_relayouts_but_color_change_only_repaints() -> TestResult {
-    let _rt = Runtime::new().enter();
     let label = signal(String::from("short"));
     let color = signal(Color::BLACK);
     let mut ui = build(1.0, || {
@@ -234,9 +225,8 @@ fn content_change_relayouts_but_color_change_only_repaints() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn text_draws_colored_glyphs_inside_its_bounds() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = build(1.0, || {
         div()
             .size_full()
@@ -266,9 +256,8 @@ fn text_draws_colored_glyphs_inside_its_bounds() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn text_is_rasterized_at_device_resolution() -> TestResult {
-    let _rt = Runtime::new().enter();
     let make = |scale| {
         build(scale, || {
             div().size_full().child(text("Sharp").text_size(30.0))
@@ -290,9 +279,8 @@ fn text_is_rasterized_at_device_resolution() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn text_respects_clipping_and_padding() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = build(1.0, || {
         let clipped = text("clipped text that runs far past its container").no_wrap();
         let container = div().w(40.0).h(30.0).overflow_hidden();
@@ -318,9 +306,8 @@ fn text_respects_clipping_and_padding() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn initial_values_do_not_animate() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         let moved = div().size(20.0).bg(Color::RED).translate_x(move || 50.0);
         div().size_full().child(moved.transition(Spring::smooth()))
@@ -330,9 +317,8 @@ fn initial_values_do_not_animate() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn transition_runs_in_the_compositor_and_lands_on_target() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, open, binding_runs) = animated_box(LINEAR);
     assert_eq!(binding_runs.get(), 1);
     let stats = ui.stats();
@@ -377,9 +363,8 @@ fn transition_runs_in_the_compositor_and_lands_on_target() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn spring_transition_can_be_reversed_mid_flight() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, open, _) = animated_box(Spring::smooth());
     open.set(true);
     let frames = run(&mut ui, 8, 60.0)?;
@@ -398,9 +383,8 @@ fn spring_transition_can_be_reversed_mid_flight() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn springs_settle_on_target_with_or_without_overshoot() -> TestResult {
-    let _rt = Runtime::new().enter();
     for (spring, overshoots) in [(Spring::snappy(), false), (Spring::bouncy(), true)] {
         let (mut ui, open, _) = animated_box(spring);
         open.set(true);
@@ -424,9 +408,8 @@ fn springs_settle_on_target_with_or_without_overshoot() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn spring_result_is_frame_rate_independent() -> TestResult {
-    let _rt = Runtime::new().enter();
     let at = |hz: f64| {
         let (mut ui, open, _) = animated_box(Spring::smooth());
         open.set(true);
@@ -438,9 +421,8 @@ fn spring_result_is_frame_rate_independent() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_long_gap_skips_ahead_to_where_the_animation_would_be() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, open, _) = animated_box(LINEAR);
     open.set(true);
     ui.update_at(1.0);
@@ -452,9 +434,8 @@ fn a_long_gap_skips_ahead_to_where_the_animation_would_be() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn removing_an_animating_layer_stops_its_animation() -> TestResult {
-    let _rt = Runtime::new().enter();
     let visible = signal(true);
     let x = signal(0.0f32);
     let mut ui = TestUi::canvas(|| {
@@ -483,9 +464,8 @@ fn removing_an_animating_layer_stops_its_animation() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn animation_frames_upload_no_instance_data() -> TestResult {
-    let _rt = Runtime::new().enter();
     let open = signal(false);
     let mut ui = TestUi::canvas(|| {
         let moving = move |i| {
@@ -531,9 +511,8 @@ fn animation_frames_upload_no_instance_data() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn keyframes_play_in_the_compositor_then_hold_their_last_pose_or_repeat() -> TestResult {
-    let _rt = Runtime::new().enter();
     let play = |keyframes: Keyframes, frames| {
         let mut ui = TestUi::canvas(|| {
             div()
@@ -581,9 +560,8 @@ fn keyframes_play_in_the_compositor_then_hold_their_last_pose_or_repeat() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn layout_transitions_animate_position_and_size_with_a_single_layout_pass() -> TestResult {
-    let _rt = Runtime::new().enter();
     let pushed = signal(false);
     let mut ui = TestUi::canvas(move || {
         let moved = div()
@@ -629,9 +607,8 @@ fn layout_transitions_animate_position_and_size_with_a_single_layout_pass() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn moving_a_layer_in_layout_does_not_repaint_it_or_its_parent() -> TestResult {
-    let _rt = Runtime::new().enter();
     let pushed = signal(false);
     let mut ui = TestUi::canvas(move || {
         let spacer = div()
@@ -659,9 +636,8 @@ fn moving_a_layer_in_layout_does_not_repaint_it_or_its_parent() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn background_and_radius_of_a_layer_animate_without_painting() -> TestResult {
-    let _rt = Runtime::new().enter();
     let on = signal(false);
     let bound = move || {
         div()
@@ -677,9 +653,8 @@ fn background_and_radius_of_a_layer_animate_without_painting() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn enter_poses_can_animate_background_and_radius() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         let from = Pose::new()
             .background(Color::BLUE)
@@ -703,9 +678,8 @@ fn enter_poses_can_animate_background_and_radius() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn effects_masks_and_blend_modes_apply_to_their_element() -> TestResult {
-    let _rt = Runtime::new().enter();
     let gray = signal(false);
     let mut ui = TestUi::canvas(|| {
         let tile = |x: f32, color| div().absolute().left(x).top(40.0).size(20.0).bg(color);
@@ -754,9 +728,8 @@ fn effects_masks_and_blend_modes_apply_to_their_element() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn effect_parameters_follow_the_element_transition() -> TestResult {
-    let _rt = Runtime::new().enter();
     let frosted = signal(false);
     let mut ui = TestUi::canvas(|| {
         let panel = div()
@@ -793,9 +766,8 @@ fn effect_parameters_follow_the_element_transition() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_range_colors_only_its_glyphs_and_background_is_behind_them() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         rich_text(
             "MMMM",
@@ -836,9 +808,8 @@ fn a_range_colors_only_its_glyphs_and_background_is_behind_them() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_shaped_background_reaches_past_its_glyphs_and_rounds_its_corners() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         div().p(20.0).child(
             rich_text(
@@ -877,9 +848,8 @@ fn a_shaped_background_reaches_past_its_glyphs_and_rounds_its_corners() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn rich_text_is_one_measured_leaf_and_wraps_like_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::canvas(|| {
         div().w(100.0).child(rich_text(
             "one two three four five six seven eight nine ten",
@@ -903,9 +873,8 @@ fn rich_text_is_one_measured_leaf_and_wraps_like_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn range_click_and_hover_report_cluster_start_bytes_and_leave() {
-    let _rt = Runtime::new().enter();
     let (clicks, click) = recorder();
     let (hovers, hover) = recorder();
     let mut ui = TestUi::canvas(|| {
@@ -927,9 +896,8 @@ fn range_click_and_hover_report_cluster_start_bytes_and_leave() {
     assert_eq!(ui.text_index_at(Point::new(150.0, 80.0)), None);
 }
 
-#[test]
+#[rouge_core::test]
 fn cursor_follows_a_reactive_prop() {
-    let _rt = Runtime::new().enter();
     let pointer = signal(false);
     let mut ui = TestUi::canvas(move || {
         div()
@@ -943,9 +911,8 @@ fn cursor_follows_a_reactive_prop() {
     assert_eq!(ui.cursor(), Cursor::Pointer);
 }
 
-#[test]
+#[rouge_core::test]
 fn click_text_clicks_the_middle_of_the_matching_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (clicks, click) = recorder();
     let mut ui = TestUi::canvas(|| {
         rich_text("one two", Vec::new())
@@ -960,9 +927,8 @@ fn click_text_clicks_the_middle_of_the_matching_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tabs_advance_to_the_configured_tab_stop_without_shifting_byte_offsets() {
-    let _rt = Runtime::new().enter();
     for (tab_size, index) in [(2, Some(1)), (4, Some(0))] {
         let ui = TestUi::canvas(move || {
             rich_text("\tx", Vec::new())
@@ -974,9 +940,8 @@ fn tabs_advance_to_the_configured_tab_stop_without_shifting_byte_offsets() {
     }
 }
 
-#[test]
+#[rouge_core::test]
 fn reactive_spans_update_and_decorations_paint_over_glyphs() -> TestResult {
-    let _rt = Runtime::new().enter();
     let spans = signal(vec![(
         0..2,
         SpanStyle {
@@ -1006,9 +971,8 @@ fn reactive_spans_update_and_decorations_paint_over_glyphs() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_mounted_subtree_applies_its_reactive_props_at_build_and_shapes_each_text_once() -> TestResult {
-    let _rt = Runtime::new().enter();
     let shown = signal(false);
     let width = signal(40.0_f32);
     let mut ui = TestUi::new(move || {
@@ -1041,9 +1005,8 @@ fn a_mounted_subtree_applies_its_reactive_props_at_build_and_shapes_each_text_on
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_vec_of_views_builds_its_items_as_siblings_without_a_wrapper() -> TestResult {
-    let _rt = Runtime::new().enter();
     let visible = signal(true);
     let mut ui = build(1.0, || {
         let pair = move || vec![div().w(10.0).h(10.0), div().w(20.0).h(10.0)];
@@ -1075,9 +1038,8 @@ fn a_vec_of_views_builds_its_items_as_siblings_without_a_wrapper() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn handlers_run_in_the_scope_that_registered_them() -> TestResult {
-    let _rt = Runtime::new().enter();
     let shown = signal(true);
     let made = stored(Vec::new());
     let mut ui = TestUi::new(move || {
@@ -1101,9 +1063,8 @@ fn handlers_run_in_the_scope_that_registered_them() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn double_clicks_reach_on_double_click_and_single_clicks_do_not() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (doubles, record) = counter();
     let mut ui = TestUi::new(move || {
         div()
@@ -1118,9 +1079,8 @@ fn double_clicks_reach_on_double_click_and_single_clicks_do_not() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_test_scope_prefixes_the_test_ids_inside_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         div().flex().child(
             div()
@@ -1142,9 +1102,8 @@ fn a_test_scope_prefixes_the_test_ids_inside_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn provided_context_reaches_children_as_they_build() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         let width = || {
             dynamic(|| {
@@ -1169,9 +1128,8 @@ fn provided_context_reaches_children_as_they_build() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn every_style_added_for_a_state_applies_in_order() -> TestResult {
-    let _rt = Runtime::new().enter();
     let checked = signal(false);
     let mut ui = TestUiBuilder::default().size(60.0, 20.0).build(move || {
         div().flex().child(
@@ -1191,9 +1149,8 @@ fn every_style_added_for_a_state_applies_in_order() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_style_delta_replays_its_states_onto_the_element() -> TestResult {
-    let _rt = Runtime::new().enter();
     let checked = signal(false);
     let mut ui = TestUiBuilder::default().size(20.0, 20.0).build(move || {
         let delta = StyleDelta::default()
@@ -1208,9 +1165,8 @@ fn a_style_delta_replays_its_states_onto_the_element() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn strikethrough_cascades_to_the_text_inside() -> TestResult {
-    let _rt = Runtime::new().enter();
     let struck = signal(false);
     let mut ui = build(1.0, move || {
         div()

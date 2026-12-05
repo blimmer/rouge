@@ -3,11 +3,9 @@ use rouge_core::access::Role;
 use rouge_core::inspect::{Actor, Journal, immediate, perform};
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{Key, KeyEvent, Point, Styled, div, scroll, text};
-use rouge_reactive::Runtime;
 
-#[test]
+#[rouge_core::test]
 fn each_step_done_by_hand_lifts_back_to_that_step() -> TestResult {
-    let _rt = Runtime::new().enter();
     let cases: [Case; 4] = [
         (
             counter,
@@ -40,9 +38,8 @@ fn each_step_done_by_hand_lifts_back_to_that_step() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_click_beside_a_named_element_replays_where_it_landed() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = lifting(counter());
     let add = ui.center_of("add")?;
     press(&mut ui, Point::new(add.x - 40.0, add.y + 3.0));
@@ -51,9 +48,8 @@ fn a_click_beside_a_named_element_replays_where_it_landed() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn typing_gathers_until_it_pauses_and_backspace_takes_back_a_letter() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = lifting(field());
     let field = ui.center_of("field")?;
     press(&mut ui, field);
@@ -71,9 +67,8 @@ fn typing_gathers_until_it_pauses_and_backspace_takes_back_a_letter() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn wheeling_one_scroller_is_one_step_as_rows_pass_and_the_pointer_drifts() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = lifting(rows());
     for drift in [0.0, 7.0, 13.0] {
         ui.pointer_moved(Point::new(100.0 + drift, 10.0 + drift));
@@ -85,9 +80,8 @@ fn wheeling_one_scroller_is_one_step_as_rows_pass_and_the_pointer_drifts() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn wheeling_past_the_end_stays_one_step() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = lifting(rows());
     ui.pointer_moved(Point::new(100.0, 10.0));
     for _ in 0..30 {
@@ -101,9 +95,8 @@ fn wheeling_past_the_end_stays_one_step() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn input_made_while_lifting_is_off_is_not_lifted() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = lifting(counter());
     ui.lift_input(false);
     let add = ui.center_of("add")?;

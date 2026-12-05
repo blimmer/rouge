@@ -1,12 +1,11 @@
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{APPLE, ImeEvent, Key, KeyEvent, Point, PointerButton, Styled, div, editable};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn typing_inserts_at_the_caret_and_updates_the_signal() {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let mut ui = field(value);
     ui.type_text("helo");
@@ -27,9 +26,8 @@ fn typing_inserts_at_the_caret_and_updates_the_signal() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn selection_keys_replace_delete_and_move_by_word() {
-    let _rt = Runtime::new().enter();
     let value = signal("one two three".to_owned());
     let mut ui = field(value);
     ui.click(Point::new(20.0, 15.0));
@@ -51,9 +49,8 @@ fn selection_keys_replace_delete_and_move_by_word() {
     assert_eq!(value.get(), "");
 }
 
-#[test]
+#[rouge_core::test]
 fn pointer_places_the_caret_selects_words_and_drags() {
-    let _rt = Runtime::new().enter();
     let value = signal("alpha beta".to_owned());
     let mut ui = field(value);
     ui.click(Point::new(12.0, 15.0));
@@ -79,9 +76,8 @@ fn pointer_places_the_caret_selects_words_and_drags() {
     assert_eq!(value.get(), "all", "dragging selects a range");
 }
 
-#[test]
+#[rouge_core::test]
 fn ime_composition_is_replaced_until_committed() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("ab".to_owned());
     let mut ui = field(value);
     ui.click(Point::new(20.0, 15.0));
@@ -112,9 +108,8 @@ fn ime_composition_is_replaced_until_committed() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn multiline_takes_newlines_and_moves_between_lines() {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let submitted = Rc::new(RefCell::new(Vec::new()));
     let sink = submitted.clone();
@@ -145,9 +140,8 @@ fn multiline_takes_newlines_and_moves_between_lines() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn composition_enter_does_not_submit_and_host_blur_cancels_preedit() {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let submitted = Rc::new(RefCell::new(Vec::new()));
     let mut ui = TestUi::new(|| {
@@ -173,9 +167,8 @@ fn composition_enter_does_not_submit_and_host_blur_cancels_preedit() {
     assert!(!ui.accepts_text());
 }
 
-#[test]
+#[rouge_core::test]
 fn an_empty_preedit_outside_a_composition_leaves_the_selected_text_alone() {
-    let _rt = Runtime::new().enter();
     let value = signal("keep me".to_owned());
     let selection = signal(0..0);
     let mut ui = TestUiBuilder::default()
@@ -190,9 +183,8 @@ fn an_empty_preedit_outside_a_composition_leaves_the_selected_text_alone() {
     }
 }
 
-#[test]
+#[rouge_core::test]
 fn page_keys_move_a_multiline_field_by_its_visible_rows() {
-    let _rt = Runtime::new().enter();
     let lines: Vec<String> = (0..12).map(|line| format!("{line:02}")).collect();
     let value = signal(lines.join("\n"));
     let selection = signal(0..0);

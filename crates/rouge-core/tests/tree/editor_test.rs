@@ -1,11 +1,10 @@
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::text::Movement;
 use rouge_core::{EditTransaction, ImeEvent, InputHints, Point, Styled, div, editable};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 
-#[test]
+#[rouge_core::test]
 fn editor_is_only_available_for_a_focused_field() {
-    let _rt = Runtime::new().enter();
     let value = signal("ab".to_owned());
     let mut ui = field(value);
     assert!(ui.editor().is_none());
@@ -19,9 +18,8 @@ fn editor_is_only_available_for_a_focused_field() {
     assert!(ui.editor().is_some());
 }
 
-#[test]
+#[rouge_core::test]
 fn queries_report_text_directed_selection_and_geometry() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (_, mut ui) = focused("hello world");
     assert!(ui.edit_text(EditTransaction::new().select(8, 2)));
     let editor = ui.editor().ok_or("focused editor")?;
@@ -46,9 +44,8 @@ fn queries_report_text_directed_selection_and_geometry() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn composition_is_marked_until_committed_and_undoes_in_one_step() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("ab");
     ui.press("end");
     ui.edit_text(EditTransaction::new().replace(2..2, "n").mark(2..3));
@@ -66,9 +63,8 @@ fn composition_is_marked_until_committed_and_undoes_in_one_step() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn abandoning_a_composition_leaves_no_undo_step() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("ab");
     ui.press("end");
     ui.type_text("c");
@@ -81,9 +77,8 @@ fn abandoning_a_composition_leaves_no_undo_step() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn replacing_committed_text_is_atomic_and_one_undo_step() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("teh cat adn");
     ui.press("end");
     let corrected = EditTransaction::new()
@@ -98,9 +93,8 @@ fn replacing_committed_text_is_atomic_and_one_undo_step() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn every_replacement_addresses_the_text_before_the_transaction() {
-    let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("ab");
     ui.edit_text(
         EditTransaction::new()
@@ -110,9 +104,8 @@ fn every_replacement_addresses_the_text_before_the_transaction() {
     assert_eq!(value.get(), "xyz!");
 }
 
-#[test]
+#[rouge_core::test]
 fn a_whole_state_update_becomes_the_smallest_replacement() {
-    let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("teh 日本 cat");
     for after in [
         "the 日本 cat",
@@ -137,9 +130,8 @@ fn a_whole_state_update_becomes_the_smallest_replacement() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn consecutive_typing_transactions_share_an_undo_step() {
-    let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("");
     for (index, letter) in ["h", "e", "y"].into_iter().enumerate() {
         ui.edit_text(EditTransaction::new().replace(index..index, letter));
@@ -149,9 +141,8 @@ fn consecutive_typing_transactions_share_an_undo_step() {
     assert_eq!(value.get(), "");
 }
 
-#[test]
+#[rouge_core::test]
 fn stale_and_misaligned_ranges_are_clamped_to_character_boundaries() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("a日😀");
     ui.edit_text(EditTransaction::new().select(2, 6));
     assert_eq!(ui.editor().ok_or("focused editor")?.selection(), (1, 4));
@@ -169,9 +160,8 @@ fn stale_and_misaligned_ranges_are_clamped_to_character_boundaries() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn single_line_fields_flatten_newlines_and_multiline_fields_keep_them() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (single, multi) = (signal(String::new()), signal(String::new()));
     let mut ui = TestUiBuilder::default().build(move || {
         div()
@@ -196,9 +186,8 @@ fn single_line_fields_flatten_newlines_and_multiline_fields_keep_them() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn replacing_the_value_from_outside_drops_the_marked_range() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (value, mut ui) = focused("ab");
     ui.edit_text(EditTransaction::new().replace(2..2, "ni").mark(2..4));
     value.set("reset".to_owned());
@@ -208,9 +197,8 @@ fn replacing_the_value_from_outside_drops_the_marked_range() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn fields_with_identical_text_have_distinct_stable_identities() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (first, second) = (signal("same".to_owned()), signal("same".to_owned()));
     let mut ui = TestUiBuilder::default().build(move || {
         div()
@@ -233,9 +221,8 @@ fn fields_with_identical_text_have_distinct_stable_identities() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn slices_clamp_and_movement_steps_over_whole_characters() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("a😀b\nsecond".to_owned());
     let mut ui = TestUiBuilder::default().build(move || {
         div()
@@ -267,9 +254,8 @@ fn slices_clamp_and_movement_steps_over_whole_characters() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_ime_preedit_and_a_marked_transaction_leave_the_same_state() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (_, mut by_event) = focused("ab");
     let (_, mut by_transaction) = focused("ab");
     for ui in [&mut by_event, &mut by_transaction] {
