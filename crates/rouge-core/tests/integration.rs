@@ -45,6 +45,10 @@ mod testing_test;
 mod text_test;
 mod theme_test;
 mod timing_test;
+#[path = "tree/edit_test.rs"]
+mod tree_edit_test;
+#[path = "tree/editor_test.rs"]
+mod tree_editor_test;
 #[path = "tree/fragment_test.rs"]
 mod tree_fragment_test;
 #[path = "tree/paint_test.rs"]

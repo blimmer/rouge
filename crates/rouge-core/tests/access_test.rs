@@ -1,3 +1,4 @@
+use crate::common::preedit;
 use accesskit::{ActionRequest, NodeId, TextPosition, TextSelection, TreeId};
 use accesskit_consumer::NodeRef;
 use rouge_core::access::{Action, ActionData, Decrement, Increment, Live, Role, Toggled};
@@ -373,10 +374,7 @@ fn empty_preedit_commit_and_cancel_publish_the_real_buffer_not_the_hint() -> Tes
     let caret = field.text_selection_focus().ok_or("empty caret")?;
     assert_eq!(caret.to_raw(), field.document_start().to_raw());
     for text in ["日", ""] {
-        ui.ime(ImeEvent::Preedit {
-            text: text.into(),
-            cursor: None,
-        });
+        ui.ime(preedit(text, None));
         assert_eq!(editor(&mut ui)?.document_range().text(), text);
     }
     ui.ime(ImeEvent::Commit("本".into()));

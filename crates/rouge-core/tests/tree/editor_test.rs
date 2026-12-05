@@ -1,7 +1,9 @@
-use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
+use crate::common::preedit;
+use crate::common::{field, focused};
+use rouge_core::testing::{TestResult, TestUiBuilder};
 use rouge_core::text::Movement;
 use rouge_core::{EditTransaction, ImeEvent, InputHints, Point, Styled, div, editable};
-use rouge_reactive::{Signal, signal};
+use rouge_reactive::signal;
 
 #[rouge_core::test]
 fn editor_is_only_available_for_a_focused_field() {
@@ -261,10 +263,7 @@ fn an_ime_preedit_and_a_marked_transaction_leave_the_same_state() -> TestResult 
     for ui in [&mut by_event, &mut by_transaction] {
         ui.press("end");
     }
-    by_event.ime(ImeEvent::Preedit {
-        text: "n\ni".to_owned(),
-        cursor: Some((1, 1)),
-    });
+    by_event.ime(preedit("n\ni", Some((1, 1))));
     by_transaction.edit_text(
         EditTransaction::new()
             .replace(2..2, "n\ni")
@@ -288,16 +287,4 @@ fn an_ime_preedit_and_a_marked_transaction_leave_the_same_state() -> TestResult 
         assert_eq!(ui.editor().ok_or("focused editor")?.text(), "ab");
     }
     Ok(())
-}
-
-fn focused(text: &str) -> (Signal<String>, TestUi) {
-    let value = signal(text.to_owned());
-    let mut ui = field(value);
-    ui.click(Point::new(20.0, 15.0));
-    (value, ui)
-}
-
-fn field(value: Signal<String>) -> TestUi {
-    TestUiBuilder::default()
-        .build(move || div().size_full().p(10.0).child(editable(value).w_full()))
 }

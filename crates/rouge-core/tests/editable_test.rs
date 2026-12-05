@@ -1,7 +1,4 @@
-#[path = "tree/edit_test.rs"]
-mod edit;
-#[path = "tree/editor_test.rs"]
-mod editor;
+use crate::common::{focused, preedit};
 
 use rouge_core::Wake;
 use rouge_core::editor::{
@@ -14,7 +11,7 @@ use rouge_core::testing::{
 };
 use rouge_core::{
     Apply, ClipboardMedia, Color, EditAction, Editable, ImeEvent, Key, MemoryClipboard, Modifiers,
-    Point, PointerButton, SpanStyle, Styled, div, editable, editable_document, scroll,
+    Point, PointerButton, Rect, SpanStyle, Styled, div, editable, editable_document, scroll,
     virtual_list,
 };
 use rouge_reactive::{Scope, Signal, signal};
@@ -46,12 +43,12 @@ fn editing_keeps_reactive_glyph_spans_and_selection() -> TestResult {
             })
     });
     let before = ui.render()?;
-    assert!((0..45).any(|y| (0..50).any(|x| before.pixel(x, y) == RED)));
+    assert!(before.any(Rect::new(0.0, 0.0, 50.0, 45.0), |pixel| pixel == RED));
     ui.type_text("M");
     color.set(Color::BLUE);
     ui.advance(0.0);
     let after = ui.render()?;
-    assert!((0..45).any(|y| (0..50).any(|x| after.pixel(x, y) == BLUE)));
+    assert!(after.any(Rect::new(0.0, 0.0, 50.0, 45.0), |pixel| pixel == BLUE));
     assert_eq!(value.get(), "MMM");
     assert_eq!(selection.get(), 3..3);
     Ok(())
@@ -59,11 +56,9 @@ fn editing_keeps_reactive_glyph_spans_and_selection() -> TestResult {
 
 #[rouge_core::test]
 fn clipboard_shortcuts_copy_cut_and_paste() {
-    let value = signal("copy me".to_owned());
+    let (value, mut ui) = focused("copy me");
     let clipboard = MemoryClipboard::new();
-    let mut ui = field(value);
     ui.set_clipboard(clipboard.clone());
-    ui.click(Point::new(20.0, 15.0));
     ui.press("cmd-c");
     assert_eq!(clipboard.text(), None, "nothing is selected yet");
     ui.press("cmd-a");
@@ -154,25 +149,11 @@ fn history_groups_typing_restores_selection_and_invalidates_redo_on_new_edits() 
 }
 
 #[rouge_core::test]
-fn ime_commit_is_one_undo_transaction_and_selection_clamps_to_utf8_boundaries() {
-    let value = signal("a".to_owned());
+fn a_bound_selection_clamps_to_utf8_boundaries() {
+    let value = signal("a日".to_owned());
     let selection = signal(1..1);
     let mut ui = TestUiBuilder::default()
         .build(|| editable(value).selection(selection).w_full().autofocus());
-    ui.ime(ImeEvent::Preedit {
-        text: "n".into(),
-        cursor: Some((1, 1)),
-    });
-    ui.ime(ImeEvent::Preedit {
-        text: "ni".into(),
-        cursor: Some((2, 2)),
-    });
-    ui.ime(ImeEvent::Commit("日".into()));
-    assert_eq!(value.get(), "a日");
-    ui.dispatch_action(EditAction::Undo);
-    assert_eq!(value.get(), "a");
-    ui.dispatch_action(EditAction::Redo);
-    assert_eq!(value.get(), "a日");
     selection.set(2..500);
     ui.advance(0.0);
     assert_eq!(selection.get(), 1..4);
@@ -216,18 +197,18 @@ fn multiline_grows_to_row_limit_scrolls_caret_and_supports_submit_with_shift_new
             .test_id("field")
             .autofocus()
     });
-    assert_eq!(ui.bounds_of("field").ok_or("field")?.size.height, 40.0);
+    assert_eq!(ui.rect_of("field")?.size.height, 40.0);
     ui.type_text("a");
     ui.press("shift-enter");
     ui.type_text("b");
     ui.press("shift-enter");
     ui.type_text("c");
-    assert_eq!(ui.bounds_of("field").ok_or("field")?.size.height, 60.0);
+    assert_eq!(ui.rect_of("field")?.size.height, 60.0);
     ui.press("shift-enter");
     ui.type_text("d");
     ui.press("enter");
     assert_eq!(submitted.get(), "a\nb\nc\nd");
-    let bounds = ui.bounds_of("field").ok_or("field")?;
+    let bounds = ui.rect_of("field")?;
     let caret = ui.text_cursor_area().ok_or("caret")?;
     assert!(
         caret.origin.y >= bounds.origin.y && caret.max().y <= bounds.max().y + 0.5,
@@ -499,17 +480,11 @@ fn a_composition_on_an_editor_binding_commits_as_one_entry_and_cancels_without_o
         .ok_or("live editor")??;
     ui.press("end");
     for text in ["n", "ni"] {
-        ui.ime(ImeEvent::Preedit {
-            text: text.into(),
-            cursor: None,
-        });
+        ui.ime(preedit(text, None));
     }
     assert_eq!(source(editor), "abni");
     assert_eq!(ui.editor().ok_or("focused editor")?.marked(), Some(2..4));
-    ui.ime(ImeEvent::Preedit {
-        text: String::new(),
-        cursor: None,
-    });
+    ui.ime(preedit("", None));
     assert_eq!(source(editor), "ab");
     assert!(
         editor
@@ -517,10 +492,7 @@ fn a_composition_on_an_editor_binding_commits_as_one_entry_and_cancels_without_o
             .flatten()
             .is_none()
     );
-    ui.ime(ImeEvent::Preedit {
-        text: "ni".into(),
-        cursor: None,
-    });
+    ui.ime(preedit("ni", None));
     ui.ime(ImeEvent::Commit("日".into()));
     assert_eq!(source(editor), "ab日");
     ui.press("cmd-z");
@@ -965,15 +937,9 @@ fn a_cancelled_composition_over_a_cross_block_selection_restores_it() -> TestRes
     let mut ui = doc.build();
     ui.click_on("block-0")?;
     ui.press("cmd-a");
-    ui.ime(ImeEvent::Preedit {
-        text: "ni".into(),
-        cursor: Some((2, 2)),
-    });
+    ui.ime(preedit("ni", Some((2, 2))));
     assert_eq!(source(doc.editor), "ni");
-    ui.ime(ImeEvent::Preedit {
-        text: String::new(),
-        cursor: None,
-    });
+    ui.ime(preedit("", None));
     assert_eq!(source(doc.editor), "alpha\nbeta");
     assert_eq!(doc.selection()?, (0, "alpha\nbeta".len()));
     Ok(())
@@ -1040,10 +1006,7 @@ fn an_empty_preedit_outside_a_composition_leaves_the_container_where_it_was_scro
     let scrolled = ui.rect_of("block-0")?;
     assert!(scrolled.origin.y < -300.0, "{scrolled:?}");
 
-    ui.ime(ImeEvent::Preedit {
-        text: String::new(),
-        cursor: None,
-    });
+    ui.ime(preedit("", None));
     ui.advance(0.0);
 
     assert_eq!(ui.rect_of("block-0")?, scrolled);
@@ -1279,11 +1242,6 @@ fn bound(editor: Signal<Editor>) -> TestUi {
 
 fn source(editor: Signal<Editor>) -> String {
     editor.with_untracked(|model| model.document().text().to_string())
-}
-
-fn field(value: Signal<String>) -> TestUi {
-    TestUiBuilder::default()
-        .build(move || div().size_full().p(10.0).child(editable(value).w_full()))
 }
 
 fn is_red(pixel: [u8; 4]) -> bool {

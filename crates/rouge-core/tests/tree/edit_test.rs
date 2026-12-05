@@ -1,6 +1,10 @@
+use crate::common::preedit;
+use crate::common::{field, focused};
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
-use rouge_core::{APPLE, ImeEvent, Key, KeyEvent, Point, PointerButton, Styled, div, editable};
-use rouge_reactive::{Signal, signal};
+use rouge_core::{
+    APPLE, EditAction, ImeEvent, Key, KeyEvent, Point, PointerButton, Styled, div, editable,
+};
+use rouge_reactive::signal;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -28,9 +32,7 @@ fn typing_inserts_at_the_caret_and_updates_the_signal() {
 
 #[rouge_core::test]
 fn selection_keys_replace_delete_and_move_by_word() {
-    let value = signal("one two three".to_owned());
-    let mut ui = field(value);
-    ui.click(Point::new(20.0, 15.0));
+    let (value, mut ui) = focused("one two three");
     ui.press("cmd-a");
     ui.type_text("x");
     assert_eq!(value.get(), "x", "typing replaces the selection");
@@ -77,26 +79,19 @@ fn pointer_places_the_caret_selects_words_and_drags() {
 }
 
 #[rouge_core::test]
-fn ime_composition_is_replaced_until_committed() -> TestResult {
-    let value = signal("ab".to_owned());
-    let mut ui = field(value);
-    ui.click(Point::new(20.0, 15.0));
+fn ime_composition_is_replaced_until_committed_as_one_undo_step() -> TestResult {
+    let (value, mut ui) = focused("ab");
     assert!(ui.accepts_text());
     ui.press("end");
-    ui.ime(ImeEvent::Preedit {
-        text: "ni".into(),
-        cursor: Some((2, 2)),
-    });
-    ui.ime(ImeEvent::Preedit {
-        text: "nih".into(),
-        cursor: Some((3, 3)),
-    });
+    ui.ime(preedit("ni", Some((2, 2))));
+    ui.ime(preedit("nih", Some((3, 3))));
     assert_eq!(value.get(), "abnih");
-    ui.ime(ImeEvent::Preedit {
-        text: String::new(),
-        cursor: None,
-    });
+    ui.ime(preedit("", None));
     ui.ime(ImeEvent::Commit("日".into()));
+    assert_eq!(value.get(), "ab日");
+    ui.dispatch_action(EditAction::Undo);
+    assert_eq!(value.get(), "ab");
+    ui.dispatch_action(EditAction::Redo);
     assert_eq!(value.get(), "ab日");
     ui.type_text("!");
     assert_eq!(value.get(), "ab日!");
@@ -149,19 +144,13 @@ fn composition_enter_does_not_submit_and_host_blur_cancels_preedit() {
         editable(value).on_submit(move |text| submitted.borrow_mut().push(text.to_owned()))
     });
     assert!(ui.focus_next(false));
-    ui.ime(ImeEvent::Preedit {
-        text: "に".into(),
-        cursor: None,
-    });
+    ui.ime(preedit("に", None));
     ui.press("enter");
     assert!(submitted.borrow().is_empty());
     ui.ime(ImeEvent::Commit("日本".into()));
     ui.press("enter");
     assert_eq!(&*submitted.borrow(), &["日本"]);
-    ui.ime(ImeEvent::Preedit {
-        text: "語".into(),
-        cursor: None,
-    });
+    ui.ime(preedit("語", None));
     ui.clear_focus();
     assert_eq!(value.get(), "日本");
     assert!(!ui.accepts_text());
@@ -175,10 +164,7 @@ fn an_empty_preedit_outside_a_composition_leaves_the_selected_text_alone() {
         .build(|| editable(value).selection(selection).w_full().autofocus());
     ui.press("cmd-a");
     for _ in 0..3 {
-        ui.ime(ImeEvent::Preedit {
-            text: String::new(),
-            cursor: None,
-        });
+        ui.ime(preedit("", None));
         assert_eq!((value.get().as_str(), selection.get()), ("keep me", 0..7));
     }
 }
@@ -208,9 +194,4 @@ fn page_keys_move_a_multiline_field_by_its_visible_rows() {
     assert_eq!(selection.get(), 33..33, "the last line at the goal column");
     ui.press("pagedown");
     assert_eq!(selection.get(), 35..35, "then the end");
-}
-
-fn field(value: Signal<String>) -> TestUi {
-    TestUiBuilder::default()
-        .build(move || div().size_full().p(10.0).child(editable(value).w_full()))
 }
