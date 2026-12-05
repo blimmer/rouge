@@ -1,5 +1,5 @@
 use super::layers::Slot;
-use super::{ElementId, Tree};
+use super::{Element, ElementId, Tree};
 use crate::canvas::{PaintOp, TextHit};
 use crate::event::DragAxis;
 use rouge_reactive::batch;
@@ -205,6 +205,16 @@ impl Tree {
         self.to_window(id, element.bounds)
     }
 
+    fn shown_bounds(&self, id: ElementId) -> Rect {
+        let hidden = successors(Some(id), |id| self.elements.get(*id)?.parent)
+            .any(|id| self.elements.get(id).is_some_and(Element::hidden));
+        if hidden {
+            Rect::ZERO
+        } else {
+            self.window_bounds(id)
+        }
+    }
+
     pub(super) fn paint_region(&self, id: ElementId) -> PaintRegion {
         self.clipped_region(id, self.window_bounds(id))
     }
@@ -321,7 +331,9 @@ impl Tree {
             return 0;
         };
         let bounds = element.extras().is_some_and(|extras| {
-            extras.bounds_observer.is_some() || extras.paint_region.is_some()
+            extras.bounds_observer.is_some()
+                || extras.container.is_some()
+                || extras.paint_region.is_some()
         });
         let tracked_text = element.kind.canvas().is_some_and(|canvas| {
             canvas
@@ -347,8 +359,20 @@ impl Tree {
             if let Some(observer) = extras.size_observer.filter(|o| o.is_alive()) {
                 observer.set_if_changed(element.bounds.size);
             }
-            if let Some(observer) = extras.bounds_observer.filter(|o| o.is_alive()) {
-                observer.set_if_changed(self.window_bounds(id));
+            let placed = extras.bounds_observer.or(extras.container);
+            if placed.is_some() {
+                let bounds = self.shown_bounds(id);
+                if let Some(observer) = extras.bounds_observer.filter(|o| o.is_alive()) {
+                    observer.set_if_changed(bounds);
+                }
+                if let Some(observer) = extras.container.filter(|o| o.is_alive())
+                    && !element.bounds.is_empty()
+                {
+                    observer.set_if_changed(Rect {
+                        origin: bounds.origin,
+                        size: element.bounds.size,
+                    });
+                }
             }
             if let Some(observer) = extras.paint_region.filter(|o| o.is_alive()) {
                 observer.set_if_changed(self.paint_region(id));

@@ -4,6 +4,7 @@ mod tree_common;
 
 mod access_test;
 mod animation_test;
+mod back_test;
 mod canvas_test;
 mod clipboard_test;
 #[path = "compositor/actor_test.rs"]
@@ -13,6 +14,7 @@ mod compositor_layers_test;
 mod compositor_test;
 #[path = "compositor/thread_test.rs"]
 mod compositor_thread_test;
+mod container_test;
 mod control_test;
 mod design_test;
 mod editable_test;
@@ -34,7 +36,6 @@ mod macros_view_test;
 mod motion_test;
 mod outline_test;
 mod path_test;
-mod presentation_test;
 mod prop_test;
 mod scroll_test;
 mod selection_test;
@@ -52,4 +53,3 @@ mod tree_test;
 mod ui_test;
 mod view_test;
 mod window_test;
-mod zz_repro_test;

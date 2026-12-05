@@ -118,12 +118,12 @@ Rouge is structured into layered crates with strict acyclic dependencies:
 | [`rouge-render`](crates/rouge-render) | `wgpu` device wrapper (`Gpu`), instanced SDF `Renderer`, retained `DrawLists`, `Atlas`, `ImageData`, built-in & custom `ShaderEffect`s, `Surfaces` protocol, `headless`, and `interop`. |
 | [`rouge-core`](crates/rouge-core) | Retained element tree, Taffy layout adapter, `View` / `Styled` / `Prop` API, control-flow fragments, Parley/swash text & editing, `LayerModel`, `CompositorActor`, `Ui`, AccessKit semantics, and `TestUi`. |
 | [`rouge-macros`](crates/rouge-macros) | `view!` JSX-style markup macro and `#[component]` attribute macro. |
-| [`rouge-widgets`](crates/rouge-widgets) | Complete widget library, design tokens, materials, Lucide icons, bundled fonts, and adaptive desktop/handheld presentation — built purely on `rouge-core`'s public API. |
+| [`rouge-widgets`](crates/rouge-widgets) | Complete widget library, design tokens, materials, Lucide icons, bundled fonts, and widgets that adapt to their container's width and to the input kind — built purely on `rouge-core`'s public API. |
 | [`rouge`](crates/rouge) | User-facing facade and prelude, `App`, `WindowOptions`, shared `Driver`, platform hosts (`native`, `web`, `android`), and optional `persist` storage. |
 | [`rouge-syntax`](crates/rouge-syntax) / [`rouge-markdown`](crates/rouge-markdown) | Incremental, `Send`, renderer-neutral tree-sitter highlighting and GFM parsing (`SyntaxStream`, `MarkdownStream`). |
 | [`rouge-webview`](crates/rouge-webview) | Optional system web view overlay (`web_page`, `web_view`, `WebEngine`, isolated content scripts). |
 | [`rouge-inspect`](crates/rouge-inspect) / [`rouge-cli`](crates/rouge-cli) | The wire vocabulary of a live session (`Turn`, `Request`, `Reply`) with its socket client, and the `rouge` command built on it. Neither depends on the GPU or the UI crates. |
-| [`rouge-stories`](crates/rouge-stories) | Optional component workbench built on the public API of `rouge`: `Stories`, workbench-owned `Controls`, and one `Workbench` view (a framed stage with a subtree `Presentation`, with or without the chrome) that also backs headless shots and checks through `TestUi`. |
+| [`rouge-stories`](crates/rouge-stories) | Optional component workbench built on the public API of `rouge`: `Stories`, workbench-owned `Controls`, and one `Workbench` view (a framed stage that is its own container and overlay host, with or without the chrome) that also backs headless shots and checks through `TestUi`. |
 
 ### 3.2 Two-Half Frame Pipeline and Pacing
 
@@ -336,7 +336,7 @@ Key styling decisions:
 - **State variants as recorded deltas:** `.hover(|s| s.bg(Role::SurfaceHover))`, `.active`, `.selected`, `.checked`, `.focus`, `.focus_visible`, `.disabled`, `.group_hover(name, ...)`, and `.when(cond, ...)` execute once at build time into a sparse `StyleDelta` overlaid while the state is active.
 - **Minimal cascade:** Only text properties (`text_color`, `text_size`, `font`, `font_weight`, `italic`, `strikethrough`, `line_height`) inherit down the tree.
 - **Paint-time theme resolution:** `Theme` wraps one `Signal<Palette>` (`UiPalette<Color>`) in context. Styles accept `Fill` — either a concrete `Color` or a semantic `Role` (`Role::Surface`, `Role::Accent`, `Role::TextMuted`). Roles resolve at paint time against the element's theme, so switching light/dark mode runs zero binding effects and simply repaints affected layers.
-- **Logical pixels, zoom, and adaptive presentation:** All lengths are logical pixels; `zoom() -> Signal<f32>` multiplies device scale so layout and hit testing remain in zoomed logical space while text and paths rasterize crisply at `device_scale * zoom`. `presentation() -> ReadSignal<Presentation>` exposes `InputKind::{Pointer, Touch}` and `WidthClass::{Compact, Regular}` (`COMPACT_WIDTH = 600.0`), allowing widgets to adapt between desktop and handheld chrome without platform checks.
+- **Logical pixels, zoom, and adaptive presentation:** All lengths are logical pixels; `zoom() -> Signal<f32>` multiplies device scale so layout and hit testing remain in zoomed logical space while text and paths rasterize crisply at `device_scale * zoom`. Space and input are separate questions. `is_compact()` and `container_size()` describe the nearest container: the window, or any `Div` marked `.contain()` (`COMPACT_WIDTH = 600.0`, or `.compact_below(width)`). `input() -> ReadSignal<InputKind>` reports `Pointer` or `Touch`. The `compact:`, `touch:` and `pointer:` style variants restyle an element from these without rebuilding it, and `hidden` takes an element out of layout while it stays mounted. Overlays open in the window unless a `.frame()` hosts them, and whether one is a popover or a sheet follows the host's width (`Container::overlay_host()`).
 
 ### 5.4 Structural Control Flow via Fragments
 
@@ -751,12 +751,10 @@ A single `Driver` manages the window's `Ui`, swapchain `Target`, frame token, wi
 mod tests {
     use super::counter;
     use rouge::core::testing::TestResult;
-    use rouge::prelude::Runtime;
     use rouge::widgets::testing::component_test;
 
-    #[test]
+    #[rouge::test]
     fn counter_updates_its_label() -> TestResult {
-        let _runtime = Runtime::new().enter();
         let mut ui = component_test().build(counter);
 
         ui.click_on("add")?;

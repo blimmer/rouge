@@ -16,6 +16,7 @@ pub mod update;
 
 pub use app::{App, AppError, WindowOptions};
 pub use rouge_core as core;
+pub use rouge_core::test;
 #[cfg(feature = "markdown")]
 pub use rouge_markdown as markdown;
 pub use rouge_reactive as reactive;

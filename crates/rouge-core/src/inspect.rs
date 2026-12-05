@@ -1,4 +1,5 @@
 use crate::access::Role;
+use crate::container::InputKind;
 use crate::event::{KeyEvent, PointerButton, TouchPhase};
 use crate::outline::Outline;
 use crate::tree::FrameStats;
@@ -6,7 +7,7 @@ use crate::ui::Ui;
 use rouge_render::GpuError;
 #[cfg(not(target_arch = "wasm32"))]
 use rouge_render::headless::{EncodeError, Image};
-use rouge_render::{Point, Rect, Size};
+use rouge_render::{Edges, Point, Rect, Size};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::{create_dir_all, write};
@@ -31,8 +32,8 @@ pub use rouge_inspect::{Actor, Entry, Turn};
 pub(crate) const DRAG_STEPS: u8 = 8;
 const NEAR_SHOWN: usize = 3;
 const STEPS: &str = "click, double-click, right-click, hover, tap, type, press, scroll, drag, size, \
-                     advance, run, idle, outline, diff, text, rect, inspect, work, shot, film, \
-                     expect, explain";
+                     input, safe-area, keyboard, back, advance, run, idle, outline, diff, text, rect, \
+                     inspect, work, shot, film, expect, explain";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {
@@ -219,6 +220,7 @@ pub enum Expectation {
     Text { id: String, text: String },
     Exists(String),
     Missing(String),
+    Fit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +254,10 @@ pub enum Step {
         to: Point,
     },
     Size(Size),
+    Input(InputKind),
+    SafeArea(Edges),
+    Keyboard(f32),
+    Back,
     Advance(f64),
     Run(f64),
     Idle,
@@ -297,6 +303,15 @@ impl Display for Step {
             Step::Scroll { target, delta } => write!(f, "scroll {target} {} {}", delta.x, delta.y),
             Step::Drag { target, to } => write!(f, "drag {target} {} {}", to.x, to.y),
             Step::Size(size) => write!(f, "size {} {}", size.width, size.height),
+            Step::Input(InputKind::Touch) => write!(f, "input touch"),
+            Step::Input(InputKind::Pointer) => write!(f, "input pointer"),
+            Step::SafeArea(insets) => write!(
+                f,
+                "safe-area {} {} {} {}",
+                insets.top, insets.right, insets.bottom, insets.left
+            ),
+            Step::Keyboard(inset) => write!(f, "keyboard {inset}"),
+            Step::Back => write!(f, "back"),
             Step::Advance(seconds) => write!(f, "advance {seconds}"),
             Step::Run(seconds) => write!(f, "run {seconds}"),
             Step::Idle => write!(f, "idle"),
@@ -318,6 +333,7 @@ impl Display for Step {
             }
             Step::Expect(Expectation::Exists(id)) => write!(f, "expect exists {id}"),
             Step::Expect(Expectation::Missing(id)) => write!(f, "expect missing {id}"),
+            Step::Expect(Expectation::Fit) => write!(f, "expect fit"),
             Step::Explain(step) => write!(f, "explain {step}"),
         }
     }
@@ -453,6 +469,26 @@ fn parse(words: &mut Line<'_>) -> Result<Step, StepError> {
             let size = words.point("a width and a height")?;
             Step::Size(Size::new(size.x, size.y))
         }
+        "input" => {
+            let needs = "touch or pointer";
+            Step::Input(match words.name(needs)?.as_str() {
+                "touch" => InputKind::Touch,
+                "pointer" => InputKind::Pointer,
+                _ => return Err(words.incomplete(needs)),
+            })
+        }
+        "safe-area" => {
+            let needs = "the top, right, bottom and left insets";
+            let (start, end) = (words.point(needs)?, words.point(needs)?);
+            Step::SafeArea(Edges {
+                top: start.x,
+                right: start.y,
+                bottom: end.x,
+                left: end.y,
+            })
+        }
+        "keyboard" => Step::Keyboard(words.number("the height of the keyboard")?),
+        "back" => Step::Back,
         "advance" => Step::Advance(words.number("a number of seconds")?),
         "run" => Step::Run(words.number("a number of seconds")?),
         "idle" => Step::Idle,
@@ -484,8 +520,12 @@ fn parse(words: &mut Line<'_>) -> Result<Step, StepError> {
             of: words.optional(),
         },
         "expect" => {
-            let needs = "text <id> \"…\", exists <id> or missing <id>";
-            let (kind, id) = (words.name(needs)?, words.name(needs)?);
+            let needs = "text <id> \"…\", exists <id>, missing <id> or fit";
+            let kind = words.name(needs)?;
+            if kind == "fit" {
+                return Ok(Step::Expect(Expectation::Fit));
+            }
+            let id = words.name(needs)?;
             Step::Expect(match kind.as_str() {
                 "text" => Expectation::Text {
                     id,
@@ -708,6 +748,25 @@ pub async fn perform<T: Stage>(stage: &mut T, step: &Step) -> Result<String, Ins
             drag_pointer(stage, from, *to).await;
         }
         Step::Size(size) => stage.resize(*size).await?,
+        Step::Input(input) => {
+            stage.ui().set_input(*input);
+            stage.advance(0.0).await;
+        }
+        Step::SafeArea(insets) => {
+            stage.ui().set_safe_area(*insets);
+            stage.advance(0.0).await;
+        }
+        Step::Keyboard(inset) => {
+            stage.ui().set_keyboard_inset(*inset);
+            stage.advance(0.0).await;
+        }
+        Step::Back => {
+            let handled = stage.ui().go_back();
+            stage.advance(0.0).await;
+            if !handled {
+                return Ok("unhandled: nothing to go back from".to_owned());
+            }
+        }
         Step::Advance(seconds) => stage.advance(*seconds).await,
         Step::Run(seconds) => stage.run(*seconds).await,
         Step::Idle => stage.idle(true).await?,
@@ -778,6 +837,11 @@ async fn inspect<T: Stage>(stage: &mut T, step: &Step) -> Result<String, Inspect
                 Expectation::Missing(id) => {
                     let found = ui.bounds_of(id);
                     found.map(|bounds| format!("no {id:?}, but it is at {bounds}"))
+                }
+                Expectation::Fit => {
+                    let cut = ui.outline().cut_off();
+                    let listed = || format!("everything to fit, but cut off: {}", cut.join("; "));
+                    (!cut.is_empty()).then(listed)
                 }
             };
             failed.map_or(Ok(String::new()), |failed| {

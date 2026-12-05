@@ -48,7 +48,7 @@ outline --interactive
 shot after count
 ```
 
-The steps are `click`, `double-click`, `right-click`, `hover`, `tap`, `type`, `press`, `scroll`, `drag`, `size`, `advance`, `run`, `idle`, `outline`, `diff`, `text`, `rect`, `inspect`, `work`, `shot`, `film`, `expect` and `explain`. A target is a test id (`row#2` for the third match), a quoted text, `@x,y` in the window or `row@x,y` from the top-left of `row`. `TestUi::play` runs one step in a test.
+The steps are `click`, `double-click`, `right-click`, `hover`, `tap`, `type`, `press`, `scroll`, `drag`, `size`, `input`, `safe-area`, `keyboard`, `back`, `advance`, `run`, `idle`, `outline`, `diff`, `text`, `rect`, `inspect`, `work`, `shot`, `film`, `expect` and `explain`. To reach a phone's layout, `size 390 844`, `input touch`, `safe-area 47 0 34 0` (top, right, bottom, left) and `keyboard 336` set what a phone would report, and `expect fit` fails with each text or control the window cuts off. A target is a test id (`row#2` for the third match), a quoted text, `@x,y` in the window or `row@x,y` from the top-left of `row`. `TestUi::play` runs one step in a test.
 
 To watch or drive an app that is already running, build it with the `devtools` feature (`mise run run todomvc` does) and use `rouge ui` (`cargo run -p rouge-cli -- ui ...`). Every action by the user, by you or by the app itself is one numbered turn that carries the step and what it changed.
 

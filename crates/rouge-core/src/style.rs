@@ -436,7 +436,20 @@ pub trait Styled: Sized {
         )
     }
 
+    fn compact(self, f: impl FnOnce(StyleDelta) -> StyleDelta) -> Self {
+        self.restyle(StyleState::Compact, f(StyleDelta::default()))
+    }
+
+    fn touch(self, f: impl FnOnce(StyleDelta) -> StyleDelta) -> Self {
+        self.restyle(StyleState::Touch, f(StyleDelta::default()))
+    }
+
+    fn pointer(self, f: impl FnOnce(StyleDelta) -> StyleDelta) -> Self {
+        self.restyle(StyleState::Pointer, f(StyleDelta::default()))
+    }
+
     flags! {
+        hidden => Declaration::Display(Display::None);
         flex => Declaration::Display(Display::Flex);
         block => Declaration::Display(Display::Block);
         grid => Declaration::Display(Display::Grid);
@@ -548,6 +561,9 @@ pub trait Styled: Sized {
 pub enum StyleState {
     Interaction(Interaction),
     GroupHover(String),
+    Compact,
+    Touch,
+    Pointer,
 }
 
 impl From<Interaction> for StyleState {

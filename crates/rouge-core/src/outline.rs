@@ -5,6 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 const LABEL_LIMIT: usize = 60;
 const MOVED_GROUP: usize = 3;
+const FIT_SLACK: f32 = 0.5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OutlineNode {
@@ -225,6 +226,28 @@ impl Outline {
 
     pub fn depth(&self, limit: usize) -> Outline {
         self.keep(|node| node.depth <= limit)
+    }
+
+    pub fn cut_off(&self) -> Vec<String> {
+        let Some(window) = self.nodes.first().map(|node| node.bounds) else {
+            return Vec::new();
+        };
+        let (mut cut, mut scrolled) = (Vec::new(), None::<usize>);
+        for node in &self.nodes[1..] {
+            if scrolled.is_some_and(|depth| node.depth <= depth) {
+                scrolled = None;
+            }
+            let read = node.is_interactive() || node.role == Role::Label;
+            let outside = node.bounds.origin.x < window.origin.x - FIT_SLACK
+                || node.bounds.max().x > window.max().x + FIT_SLACK;
+            if node.visible && read && outside && scrolled.is_none() {
+                cut.push(format!("{} at {}", node.head(), node.bounds));
+            }
+            if node.scroll.is_some() && scrolled.is_none() {
+                scrolled = Some(node.depth);
+            }
+        }
+        cut
     }
 
     pub fn visible(&self) -> Outline {

@@ -227,6 +227,9 @@ impl Tree {
         }
         if reshown {
             self.mark_access_subtree(id);
+            if let Some(parent) = self.elements[id].parent {
+                self.mark_layer(parent, true);
+            }
         }
     }
 

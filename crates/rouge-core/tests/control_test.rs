@@ -1,3 +1,4 @@
+use crate::common::row_widths;
 use rouge_core::Wake;
 use rouge_core::testing::{
     BLUE, LINEAR, RED, TestResult, TestUi, TestUiBuilder, assert_near, counter,
@@ -6,13 +7,12 @@ use rouge_core::{
     Color, EditAction, Point, Pose, Styled, View, div, dynamic, each, editable, focus_handle,
     overlay, show, switch,
 };
-use rouge_reactive::{ReadSignal, Runtime, Signal, on_cleanup, signal};
+use rouge_reactive::{ReadSignal, Signal, on_cleanup, signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn dynamic_replacement_with_a_fresh_focus_handle_does_not_steal_focus() -> TestResult {
-    let _rt = Runtime::new().enter();
     let replace = signal(false);
     let (mut ui, original) = TestUiBuilder::default().build_with(|| {
         let original = focus_handle();
@@ -38,9 +38,8 @@ fn dynamic_replacement_with_a_fresh_focus_handle_does_not_steal_focus() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn nested_dynamic_replacement_restores_handles_but_genuine_unmount_does_not() -> TestResult {
-    let _rt = Runtime::new().enter();
     let version = signal(0);
     let visible = signal(true);
     let value = signal("abc".to_owned());
@@ -84,9 +83,8 @@ fn nested_dynamic_replacement_restores_handles_but_genuine_unmount_does_not() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dynamic_replacement_reuses_focus_identity_editor_selection_and_history() -> TestResult {
-    let _rt = Runtime::new().enter();
     let version = signal(false);
     let value = signal("hello".to_owned());
     let (mut ui, focus) = TestUiBuilder::default().build_with(|| {
@@ -119,9 +117,8 @@ fn dynamic_replacement_reuses_focus_identity_editor_selection_and_history() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn show_mounts_and_unmounts_in_place() {
-    let _rt = Runtime::new().enter();
     let visible = signal(false);
     let mut ui = TestUi::new(|| {
         div()
@@ -149,9 +146,8 @@ fn show_mounts_and_unmounts_in_place() {
     assert_eq!(row_widths(&mut ui), [10.0, 30.0]);
 }
 
-#[test]
+#[rouge_core::test]
 fn show_builds_its_branch_only_when_the_condition_flips() {
-    let _rt = Runtime::new().enter();
     let (builds, bump) = counter();
     let n = signal(0);
     let width = signal(10.0f32);
@@ -174,9 +170,8 @@ fn show_builds_its_branch_only_when_the_condition_flips() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn show_otherwise_swaps_branches() {
-    let _rt = Runtime::new().enter();
     let on = signal(true);
     let mut ui = TestUi::new(|| {
         let branches =
@@ -190,9 +185,8 @@ fn show_otherwise_swaps_branches() {
     assert_eq!(ui.stats().elements, 3);
 }
 
-#[test]
+#[rouge_core::test]
 fn show_disposes_reactive_state_of_hidden_branch() {
-    let _rt = Runtime::new().enter();
     let (effect_runs, bump) = counter();
     let visible = signal(true);
     let color = signal(Color::RED);
@@ -218,9 +212,8 @@ fn show_disposes_reactive_state_of_hidden_branch() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn each_builds_disposes_moves_and_updates_only_the_rows_that_changed() {
-    let _rt = Runtime::new().enter();
     let log = Log::default();
     let (mut ui, items) = list(log.clone());
     assert_eq!(row_widths(&mut ui), [5.0, 10.0, 20.0, 30.0, 7.0]);
@@ -259,9 +252,8 @@ fn each_builds_disposes_moves_and_updates_only_the_rows_that_changed() {
     assert_eq!(ui.stats().elements, 4, "root + container + 2 static boxes");
 }
 
-#[test]
+#[rouge_core::test]
 fn nested_control_flow_keeps_order() {
-    let _rt = Runtime::new().enter();
     let items = signal(vec![item(1, 10.0), item(2, 20.0), item(3, 30.0)]);
     let hidden = signal(0u32);
     let mut ui = TestUi::new(|| {
@@ -298,9 +290,8 @@ fn nested_control_flow_keeps_order() {
     assert_eq!(ui.stats().elements, 3, "root + container + row content");
 }
 
-#[test]
+#[rouge_core::test]
 fn each_inside_show_is_fully_removed() {
-    let _rt = Runtime::new().enter();
     let visible = signal(true);
     let items = signal(vec![item(1, 10.0), item(2, 20.0)]);
     let mut ui = TestUi::new(|| {
@@ -326,9 +317,8 @@ fn each_inside_show_is_fully_removed() {
     assert_eq!(row_widths(&mut ui), [10.0, 20.0]);
 }
 
-#[test]
+#[rouge_core::test]
 fn dynamic_replaces_content_when_dependencies_change() {
-    let _rt = Runtime::new().enter();
     let mode = signal(0u32);
     let mut ui = TestUi::new(|| {
         div()
@@ -352,9 +342,8 @@ fn dynamic_replaces_content_when_dependencies_change() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn handlers_in_dynamic_content_work_and_can_unmount_themselves() {
-    let _rt = Runtime::new().enter();
     let open = signal(true);
     let mut ui = TestUi::new(|| {
         let content = move || div().size(50.0).on_click(move |_| open.set(false));
@@ -367,9 +356,8 @@ fn handlers_in_dynamic_content_work_and_can_unmount_themselves() {
     ui.click(Point::new(10.0, 10.0));
 }
 
-#[test]
+#[rouge_core::test]
 fn show_enter_animates_in_from_a_pose() -> TestResult {
-    let _rt = Runtime::new().enter();
     let visible = signal(false);
     let mut ui = TestUi::new(move || {
         let branch = || div().size(20.0).bg(Color::RED);
@@ -394,9 +382,8 @@ fn show_enter_animates_in_from_a_pose() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn show_exit_disposes_immediately_but_keeps_painting_until_the_animation_ends() -> TestResult {
-    let _rt = Runtime::new().enter();
     let visible = signal(true);
     let (disposed, bump) = counter();
     let mut ui = TestUi::new(move || {
@@ -433,9 +420,8 @@ fn show_exit_disposes_immediately_but_keeps_painting_until_the_animation_ends() 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn each_rows_enter_and_exit() -> TestResult {
-    let _rt = Runtime::new().enter();
     let items = signal(vec![1u32]);
     let mut ui = TestUi::new(move || {
         let row = |_| div().absolute().size(20.0).bg(Color::RED);
@@ -459,10 +445,9 @@ fn each_rows_enter_and_exit() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn overlays_mount_in_the_window_overlay_root_above_everything_and_leave_with_their_owner()
 -> TestResult {
-    let _rt = Runtime::new().enter();
     let open = signal(true);
     let (under, hit_under) = counter();
     let (over, hit_over) = counter();
@@ -527,9 +512,8 @@ fn overlays_mount_in_the_window_overlay_root_above_everything_and_leave_with_the
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_overlay_opened_inside_another_overlay_sits_above_it() {
-    let _rt = Runtime::new().enter();
     let (mut ui, clicked) = TestUiBuilder::default().size(100.0, 100.0).build_with(|| {
         let clicked = signal(Vec::new());
         let inner = move || {
@@ -554,9 +538,8 @@ fn an_overlay_opened_inside_another_overlay_sits_above_it() {
     assert_eq!(clicked.get(), ["inner", "outer"]);
 }
 
-#[test]
+#[rouge_core::test]
 fn switch_rebuilds_only_when_its_key_changes_and_builds_untracked() -> TestResult {
-    let _rt = Runtime::new().enter();
     let tab = signal(0);
     let read = signal(0);
     let (builds, bump) = counter();
@@ -587,6 +570,43 @@ fn switch_rebuilds_only_when_its_key_changes_and_builds_untracked() -> TestResul
     Ok(())
 }
 
+#[rouge_core::test]
+fn switch_animates_the_new_branch_in_and_the_old_one_out() -> TestResult {
+    let tab = signal(0);
+    let mut ui = TestUi::new(move || {
+        let branch = |tab: i32| {
+            let color = if tab == 0 { Color::RED } else { Color::BLUE };
+            div().absolute().size(20.0).bg(color)
+        };
+        let content = switch(move || tab.get(), branch)
+            .enter(Pose::new().translate_x(100.0), LINEAR)
+            .exit(Pose::new().translate_x(200.0), LINEAR);
+        div().size_full().child(content)
+    });
+    ui.run(1.25);
+    assert_eq!(ui.first_x(RED, 5)?, 0);
+
+    tab.set(1);
+    ui.advance(0.0);
+    assert_eq!(
+        ui.first_x(BLUE, 5)?,
+        100,
+        "the new branch starts at the enter pose"
+    );
+    assert_eq!(
+        ui.first_x(RED, 5)?,
+        0,
+        "while the old one is still on screen"
+    );
+    ui.run(0.5);
+    assert_eq!(ui.first_x(BLUE, 5)?, 50);
+    assert_eq!(ui.first_x(RED, 5)?, 100, "and on its way out");
+    ui.run(0.55);
+    assert_eq!(ui.first_x(BLUE, 5)?, 0);
+    assert_eq!(ui.next_frame(), Wake::Idle);
+    Ok(())
+}
+
 fn item(id: u32, width: f32) -> Item {
     Item { id, width }
 }
@@ -609,19 +629,6 @@ fn list(log: Log) -> (TestUi, Signal<Vec<Item>>) {
             .child(div().w(7.0).h(10.0))
     });
     (ui, items)
-}
-
-fn row_widths(ui: &mut TestUi) -> Vec<f32> {
-    let mut widths = Vec::new();
-    let mut x = 0.5;
-    while let Some(b) = ui
-        .bounds_at(Point::new(x, 5.0))
-        .filter(|b| b.size.height == 10.0)
-    {
-        widths.push(b.size.width);
-        x = b.origin.x + b.size.width + 0.5;
-    }
-    widths
 }
 
 type Log = Rc<RefCell<Vec<String>>>;

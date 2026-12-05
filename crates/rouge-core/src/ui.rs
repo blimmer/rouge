@@ -1,6 +1,8 @@
 use crate::access::{Action, ActionData, ActionRequest, Decrement, Increment, TreeId, TreeUpdate};
+use crate::back::BackStack;
 use crate::clipboard::Clipboard;
 use crate::compositor::{Commit, CompositorEvent, LayerId};
+use crate::container::{Container, InputKind};
 use crate::event::{
     Chord, Cursor, DragAxis, DragEvent, DragPhase, FileDropEvent, FileDropPhase, ImeEvent,
     IntoChord, Key, KeyEvent, Modifiers, PinchEvent, PointerButton, PointerEvent, ScrollEvent,
@@ -12,7 +14,6 @@ use crate::keymap::Keymap;
 use crate::motion::UiContext;
 use crate::occlusion::Occlusions;
 use crate::outline::Outline;
-use crate::presentation::{InputKind, Presentation, Presented, WidthClass};
 use crate::style::Dirty;
 use crate::text::{Font, TextSystem};
 use crate::theme::Theme;
@@ -40,7 +41,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
-use tracing::trace_span;
+use tracing::{trace_span, warn};
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
@@ -56,20 +57,6 @@ struct WindowScope(Scope);
 
 pub fn window_scope() -> Scope {
     expect_context::<WindowScope>().0
-}
-
-#[derive(Clone, Copy)]
-struct SafeArea(ReadSignal<Edges>);
-
-pub fn safe_area() -> ReadSignal<Edges> {
-    expect_context::<SafeArea>().0
-}
-
-#[derive(Clone, Copy)]
-struct KeyboardInset(ReadSignal<f32>);
-
-pub fn keyboard_inset() -> ReadSignal<f32> {
-    expect_context::<KeyboardInset>().0
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +80,7 @@ pub fn modifiers() -> ReadSignal<Modifiers> {
     expect_context::<HeldModifiers>().0
 }
 
+const MAX_RELAYOUTS: usize = 4;
 const DRAG_SLOP: f32 = 3.0;
 const DRAG_SCROLL_FRAME: f64 = 1.0 / 60.0;
 const TOUCH_SLOP: f32 = 8.0;
@@ -165,7 +153,8 @@ pub struct Ui {
     insets: Edges,
     keyboard_inset: Signal<f32>,
     keyboard: f32,
-    presentation: Signal<Presentation>,
+    input: Signal<InputKind>,
+    back: BackStack,
     device_scale: Signal<f32>,
     zoom: Signal<f32>,
     zoomed: f32,
@@ -242,7 +231,7 @@ impl Ui {
         let viewport = size;
         let device_scale = scope.run(|| signal(1.0));
         let frame_observers = scope.run(FrameObservers::new);
-        let (size, safe_area, keyboard_inset, presentation, zoom, modifiers, window_handle, theme) =
+        let (size, safe_area, keyboard_inset, input, back, zoom, modifiers, window_handle, theme) =
             scope.run(|| {
                 let window_handle = WindowHandle {
                     queue: signal(queue.clone()),
@@ -257,14 +246,15 @@ impl Ui {
                 let size = signal(size);
                 provide_context(WindowSize(size.read_only()));
                 let safe_area = signal(Edges::ZERO);
-                provide_context(SafeArea(safe_area.read_only()));
                 let keyboard_inset = signal(0.0);
-                provide_context(KeyboardInset(keyboard_inset.read_only()));
-                let presentation = signal(Presentation {
-                    input,
-                    width: WidthClass::of(size.get_untracked()),
-                });
-                provide_context(Presented(presentation.read_only()));
+                Container::window(
+                    size.read_only(),
+                    safe_area.read_only(),
+                    keyboard_inset.read_only(),
+                );
+                let input = signal(input);
+                InputKind::provide(input.read_only());
+                let back = BackStack::provide();
                 let zoom = signal(1.0);
                 provide_context(Zoom(zoom));
                 provide_context(DeviceScale(device_scale.read_only()));
@@ -290,7 +280,8 @@ impl Ui {
                     size,
                     safe_area,
                     keyboard_inset,
-                    presentation,
+                    input,
+                    back,
                     zoom,
                     modifiers,
                     window_handle,
@@ -308,7 +299,8 @@ impl Ui {
             insets: Edges::ZERO,
             keyboard_inset,
             keyboard: 0.0,
-            presentation,
+            input,
+            back,
             device_scale,
             zoom,
             zoomed: 1.0,
@@ -413,11 +405,20 @@ impl Ui {
         self.timed(|t| &mut t.layout, Ui::layout);
         self.timed(|t| &mut t.publish, Ui::publish);
         self.timed(|t| &mut t.flush, Ui::flush);
-        if self.timed(|t| &mut t.layout, Ui::layout) {
+        for pass in 1..=MAX_RELAYOUTS {
+            if !self.timed(|t| &mut t.layout, Ui::layout) {
+                break;
+            }
             self.tree.stats.relayouts += 1;
+            self.timed(|t| &mut t.publish, Ui::publish);
+            self.timed(|t| &mut t.flush, Ui::flush);
+            if pass == MAX_RELAYOUTS && self.tree.dirty().needs_layout() {
+                warn!(
+                    passes = MAX_RELAYOUTS,
+                    "layout did not settle: a container's size depends on how its content responds to that size"
+                );
+            }
         }
-        self.timed(|t| &mut t.publish, Ui::publish);
-        self.timed(|t| &mut t.flush, Ui::flush);
     }
 
     pub fn flush(&mut self) {
@@ -617,10 +618,7 @@ impl Ui {
     }
 
     pub fn set_input(&mut self, input: InputKind) {
-        self.presentation.set_if_changed(Presentation {
-            input,
-            ..self.presentation.get_untracked()
-        });
+        self.input.set_if_changed(input);
     }
 
     pub fn set_device_scale(&mut self, scale: f32) {
@@ -657,10 +655,6 @@ impl Ui {
             self.viewport.height / self.zoomed,
         );
         self.size.set_if_changed(size);
-        self.presentation.set_if_changed(Presentation {
-            width: WidthClass::of(size),
-            ..self.presentation.get_untracked()
-        });
         self.tree.set_size(size);
         self.safe_area.set_if_changed(Edges {
             top: self.insets.top / self.zoomed,
@@ -1152,6 +1146,9 @@ impl Ui {
         if let Some(item) = shortcut {
             return item.dispatch(self);
         }
+        if event.key == Key::Escape && self.go_back() {
+            return true;
+        }
         let Modifiers {
             shift,
             ctrl,
@@ -1159,6 +1156,15 @@ impl Ui {
             meta,
         } = event.modifiers;
         event.key == Key::Tab && !(ctrl || alt || meta) && self.focus_next(shift)
+    }
+
+    pub fn go_back(&mut self) -> bool {
+        let back = self.back;
+        let handled = self.scope.run(|| back.go_back());
+        if handled {
+            self.flush();
+        }
+        handled
     }
 
     pub fn bind_menus(&mut self, menus: &[Menu]) {

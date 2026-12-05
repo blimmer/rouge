@@ -274,12 +274,10 @@ impl Tree {
                 if Some(id) == owner {
                     break;
                 }
-                if let Some(region) = tracked(id)
-                    && let Some(overlay) = self.overlay
-                {
+                if let Some(region) = tracked(id) {
                     let mut found = Vec::new();
                     self.collect(
-                        overlay,
+                        self.root,
                         &mut |scope| extension(scope) == Some(region),
                         &mut found,
                     );

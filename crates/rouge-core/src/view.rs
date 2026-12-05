@@ -3,6 +3,7 @@ use crate::animation::{Keyframes, LayerProp, LayoutTransition, Timing};
 use crate::canvas::{PaintOp, TextHit};
 use crate::clipboard::{ClipboardTarget, Pasted};
 use crate::compositor::{EffectSlot, MotionId, ScrollLinked, ScrollState};
+use crate::container::{COMPACT_WIDTH, Container, InputKind, input};
 use crate::event::{
     Cursor, DragAxis, DragEvent, FileDropEvent, FocusEvent, ImeEvent, IntoChord, Key, KeyEvent,
     Modifiers, PinchEvent, PointerEvent, ScrollEvent,
@@ -22,7 +23,7 @@ use crate::window::Sent;
 use rouge_editor::BlockId;
 use rouge_macros::component;
 use rouge_reactive::{
-    ReadSignal, Scope, Signal, effect, observer, provide_context, run_in, use_context,
+    ReadSignal, Scope, Signal, effect, observer, provide_context, run_in, signal, use_context,
 };
 use rouge_render::{BlendMode, EffectInstance, ImageData, Mask, Point, Rect, Size};
 use std::any::{Any, TypeId};
@@ -31,7 +32,7 @@ use std::collections::VecDeque;
 use std::mem::{replace, take};
 use std::ops::Range;
 use std::rc::Rc;
-use taffy::Overflow;
+use taffy::{Overflow, Position};
 
 pub(crate) enum TextOp {
     Spans(Vec<(Range<usize>, SpanStyle)>),
@@ -296,6 +297,13 @@ pub struct Div {
     effects: usize,
     autofocus: bool,
     focus_policy: FocusPolicy,
+    contained: Option<Contained>,
+}
+
+struct Contained {
+    measured: Signal<Rect>,
+    compact_below: f32,
+    frame: bool,
 }
 
 #[component]
@@ -321,6 +329,36 @@ impl Div {
 
     pub fn root_host(mut self) -> Self {
         self.spec.flags.root_host = true;
+        self
+    }
+
+    pub fn contain(mut self) -> Self {
+        if self.contained.is_none() {
+            let measured = signal(Rect::ZERO);
+            self.spec.extras().container = Some(measured);
+            self.contained = Some(Contained {
+                measured,
+                compact_below: COMPACT_WIDTH,
+                frame: false,
+            });
+        }
+        self
+    }
+
+    pub fn compact_below(mut self, width: f32) -> Self {
+        self = self.contain();
+        if let Some(contained) = &mut self.contained {
+            contained.compact_below = width;
+        }
+        self
+    }
+
+    pub fn frame(mut self) -> Self {
+        self = self.contain();
+        self.spec.layout.position = Position::Relative;
+        if let Some(contained) = &mut self.contained {
+            contained.frame = true;
+        }
         self
     }
 
@@ -892,6 +930,15 @@ impl Styled for Div {
                 triggers.push((Trigger::GroupHover(name), Vec::new()));
                 STATES + triggers.len() - 1
             }
+            StyleState::Compact => {
+                return self.when(|| Container::current().is_compact().get(), |_| delta);
+            }
+            StyleState::Touch => {
+                return self.when(|| input().get() == InputKind::Touch, |_| delta);
+            }
+            StyleState::Pointer => {
+                return self.when(|| input().get() == InputKind::Pointer, |_| delta);
+            }
         };
         self.variant(slot, delta)
     }
@@ -944,22 +991,36 @@ impl Div {
             cx.queue.push(Patch::Autofocus(id));
         }
         let outer = cx.theme;
-        let (children, provided) = (self.children, self.provided);
+        let (children, provided, contained) = (self.children, self.provided, self.contained);
+        let overlay = contained
+            .as_ref()
+            .filter(|contained| contained.frame)
+            .map(|_| cx.tree.create_overlay());
         cx.within(Node::Element(id), |cx| {
             let build = |cx: &mut BuildCx<'_>| {
                 for child in children {
                     child.build(cx);
                 }
             };
-            if provided.is_empty() {
+            if provided.is_empty() && contained.is_none() {
                 build(cx);
             } else {
                 Scope::new().run(|| {
+                    if let Some(contained) = contained {
+                        let nested = Container::nested(contained.measured, contained.compact_below);
+                        nested.provide();
+                        if overlay.is_some() {
+                            nested.host(overlay);
+                        }
+                    }
                     for provide in provided {
                         provide(id);
                     }
                     build(cx);
                 });
+            }
+            if let Some(overlay) = overlay {
+                cx.tree.append(cx.parent, overlay);
             }
         });
         cx.theme = outer;

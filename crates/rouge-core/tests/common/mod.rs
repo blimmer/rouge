@@ -425,3 +425,16 @@ pub(crate) fn counter() -> TestUi {
             .child(show(move || count.get() >= 2, lots))
     })
 }
+
+pub(crate) fn row_widths(ui: &mut TestUi) -> Vec<f32> {
+    let mut widths = Vec::new();
+    let mut x = 0.5;
+    while let Some(b) = ui
+        .bounds_at(Point::new(x, 5.0))
+        .filter(|b| b.size.height == 10.0)
+    {
+        widths.push(b.size.width);
+        x = b.origin.x + b.size.width + 0.5;
+    }
+    widths
+}

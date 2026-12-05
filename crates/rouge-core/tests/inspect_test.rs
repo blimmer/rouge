@@ -1,8 +1,10 @@
 use crate::common::counter;
 use rouge_core::inspect::{Expectation, Gesture, Missing, OutlineQuery, Step, StepError, Target};
 use rouge_core::testing::{TestError, TestResult, TestUi, TestUiBuilder};
-use rouge_core::{Color, Point, Size, Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_core::{
+    Color, Point, Size, Styled, View, div, dynamic, input, keyboard_inset, safe_area, text,
+};
+use rouge_reactive::signal;
 use std::assert_matches;
 
 #[test]
@@ -23,6 +25,11 @@ fn every_step_parses_from_one_line_and_prints_as_that_line() -> Result<(), StepE
         "scroll list 0 -40",
         "drag thumb 80 10",
         "size 390 844",
+        "input touch",
+        "input pointer",
+        "safe-area 47 0 34 0",
+        "keyboard 336",
+        "back",
         "advance 0.3",
         "run 1",
         "idle",
@@ -39,6 +46,7 @@ fn every_step_parses_from_one_line_and_prints_as_that_line() -> Result<(), StepE
         "expect text count \"Count: 1\"",
         "expect exists add",
         "expect missing lots",
+        "expect fit",
         "explain click add",
     ];
     for line in lines {
@@ -100,9 +108,8 @@ fn a_step_that_does_not_parse_says_what_it_needs() {
     assert_matches!("".parse::<Step>(), Err(StepError::Incomplete { .. }));
 }
 
-#[test]
+#[rouge_core::test]
 fn a_test_id_or_text_that_is_not_there_suggests_the_closest_on_screen() {
-    let _rt = Runtime::new().enter();
     let known = ["add", "added", "count", "page"].map(str::to_owned);
     assert_eq!(
         Missing::new("ad", &known).to_string(),
@@ -129,9 +136,8 @@ fn a_test_id_or_text_that_is_not_there_suggests_the_closest_on_screen() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn a_click_that_would_land_on_another_element_names_it() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(|| {
         let under = div().size(40.0).test_id("under").on_click(|_| {});
         let cover = div()
@@ -166,9 +172,8 @@ fn a_click_that_would_land_on_another_element_names_it() {
     assert_matches!(ui.hover_on("under"), Ok(()));
 }
 
-#[test]
+#[rouge_core::test]
 fn a_ui_that_never_settles_says_what_keeps_it_busy() {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUi::new(|| {
         let size = signal(Size::ZERO);
         div()
@@ -184,9 +189,8 @@ fn a_ui_that_never_settles_says_what_keeps_it_busy() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn played_steps_drive_the_ui_and_answer_in_plain_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     assert_eq!(ui.play("text count")?, "Count: 0");
     assert_eq!(ui.play("rect add")?, "0,20 200x30");
@@ -216,9 +220,8 @@ fn played_steps_drive_the_ui_and_answer_in_plain_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_failed_expectation_says_what_was_there_instead() {
-    let _rt = Runtime::new().enter();
     let mut ui = counter();
     let error = |ui: &mut TestUi, line: &str| ui.play(line).map_err(|error| error.to_string());
     assert_eq!(
@@ -231,4 +234,58 @@ fn a_failed_expectation_says_what_was_there_instead() {
     );
     assert_matches!(ui.play("expect exists lots"), Err(TestError::NoTestId(_)));
     assert_matches!(ui.play("jump"), Err(TestError::Step(StepError::Unknown(_))));
+}
+
+#[rouge_core::test]
+fn steps_switch_the_input_and_set_the_insets_a_phone_would_report() -> TestResult {
+    let mut ui = TestUi::new(device);
+    assert_eq!(ui.play("text device")?, "Pointer 0 0 0");
+    ui.play("input touch")?;
+    ui.play("safe-area 47 0 34 0")?;
+    ui.play("keyboard 336")?;
+    assert_eq!(ui.play("text device")?, "Touch 47 34 336");
+    Ok(())
+}
+
+#[rouge_core::test]
+fn expect_fit_names_what_the_window_cuts_off() -> TestResult {
+    let mut ui = TestUiBuilder::default().size(300.0, 100.0).build(|| {
+        div()
+            .flex()
+            .child(div().flex_none().w(260.0).h(20.0))
+            .child(
+                text("Reply in thread")
+                    .test_id("reply")
+                    .flex_none()
+                    .w(120.0),
+            )
+    });
+    let error = ui.play("expect fit").map_err(|error| error.to_string());
+    assert_eq!(
+        error,
+        Err(
+            "expected everything to fit, but cut off: text#reply \"Reply in thread\" at 260,0 120x20"
+                .to_owned()
+        )
+    );
+    ui.play("size 400 100")?;
+    assert_eq!(ui.play("expect fit")?, "");
+    Ok(())
+}
+
+fn device() -> impl View {
+    dynamic(|| {
+        let (input, safe, keyboard) = (input(), safe_area(), keyboard_inset());
+        text(move || {
+            let safe = safe.get();
+            format!(
+                "{:?} {} {} {}",
+                input.get(),
+                safe.top,
+                safe.bottom,
+                keyboard.get()
+            )
+        })
+        .test_id("device")
+    })
 }

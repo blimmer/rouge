@@ -1,8 +1,10 @@
 pub mod access;
 mod animation;
+mod back;
 mod canvas;
 mod clipboard;
 mod compositor;
+mod container;
 mod control;
 mod editable;
 mod event;
@@ -16,7 +18,6 @@ mod motion;
 mod occlusion;
 mod outline;
 mod path;
-mod presentation;
 mod prop;
 mod scroll;
 mod selection;
@@ -35,6 +36,7 @@ mod window;
 pub use animation::{
     Decay, Ease, Keyframes, LayerProp, LayoutTransition, Pose, Spring, Timing, Tween,
 };
+pub use back::on_back;
 pub use canvas::{Canvas, Continuation, Icon, Measure, Painter, TextHit, TextRun, canvas, icon};
 pub use clipboard::{Clipboard, ClipboardMedia, MemoryClipboard, PasteRequest};
 #[cfg(not(target_arch = "wasm32"))]
@@ -44,7 +46,11 @@ pub use compositor::{
     LayerDelta, LayerId, LayerModel, LayerPose, Layers, Mailbox, Message, MotionId, Nested,
     ScrollLinked, ScrollState, SurfaceOp, WindowConfig, WindowId, mailbox,
 };
-pub use control::{Each, IntoItems, Show, dynamic, each, overlay, show, switch};
+pub use container::{
+    COMPACT_WIDTH, Container, InputKind, container_size, input, is_compact, keyboard_inset,
+    safe_area,
+};
+pub use control::{Each, IntoItems, Show, Switch, dynamic, each, overlay, show, switch};
 pub use editable::{EditBinding, Editable, EditableDocument, editable, editable_document};
 pub use event::{
     APPLE, Chord, ChordError, Cursor, DragAxis, DragEvent, DragPhase, FileDropEvent, FileDropPhase,
@@ -60,7 +66,6 @@ pub use motion::{Animation, Completion, MappedMotion, Motion, MotionProp, motion
 pub use occlusion::{occlude, occlusions};
 pub use outline::{Outline, OutlineDiff, OutlineNode};
 pub use path::{Path, PathBuilder};
-pub use presentation::{COMPACT_WIDTH, InputKind, Presentation, WidthClass, presentation};
 pub use prop::{AnyEffect, IntoProp, Prop, PropFrom};
 pub use rouge_editor as editor;
 pub use rouge_theme::{Rgba, Role, UiPalette};
@@ -80,14 +85,14 @@ pub use tree::{
     ContentType, EditTransaction, Editor, EditorId, EnterKey, FrameStats, InputHints, Interaction,
     PaintRegion,
 };
-pub use ui::{
-    Ui, Wake, device_scale, keyboard_inset, modifiers, safe_area, window_scope, window_size, zoom,
-};
+pub use ui::{Ui, Wake, device_scale, modifiers, window_scope, window_size, zoom};
 pub use view::{AnyView, Apply, BuildCx, Div, FocusPolicy, Text, View, div, rich_text, text};
 
 #[doc(hidden)]
 pub use rouge_macros::__element;
-pub use rouge_macros::{component, view};
+pub use rouge_macros::{component, test, view};
+#[doc(hidden)]
+pub use rouge_reactive as __reactive;
 
 pub use rouge_render::{
     Affine, BackdropBlur, BlendMode, Blur, Color, ColorMatrix, Corners, Edges, Glass, ImageData,

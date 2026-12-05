@@ -170,6 +170,7 @@ pub(crate) struct Extras {
     pub theme: Option<Theme>,
     pub size_observer: Option<Signal<Size>>,
     pub bounds_observer: Option<Signal<Rect>>,
+    pub container: Option<Signal<Rect>>,
     pub drag_scroll_region: Option<Memo<Option<Rect>>>,
     pub focus_extension: Option<Signal<Rect>>,
     pub paint_region: Option<Signal<PaintRegion>>,
@@ -657,6 +658,7 @@ impl Tree {
             || extras.is_some_and(|extras| {
                 extras.size_observer.is_some()
                     || extras.bounds_observer.is_some()
+                    || extras.container.is_some()
                     || extras.paint_region.is_some()
                     || extras.selection.is_some()
                     || extras
@@ -718,7 +720,14 @@ impl Tree {
         {
             return overlay;
         }
-        let overlay = self.create_element(ElementSpec {
+        let overlay = self.create_overlay();
+        self.append(Node::Element(self.root), overlay);
+        self.overlay = Some(overlay);
+        overlay
+    }
+
+    pub(crate) fn create_overlay(&mut self) -> ElementId {
+        self.create_element(ElementSpec {
             layout: Layout {
                 position: Position::Absolute,
                 inset: Sides::length(0.0),
@@ -730,10 +739,7 @@ impl Tree {
                 ..Flags::default()
             },
             ..Default::default()
-        });
-        self.append(Node::Element(self.root), overlay);
-        self.overlay = Some(overlay);
-        overlay
+        })
     }
 
     pub(crate) fn set_test_id(&mut self, id: ElementId, name: String) {

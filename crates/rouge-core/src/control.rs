@@ -1,10 +1,11 @@
 use crate::animation::{Pose, Timing};
+use crate::container::Host;
 use crate::prop::markers;
 use crate::tree::{FragmentId, Node, Presence};
 use crate::view::{AnyView, BuildCx, Queue, View};
 use rouge_macros::component;
 use rouge_reactive::{
-    ReadSignal, Scope, Signal, effect, memo, on_cleanup, run_once, signal, untrack,
+    ReadSignal, Scope, Signal, effect, expect_context, memo, on_cleanup, run_once, signal, untrack,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
@@ -15,35 +16,53 @@ type ViewFn = Box<dyn Fn() -> AnyView>;
 
 #[component]
 pub fn dynamic<T: View>(children: impl Fn() -> T + 'static) -> impl View {
-    Dynamic(
-        Box::new(move || Some(children().into_any())),
-        Presence::default(),
-    )
+    Switch {
+        branch: Box::new(move || Some(children().into_any())),
+        presence: Presence::default(),
+    }
+}
+
+pub struct Switch {
+    branch: Box<dyn Fn() -> Option<AnyView>>,
+    presence: Presence,
 }
 
 #[component]
-pub fn switch<T, U>(on: impl Fn() -> T + 'static, children: impl Fn(T) -> U + 'static) -> impl View
+pub fn switch<T, U>(on: impl Fn() -> T + 'static, children: impl Fn(T) -> U + 'static) -> Switch
 where
     T: Clone + PartialEq + 'static,
     U: View,
 {
     let on = memo(on);
-    dynamic(move || {
-        let value = on.get();
-        untrack(|| run_once(|| children(value)))
-    })
+    Switch {
+        branch: Box::new(move || {
+            let value = on.get();
+            Some(untrack(|| run_once(|| children(value).into_any())))
+        }),
+        presence: Presence::default(),
+    }
 }
 
-struct Dynamic(Box<dyn Fn() -> Option<AnyView>>, Presence);
+impl Switch {
+    pub fn enter(mut self, from: Pose, timing: impl Into<Timing>) -> Self {
+        self.presence.enter = Some((from, timing.into()));
+        self
+    }
 
-impl View for Dynamic {
+    pub fn exit(mut self, to: Pose, timing: impl Into<Timing>) -> Self {
+        self.presence.exit = Some((to, timing.into()));
+        self
+    }
+}
+
+impl View for Switch {
     fn build(self, cx: &mut BuildCx<'_>) {
         let fragment = cx.tree.fragment(cx.parent);
         let queue = cx.queue.clone();
-        let Dynamic(view, presence) = self;
+        let Switch { branch, presence } = self;
         remove_on_cleanup(&queue, fragment, presence);
         effect(move || {
-            let Some(view) = view() else { return };
+            let Some(view) = branch() else { return };
             let scope = Scope::new();
             queue.build(move |cx| {
                 if scope.is_alive() {
@@ -75,9 +94,15 @@ struct Overlay(Box<dyn FnOnce() -> AnyView>);
 
 impl View for Overlay {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let root = cx.tree.overlay_root();
+        let host = expect_context::<Host>();
+        let root = host.element.unwrap_or_else(|| cx.tree.overlay_root());
         let fragment = cx.tree.fragment(Node::Element(root));
-        cx.within(Node::Fragment(fragment), |cx| run_once(self.0).build(cx));
+        cx.within(Node::Fragment(fragment), |cx| {
+            Scope::new().run(|| {
+                host.container.provide();
+                run_once(self.0).build(cx);
+            });
+        });
         remove_on_cleanup(cx.queue, fragment, Presence::default());
     }
 }
@@ -136,7 +161,11 @@ impl View for Show {
             };
             view.map(|view| untrack(|| run_once(view)))
         };
-        Dynamic(Box::new(branch), presence).build(cx);
+        Switch {
+            branch: Box::new(branch),
+            presence,
+        }
+        .build(cx);
     }
 }
 

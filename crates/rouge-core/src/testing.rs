@@ -1,6 +1,7 @@
 use crate::access::{Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId};
 use crate::animation::{Ease, Tween};
 use crate::compositor::{CompositorActor, Message, WindowConfig, WindowId};
+use crate::container::InputKind;
 use crate::event::{FileDropPhase, PointerButton, TouchPhase};
 use crate::explain::Explanation;
 use crate::inspect::{
@@ -8,7 +9,6 @@ use crate::inspect::{
     immediate, locate, perform, press_chords, settle_pointer, steps,
 };
 use crate::outline::OutlineNode;
-use crate::presentation::InputKind;
 use crate::text::{Font, TextSystem};
 use crate::theme::{Palette, Theme};
 use crate::ui::{Ui, Wake};
