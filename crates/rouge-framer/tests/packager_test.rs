@@ -745,12 +745,14 @@ printf 'export default function init() {}\n' > "$7/app.js""#,
             tool(
                 sh,
                 "wasm-opt",
-                r#"[ "$1" = -O3 ]; printf '0123456789abcdef' > app_bg.wasm"#,
+                r#"if [ "$1" = --version ]; then exit; fi
+[ "$1" = -O3 ]; printf '0123456789abcdef' > app_bg.wasm"#,
             )?;
             tool(
                 sh,
                 "brotli",
-                r#"shift 3; for asset do printf 'br:%s' "$asset" > "$asset.br"; done"#,
+                r#"if [ "$1" = --version ]; then exit; fi
+shift 3; for asset do printf 'br:%s' "$asset" > "$asset.br"; done"#,
             )?;
             let passing = Packager::new(
                 RougePublish::new(APP_ID).web(
