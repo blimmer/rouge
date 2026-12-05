@@ -6,8 +6,8 @@ use crate::tokens::{BAR_HEIGHT, CONTROL_HEIGHT_LARGE, Radius, Space};
 use crate::typography::UiStyles;
 use crate::util::{chrome, focus_ring, pressable};
 use rouge_core::{
-    AnyView, Apply, BuildCx, Color, DelegateStyle, Div, Role, Size, StyleDelta, Styled, View,
-    component, div, keyboard_inset, presentation, safe_area, text, view,
+    AnyView, Apply, BuildCx, Color, Container, DelegateStyle, Div, Role, Size, StyleDelta, Styled,
+    View, component, div, keyboard_inset, safe_area, text, view,
 };
 use rouge_reactive::signal;
 use rouge_theme::ButtonVariant;
@@ -120,7 +120,7 @@ impl ActionBar {
 
 impl View for ActionBar {
     fn build(mut self, cx: &mut BuildCx<'_>) {
-        if presentation().get_untracked().is_handheld() {
+        if Container::overlay_host().is_compact().get_untracked() {
             return self.docked().build(cx);
         }
         let style = take(&mut self.style);

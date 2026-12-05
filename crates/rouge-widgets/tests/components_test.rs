@@ -10,9 +10,8 @@ use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::{Hold, ICON_BUTTON_SIZE, UNIT};
 use rouge_widgets::*;
 
-#[test]
+#[rouge_core::test]
 fn controls_expose_roles_names_and_states() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (saves, save) = counter();
     let state = signal(CheckState::Indeterminate);
     let open = signal(false);
@@ -61,9 +60,8 @@ fn controls_expose_roles_names_and_states() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn full_width_buttons_rows_and_segments_activate_only_enabled_choices() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, calls) = component_test().size(440.0, 320.0).build_with(|| {
         let calls = signal(Vec::new());
         let view = view! {
@@ -97,9 +95,8 @@ fn full_width_buttons_rows_and_segments_activate_only_enabled_choices() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn section_action_and_disclosure_do_not_trigger_each_other() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, counts) = component_test().size(440.0, 320.0).build_with(|| {
         let counts = signal((0, 0));
         let badge = view! { <div test_id="badge"><text caption>"3"</text></div> };
@@ -124,9 +121,8 @@ fn section_action_and_disclosure_do_not_trigger_each_other() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn checked_styles_apply_while_a_checkbox_is_checked() -> TestResult {
-    let _entered = Runtime::new().enter();
     let checked = signal(false);
     let mut ui = component_test().size(120.0, 120.0).build(move || {
         view! { <checkbox test_id="check" checked size=12.0 checked:size=20.0/> }
@@ -138,9 +134,8 @@ fn checked_styles_apply_while_a_checkbox_is_checked() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn icon_buttons_share_the_control_heights_and_a_variant_fills_them() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(200.0, 80.0).build(|| {
         view! {
             <div p=10.0 flex gap=8.0>
@@ -173,9 +168,8 @@ fn icon_buttons_share_the_control_heights_and_a_variant_fills_them() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_icon_button_paints_its_icon_in_the_given_color() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(64.0, 64.0).build(|| {
         view! {
             <icon_button icon=IconName::Plus label="Add" color=Color::RED size=64.0 icon_size=64.0/>
@@ -190,9 +184,8 @@ fn an_icon_button_paints_its_icon_in_the_given_color() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_segment_indicator_is_an_elevated_fill_on_the_chrome_track() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(320.0, 120.0).build(move || {
         view! {
             <segmented_control test_id="segments">
@@ -218,10 +211,9 @@ fn the_segment_indicator_is_an_elevated_fill_on_the_chrome_track() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_labelled_segment_shows_its_label_beside_its_icon_and_holds_a_badge_in_its_corner() -> TestResult
 {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(320.0, 120.0).build(|| {
         let dot = view! { <div test_id="dot" size=8.0 bg=Color::RED/> };
         view! {
@@ -247,9 +239,8 @@ fn a_labelled_segment_shows_its_label_beside_its_icon_and_holds_a_badge_in_its_c
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_segment_indicator_hides_without_a_selection_and_returns_with_one() -> TestResult {
-    let _entered = Runtime::new().enter();
     let selected = signal(Some(0));
     let mut ui = component_test().size(320.0, 120.0).build(move || {
         view! {
@@ -274,9 +265,8 @@ fn the_segment_indicator_hides_without_a_selection_and_returns_with_one() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn checkboxes_keep_their_size_and_toggle_without_activating_their_row() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (state, plain, disabled, rows) = (
         signal(CheckState::Indeterminate),
         signal(false),
@@ -311,9 +301,8 @@ fn checkboxes_keep_their_size_and_toggle_without_activating_their_row() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_icon_button_shrinks_while_pressed_and_takes_an_accent_focus_border() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test()
         .size(120.0, 120.0)
         .clear(Color::WHITE)
@@ -354,9 +343,8 @@ fn an_icon_button_shrinks_while_pressed_and_takes_an_accent_focus_border() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_checkbox_mark_grows_in_and_then_idles() -> TestResult {
-    let _entered = Runtime::new().enter();
     let checked = signal(false);
     let mut ui = component_test().size(120.0, 120.0).build(move || {
         view! { <div p=20.0 flex><checkbox test_id="check" checked/></div> }
@@ -372,9 +360,8 @@ fn a_checkbox_mark_grows_in_and_then_idles() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_disclosure_reveals_its_body_and_an_accordion_keeps_one_open() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(Some(0usize));
     let mut ui = component_test().size(300.0, 300.0).build(move || {
         let item = move |key: usize, name: &'static str| {
@@ -411,9 +398,8 @@ fn a_disclosure_reveals_its_body_and_an_accordion_keeps_one_open() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn empty_states_and_notifications_take_an_action() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, calls) = component_test().size(440.0, 320.0).build_with(|| {
         let calls = signal(Vec::new());
         let browse = view! {
@@ -458,9 +444,8 @@ fn empty_states_and_notifications_take_an_action() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn row_actions_appear_on_hover_and_on_keyboard_focus_with_a_pointer() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, log) = component_test().size(300.0, 120.0).build_with(action_row);
     ui.run(1.0);
     let row = ui.rect_of("row")?;
@@ -527,9 +512,8 @@ fn an_icon_only_row_action_is_a_square_chip_named_by_its_tooltip_but_a_labelled_
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_trailing_label_keeps_the_row_edge_and_gives_way_to_the_actions_on_hover() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, log) = component_test().size(300.0, 120.0).build_with(aged_row);
     ui.run(1.0);
     let row = ui.rect_of("row")?;
@@ -560,9 +544,8 @@ fn a_trailing_label_keeps_the_row_edge_and_gives_way_to_the_actions_on_hover() -
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn row_actions_are_revealed_by_a_swipe_on_touch() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, log) = component_test()
         .size(300.0, 120.0)
         .input(InputKind::Touch)
@@ -623,9 +606,8 @@ fn row_actions_are_revealed_by_a_swipe_on_touch() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_button_fires_on_click_and_on_enter_or_space_when_focused() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (clicks, click) = counter();
     let mut ui = component_test().build(move || {
         view! {
@@ -644,41 +626,44 @@ fn a_button_fires_on_click_and_on_enter_or_space_when_focused() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_disabled_button_ignores_input_and_cannot_be_focused() -> TestResult {
-    let _entered = Runtime::new().enter();
-    let disabled = signal(true);
-    let (clicks, click) = counter();
-    let mut ui = component_test().build(move || {
-        view! {
-            <div p=10.0 flex>
-                <button label="Save" test_id="save" disabled=disabled on_click=click/>
-            </div>
-        }
-    });
-    let created = ui.stats().elements_created;
-    ui.click_on("save")?;
-    ui.press("tab");
-    assert!(!ui.has_focus());
-    ui.press("enter");
-    assert_eq!(clicks.get(), 0);
-    disabled.set(false);
-    ui.advance(0.0);
-    ui.press("tab");
-    ui.press("enter");
-    ui.click_on("save")?;
-    assert_eq!(clicks.get(), 2);
-    assert_eq!(
-        ui.stats().elements_created,
-        created,
-        "enabling does not remount"
-    );
+#[rouge_core::test]
+fn disabled_buttons_ignore_input_and_cannot_be_focused() -> TestResult {
+    for icon_only in [false, true] {
+        let disabled = signal(true);
+        let (clicks, click) = counter();
+        let mut ui = component_test().build(move || {
+            let control = if icon_only {
+                view! {
+                    <icon_button icon=IconName::Archive label="Save" test_id="save" disabled=disabled on_click=click/>
+                }.into_any()
+            } else {
+                view! { <button label="Save" test_id="save" disabled=disabled on_click=click/> }.into_any()
+            };
+            view! { <div p=10.0 flex>{control}</div> }
+        });
+        let created = ui.stats().elements_created;
+        ui.click_on("save")?;
+        ui.press("tab");
+        assert!(!ui.has_focus());
+        ui.press("enter");
+        assert_eq!(clicks.get(), 0);
+        disabled.set(false);
+        ui.advance(0.0);
+        ui.press("tab");
+        ui.press("enter");
+        ui.click_on("save")?;
+        assert_eq!(clicks.get(), 2);
+        assert_eq!(
+            ui.stats().elements_created,
+            created,
+            "enabling does not remount"
+        );
+    }
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_pressed_button_shrinks_until_the_pointer_is_released_even_outside_it() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = wide(ButtonVariant::Primary);
     let accent = UiPalette::light().map(Color::from).accent.to_rgba8();
     let y = edge_row(ui.rect_of("save")?);
@@ -696,9 +681,8 @@ fn a_pressed_button_shrinks_until_the_pointer_is_released_even_outside_it() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_button_follows_the_theme_without_remounting() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, theme) = component_test().size(300.0, 80.0).build_with(|| {
         let root = view! {
             <div p=20.0 flex>
@@ -719,9 +703,8 @@ fn a_button_follows_the_theme_without_remounting() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn secondary_and_destructive_buttons_draw_a_hairline_edge_on_a_flat_fill() -> TestResult {
-    let _entered = Runtime::new().enter();
     let light = UiPalette::light().map(Color::from);
     let mut ui = wide(ButtonVariant::Secondary);
     let at = ui.rect_of("save")?;
@@ -738,9 +721,8 @@ fn secondary_and_destructive_buttons_draw_a_hairline_edge_on_a_flat_fill() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_loading_button_keeps_its_width_shows_a_spinner_and_ignores_input() -> TestResult {
-    let _entered = Runtime::new().enter();
     let loading = signal(false);
     let (clicks, click) = counter();
     let mut ui = component_test().build(move || {
@@ -776,99 +758,70 @@ fn a_loading_button_keeps_its_width_shows_a_spinner_and_ignores_input() -> TestR
 }
 
 #[test]
-fn a_confirm_button_fires_only_after_being_held_and_springs_back_when_released_early() -> TestResult
-{
-    let _entered = Runtime::new().enter();
-    let (clicks, click) = counter();
-    let mut ui = component_test()
-        .size(300.0, 80.0)
-        .clear(Color::WHITE)
-        .build(move || {
-            view! {
-                <div p=20.0 flex>
-                    <button label="Delete library" test_id="delete" variant=ButtonVariant::Destructive
-                         confirm=Hold::seconds(1.0) on_click=click w=200.0/>
-                </div>
-            }
-        });
-    let at = ui.rect_of("delete")?;
-    let (left, right, y) = (
-        at.origin.x as u32 + 20,
-        at.max().x as u32 - 20,
-        at.origin.y as u32 + 4,
-    );
-    ui.pointer_moved(at.center());
-    ui.run(0.5);
-    let rest = ui.pixel(left, y)?;
-    ui.click_on("delete")?;
-    ui.run(0.5);
-    assert_eq!(clicks.get(), 0, "a click is not enough");
-    assert_eq!(ui.pixel(left, y)?, rest, "and the fill springs back");
-    ui.pointer_down(PointerButton::Primary);
-    ui.run(0.5);
-    assert_ne!(
-        ui.pixel(left, y)?,
-        rest,
-        "the fill grows from the left while held"
-    );
-    assert_eq!(
-        ui.pixel(right, y)?,
-        rest,
-        "and has not reached the far side"
-    );
-    assert_eq!(clicks.get(), 0);
-    ui.run(0.7);
-    assert_eq!(clicks.get(), 1, "holding to the end fires once");
-    ui.pointer_up(PointerButton::Primary);
-    ui.run(0.5);
-    assert_eq!(ui.pixel(left, y)?, rest);
-    assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
-    ui.press("tab");
-    ui.key_down(KeyEvent::new(Key::Space));
-    ui.run(0.4);
-    ui.key_up(KeyEvent::new(Key::Space));
-    ui.run(0.5);
-    assert_eq!(clicks.get(), 1, "releasing the key early cancels");
-    ui.key_down(KeyEvent::new(Key::Enter));
-    ui.run(1.2);
-    ui.key_up(KeyEvent::new(Key::Enter));
-    assert_eq!(clicks.get(), 2, "holding a key confirms");
-    Ok(())
-}
-
-#[test]
-fn a_confirm_icon_button_fires_only_after_being_held_by_pointer_or_key() -> TestResult {
-    let _entered = Runtime::new().enter();
-    let (clicks, click) = counter();
-    let mut ui = component_test().size(120.0, 80.0).build(move || {
-        view! {
-            <div p=20.0 flex>
-                <icon_button test_id="archive" icon=IconName::Archive label="Archive" confirm=Hold::seconds(1.0)
-                             on_click=click/>
-            </div>
+fn both_confirm_buttons_require_a_hold_by_pointer_or_key() -> TestResult {
+    for icon in [false, true] {
+        let _entered = Runtime::new().enter();
+        let (clicks, click) = counter();
+        let mut ui = component_test()
+            .size(300.0, 80.0)
+            .clear(Color::WHITE)
+            .build(move || {
+                let hold = Hold::seconds(1.0);
+                let control = if icon {
+                    view! { <icon_button icon=IconName::Archive label="Archive" test_id="confirm" confirm=hold on_click=click/> }.into_any()
+                } else {
+                    view! { <button label="Delete library" variant=ButtonVariant::Destructive test_id="confirm" confirm=hold on_click=click w=200.0/> }.into_any()
+                };
+                div().p(20.0).flex().child(control)
+            });
+        let at = ui.rect_of("confirm")?;
+        let (left, right, y) = (
+            at.origin.x as u32 + 20,
+            at.max().x as u32 - 20,
+            at.origin.y as u32 + 4,
+        );
+        ui.pointer_moved(at.center());
+        ui.run(0.5);
+        let rest = ui.pixel(left, y)?;
+        ui.click_on("confirm")?;
+        ui.run(if icon { 1.5 } else { 0.5 });
+        assert_eq!(clicks.get(), 0, "a click is not enough (icon={icon})");
+        if !icon {
+            assert_eq!(ui.pixel(left, y)?, rest, "the button fill springs back");
         }
-    });
-    ui.click_on("archive")?;
-    ui.run(1.5);
-    assert_eq!(clicks.get(), 0, "a click is not enough");
-    let at = ui.center_of("archive")?;
-    ui.pointer_moved(at);
-    ui.pointer_down(PointerButton::Primary);
-    ui.run(1.2);
-    assert_eq!(clicks.get(), 1, "holding to the end fires once");
-    ui.pointer_up(PointerButton::Primary);
-    ui.run(0.5);
-    assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
-    ui.key_down(KeyEvent::new(Key::Enter));
-    ui.run(1.2);
-    ui.key_up(KeyEvent::new(Key::Enter));
-    assert_eq!(clicks.get(), 2, "holding a key confirms");
+        ui.pointer_down(PointerButton::Primary);
+        ui.run(0.5);
+        if !icon {
+            assert_ne!(ui.pixel(left, y)?, rest, "the fill grows from the left");
+            assert_eq!(ui.pixel(right, y)?, rest, "it has not reached the far side");
+        }
+        assert_eq!(clicks.get(), 0);
+        ui.run(0.7);
+        assert_eq!(clicks.get(), 1, "holding to the end fires once");
+        ui.pointer_up(PointerButton::Primary);
+        ui.run(0.5);
+        if !icon {
+            assert_eq!(ui.pixel(left, y)?, rest, "the button fill springs back");
+        }
+        assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
+        if !icon {
+            ui.press("tab");
+            ui.key_down(KeyEvent::new(Key::Space));
+            ui.run(0.4);
+            ui.key_up(KeyEvent::new(Key::Space));
+            ui.run(0.5);
+            assert_eq!(clicks.get(), 1, "releasing the key early cancels");
+        }
+        ui.key_down(KeyEvent::new(Key::Enter));
+        ui.run(1.2);
+        ui.key_up(KeyEvent::new(Key::Enter));
+        assert_eq!(clicks.get(), 2, "holding a key confirms");
+    }
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_button_takes_the_touch_size_from_the_presentation_unless_sized_explicitly() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().build(|| {
         view! {
             <div p=10.0 flex gap=8.0>
@@ -897,9 +850,8 @@ fn a_button_takes_the_touch_size_from_the_presentation_unless_sized_explicitly()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn modal_covers_the_window_traps_focus_and_dismisses() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(true);
     let (behind, hit_behind) = counter();
     let (confirmed, confirm) = counter();
@@ -955,9 +907,8 @@ fn modal_covers_the_window_traps_focus_and_dismisses() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_modal_scales_and_fades_in_then_idles() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(false);
     let mut ui = component_test().size(600.0, 400.0).build(move || {
         let dialog =
@@ -991,9 +942,8 @@ fn a_modal_scales_and_fades_in_then_idles() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_modal_is_a_full_height_sheet_on_a_handheld() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(true);
     let (confirmed, confirm) = counter();
     let mut ui = handheld_test().build(move || {

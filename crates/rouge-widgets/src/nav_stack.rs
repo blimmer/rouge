@@ -3,8 +3,8 @@ use crate::tokens::Pace;
 use crate::util::TestId;
 use rouge_core::{
     AnyView, Apply, BoxShadow, BuildCx, DelegateStyle, Div, DragAxis, DragPhase, Key, Motion,
-    MotionProp, Pose, Rect, Role, Styled, Timing, View, component, div, each, motion, route, view,
-    window_handle, window_size,
+    MotionProp, Pose, Rect, Role, Styled, Timing, View, component, container_size, div, each,
+    motion, route, view, window_handle,
 };
 use rouge_reactive::{Callback, Memo, Signal, memo, on_cleanup, signal, untrack};
 use std::rc::Rc;
@@ -154,13 +154,13 @@ impl Deck {
     }
 
     fn screen(self, entry: &Entry, page: &Page, id: Option<String>) -> Div {
-        let (path, window) = (Rc::<str>::from(entry.path.as_str()), window_size());
+        let (path, window) = (Rc::<str>::from(entry.path.as_str()), container_size());
         let width = move || window.get_untracked().width;
         let (x, bounds, armed) = (motion(0.0), signal(Rect::ZERO), signal(false));
         let pushed = untrack(|| self.depth(&path)) > 0;
         if pushed && self.settled.get_untracked() {
             x.set(width());
-            x.animate_to(0.0, Pace::Gesture);
+            x.animate_to(0.0, Pace::Slide);
         }
         let slides = self.slides;
         slides.update(|slides| slides.push((path.to_string(), x)));
@@ -246,7 +246,7 @@ impl View for NavStack {
             slides: signal(Vec::new()),
             settled: signal(false),
         };
-        let away = Pose::new().translate_x(window_size().get_untracked().width);
+        let away = Pose::new().translate_x(container_size().get_untracked().width);
         let screens = {
             let id = id.clone();
             view! {

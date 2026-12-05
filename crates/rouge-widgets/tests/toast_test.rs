@@ -1,16 +1,15 @@
-use crate::common::handheld_test;
+use crate::common::{desktop, handheld_test};
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{Edges, Point, Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{NoticeTone, Toasts, button, tabs, toast};
 use std::thread::sleep;
 use std::time::Duration;
 
-#[test]
+#[rouge_core::test]
 fn toasts_stack_in_the_overlay_fan_out_on_hover_and_dismiss_themselves() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, toasts) = component_test().size(500.0, 400.0).build_with(|| {
         let toasts = Toasts::install();
         let save = view! {
@@ -22,15 +21,7 @@ fn toasts_stack_in_the_overlay_fan_out_on_hover_and_dismiss_themselves() -> Test
                          .show();
                  }}/>
         };
-        (
-            view! {
-                <div size_full p=10.0>
-                    {save}
-                    {toasts}
-                </div>
-            },
-            toasts,
-        )
+        (desktop().p(10.0).child(save).child(toasts), toasts)
     });
     ui.click_on("save")?;
     ui.click_on("save")?;
@@ -66,9 +57,8 @@ fn toasts_stack_in_the_overlay_fan_out_on_hover_and_dismiss_themselves() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_toast_action_runs_and_dismisses_it() -> TestResult {
-    let _entered = Runtime::new().enter();
     let undone = signal(false);
     let (mut ui, toasts) = component_test().size(500.0, 400.0).build_with(|| {
         let toasts = Toasts::install();
@@ -91,9 +81,8 @@ fn a_toast_action_runs_and_dismisses_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn on_a_handheld_one_toast_spans_the_window_above_the_tab_bar_and_swipes_away() -> TestResult {
-    let _entered = Runtime::new().enter();
     let tab = signal(0usize);
     let (mut ui, toasts) = handheld_test().build_with(move || {
         let toasts = Toasts::install();
@@ -128,9 +117,8 @@ fn on_a_handheld_one_toast_spans_the_window_above_the_tab_bar_and_swipes_away() 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_banner_drops_from_the_top_safe_area_and_leaves_the_bottom_stack_alone() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, toasts) = handheld_test().build_with(|| {
         let toasts = Toasts::install();
         (view! { <div size_full>{toasts}</div> }, toasts)

@@ -6,6 +6,7 @@ use super::tokens::{
 };
 use rouge::prelude::*;
 use rouge::widgets::tokens::{HAIRLINE, Hold, MotionScale, Pace, Radius, Space};
+use rouge::widgets::transient;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) enum Touch {
@@ -77,8 +78,7 @@ fn ring(todos: Todos, order: Memo<Vec<u64>>, id: u64) -> impl View {
 #[component]
 fn waves(todos: Todos, touch: Stored<Touch>, card: Signal<Rect>) -> impl View {
     let theme = Theme::current();
-    let wave = signal(None::<(u64, Point)>);
-    let clock = motion(0.0);
+    let wave = transient(Hold::seconds(WAVE_SECONDS));
     if MotionScale::current() == MotionScale::Full {
         watch(
             move || (todos.items.len(), todos.remaining.get()),
@@ -95,34 +95,21 @@ fn waves(todos: Todos, touch: Stored<Touch>, card: Signal<Rect>) -> impl View {
                     _ => return,
                 };
                 touch.set(Touch::Card);
-                let count = wave.with_untracked(|wave| wave.map_or(0, |(count, _)| count + 1));
-                wave.set(Some((count, origin)));
-                clock.set(0.0);
-                let spent = clock.animate_to(1.0, Hold::seconds(WAVE_SECONDS));
-                spawn(async move {
-                    if spent.await {
-                        wave.set(None);
-                    }
-                });
+                wave.flash(origin);
             },
         );
     }
-    view! {
-        <each items={move || wave.get().into_iter().collect::<Vec<_>>()} key={|(count, _)| *count} let:wave>
-            {
-                let (_, origin) = wave.get_untracked();
-                let bend = move || {
-                    let palette = theme.get();
-                    Wave {
-                        origin,
-                        paper: palette.canvas,
-                        ink: palette.accent,
-                    }
-                };
-                view! { <div absolute inset=0.0 pass_through backdrop=bend test_id="wave"/> }
+    wave.each(move |origin| {
+        let bend = move || {
+            let palette = theme.get();
+            Wave {
+                origin,
+                paper: palette.canvas,
+                ink: palette.accent,
             }
-        </each>
-    }
+        };
+        view! { <div absolute inset=0.0 pass_through backdrop=bend test_id="wave"/> }
+    })
 }
 
 pub(crate) struct Reading {

@@ -51,6 +51,7 @@ mod sheet_test;
 mod skeleton_test;
 mod slider_test;
 mod sortable_test;
+mod split_view_test;
 mod style_test;
 mod syntax_test;
 mod tabs_test;
@@ -58,6 +59,7 @@ mod tag_input_test;
 mod toast_test;
 mod tokens_test;
 mod transcript_test;
+mod transient_test;
 mod tree_test;
 #[cfg(feature = "webview")]
 mod web_card_test;

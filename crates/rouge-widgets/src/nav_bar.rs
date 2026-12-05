@@ -1,6 +1,7 @@
 use crate::components::{IconButton, icon_button};
 use crate::icon::IconName;
 use crate::nav_stack::NavBack;
+use crate::split_view::PaneNav;
 use crate::tokens::{CONTROL_HEIGHT_LARGE, Pace, Space};
 use crate::typography::UiStyles;
 use crate::util::{TestId, chrome};
@@ -80,13 +81,14 @@ impl View for NavBar {
                 .when_some(id.part("back"), IconButton::test_id)
                 .into_any()
         });
+        let back = back.or_else(|| PaneNav::button(id.part("back")));
         let inline = {
             let title = title.clone();
             view! {
                 <div test_id?=id.part("title") absolute left=TITLE_INSET right=TITLE_INSET top=0.0 bottom=0.0 flex
                      items_center justify_center pass_through
                      opacity={move || if folded() { 1.0 } else { 0.0 }} transition=Pace::Move>
-                    <text title primary no_wrap>{move || title.get()}</text>
+                    <text title primary truncate min_w=0.0>{move || title.get()}</text>
                 </div>
             }
         };

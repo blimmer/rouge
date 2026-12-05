@@ -9,12 +9,12 @@ use crate::typography::UiStyles;
 use crate::util::{by_touch, is_touch, tone_icon};
 use rouge_core::access::{self, Live};
 use rouge_core::{
-    BuildCx, Div, DragPhase, Size, Styled, Theme, Timing, View, div, dynamic, each, motion,
-    overlay, pct, presentation, safe_area, text, view,
+    BuildCx, Container, Div, DragPhase, Size, Styled, Theme, Timing, View, div, dynamic, each,
+    motion, overlay, pct, safe_area, text, view,
 };
 use rouge_reactive::{
-    Callback, Signal, Task, effect, expect_context, memo, on_cleanup, provide_context, signal,
-    sleep, spawn,
+    Callback, Signal, Task, effect, expect_context, on_cleanup, provide_context, signal, sleep,
+    spawn,
 };
 use rouge_theme::NoticeTone;
 use std::cell::Cell;
@@ -192,8 +192,7 @@ impl Toasts {
 impl View for Toasts {
     fn build(self, cx: &mut BuildCx<'_>) {
         let toasts = self;
-        let presentation = presentation();
-        let handheld = memo(move || presentation.get().is_handheld());
+        let handheld = Container::overlay_host().is_compact();
         for banner in [false, true] {
             view! {
                 <overlay>

@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
-use rouge_core::{Color, Div, InputKind, Styled, div};
+use rouge_core::{Color, Div, InputKind, Styled, View, div};
 use rouge_widgets::testing::component_test;
 
 pub(crate) fn builder() -> TestUiBuilder {
@@ -15,7 +15,15 @@ pub(crate) fn handheld_test() -> TestUiBuilder {
 }
 
 pub(crate) fn viewport() -> Div {
-    div().test_id("viewport").size_full()
+    desktop().test_id("viewport")
+}
+
+pub(crate) fn desktop() -> Div {
+    div().size_full().frame().compact_below(0.0)
+}
+
+pub(crate) fn on_desktop(root: impl View) -> Div {
+    desktop().child(root)
 }
 
 pub(crate) fn click_over(ui: &mut TestUi, name: &str) -> TestResult {

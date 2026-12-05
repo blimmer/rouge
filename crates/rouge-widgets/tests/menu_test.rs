@@ -1,19 +1,18 @@
-use crate::common::{builder, click_over, handheld_test, viewport};
+use crate::common::{builder, click_over, handheld_test, on_desktop, viewport};
 use rouge_core::access::{Action, Role};
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{
     Chord, Div, EditAction, Key, Menu, MenuItem, Modifiers, Point, Styled, Theme, TouchPhase,
     WindowCommand, div, editable, focus_handle, view,
 };
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_theme::UiPalette;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::CONTROL_HEIGHT_LARGE;
 use rouge_widgets::{MenuFocus, button, context_menu, select};
 
-#[test]
+#[rouge_core::test]
 fn a_select_is_a_combo_box_whose_menu_items_choose() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, quality) = select_fixture();
     let closed = ui.access_node(Role::ComboBox, "Quality")?;
     assert_eq!(closed.value.as_deref(), Some("Two"));
@@ -34,9 +33,8 @@ fn a_select_is_a_combo_box_whose_menu_items_choose() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn select_opens_a_menu_and_picks_by_click_or_keyboard() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, value) = select_fixture();
     ui.click_on("select")?;
     ui.run(0.6);
@@ -70,16 +68,15 @@ fn select_opens_a_menu_and_picks_by_click_or_keyboard() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn context_menu_opens_at_the_pointer_on_secondary_click() -> TestResult {
-    let _entered = Runtime::new().enter();
     let chosen = signal(None);
     let mut ui = builder().build(move || {
         let items = [
             MenuItem::callback("Copy", move || chosen.set(Some("copy"))),
             MenuItem::callback("Paste", move || chosen.set(Some("paste"))),
         ];
-        context_menu(viewport().child(context_target()), items).size_full()
+        on_desktop(context_menu(viewport().child(context_target()), items).size_full())
     });
     let pointer = ui.center_of("context-target")?;
     ui.click_on("context-target")?;
@@ -101,14 +98,13 @@ fn context_menu_opens_at_the_pointer_on_secondary_click() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_context_menu_near_a_corner_flips_and_shifts_but_remains_clickable() -> TestResult {
-    let _entered = Runtime::new().enter();
     let chosen = signal(false);
     let mut ui = builder().build(move || {
         let items = [MenuItem::callback("Copy", move || chosen.set(true))];
         let target = context_target().absolute().right(0.0).bottom(0.0);
-        context_menu(viewport().child(target), items).size_full()
+        on_desktop(context_menu(viewport().child(target), items).size_full())
     });
     let pointer = ui.center_of("context-target")?;
     ui.right_click_on("context-target")?;
@@ -122,9 +118,8 @@ fn a_context_menu_near_a_corner_flips_and_shifts_but_remains_clickable() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn nested_context_menus_are_keyboard_reachable_and_close_the_entire_chain() -> TestResult {
-    let _entered = Runtime::new().enter();
     let chosen = signal(0);
     let mut ui = builder().size(600.0, 400.0).build(move || {
         context_menu(
@@ -179,9 +174,8 @@ fn nested_context_menus_are_keyboard_reachable_and_close_the_entire_chain() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn context_menu_focus_policy_preserves_editor_for_nested_actions_and_callbacks() -> TestResult {
-    let _entered = Runtime::new().enter();
     let value = signal("original".to_owned());
     let called = signal(false);
     let (mut ui, focus) = builder().size(600.0, 400.0).build_with(|| {
@@ -229,9 +223,8 @@ fn context_menu_focus_policy_preserves_editor_for_nested_actions_and_callbacks()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn menu_flips_and_clamps_at_window_edges_and_activates_by_keyboard() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, chosen) = component_test().size(320.0, 220.0).build_with(|| {
         let chosen = signal(0);
         let items = [
@@ -245,7 +238,7 @@ fn menu_flips_and_clamps_at_window_edges_and_activates_by_keyboard() -> TestResu
                 <context_menu items dropdown><button test_id="trigger" label="Menu"/></context_menu>
             </div>
         };
-        (root, chosen)
+        (on_desktop(root), chosen)
     });
     assert!(ui.bounds_of("menu-item-Edit").is_none());
     ui.click_on("trigger")?;
@@ -275,9 +268,8 @@ fn menu_flips_and_clamps_at_window_edges_and_activates_by_keyboard() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn menu_items_can_be_given_their_own_test_id() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, chosen) = component_test().size(320.0, 220.0).build_with(|| {
         let chosen = signal(false);
         let items = [
@@ -293,9 +285,8 @@ fn menu_items_can_be_given_their_own_test_id() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn hovering_a_dropdown_item_highlights_its_row() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(320.0, 220.0).build(|| {
         Theme::provide(UiPalette::dark());
         let items = [
@@ -316,9 +307,8 @@ fn hovering_a_dropdown_item_highlights_its_row() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn group_labels_are_skipped_by_the_keyboard_and_shortcuts_sit_in_a_key_cap() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, chosen) = component_test().size(320.0, 220.0).build_with(|| {
         let chosen = signal(0);
         let items = [
@@ -356,9 +346,8 @@ fn group_labels_are_skipped_by_the_keyboard_and_shortcuts_sit_in_a_key_cap() -> 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn select_lists_its_options_in_a_sheet_on_a_handheld() -> TestResult {
-    let _entered = Runtime::new().enter();
     let value = signal(1u32);
     let mut ui = handheld_test().build(move || {
         let options = [(1, "One".to_owned()), (2, "Two".to_owned())];
@@ -393,9 +382,8 @@ fn select_lists_its_options_in_a_sheet_on_a_handheld() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn on_touch_a_long_press_opens_the_context_menu_and_a_tap_or_a_pan_does_not() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (opened, flagged) = (signal(0), signal(false));
     let mut ui = handheld_test()
         .build(move || {

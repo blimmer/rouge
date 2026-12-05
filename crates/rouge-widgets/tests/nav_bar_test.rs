@@ -2,12 +2,11 @@ use crate::common::handheld_test;
 use rouge_core::testing::{TestError, TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{Point, ScrollState, Scrollable, Styled, div, scroll};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::{IconName, icon_button, nav_bar};
 
-#[test]
+#[rouge_core::test]
 fn the_bar_centres_its_title_between_a_leading_slot_and_trailing_actions() -> TestResult {
-    let _entered = Runtime::new().enter();
     let searched = signal(0);
     let mut ui = handheld_test().build(move || {
         view! {
@@ -44,9 +43,8 @@ fn the_bar_centres_its_title_between_a_leading_slot_and_trailing_actions() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_large_title_folds_into_the_bar_once_the_scroller_moves_and_returns_at_the_top() -> TestResult {
-    let _entered = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = handheld_test().build(move || {
         let rows = (0..40).map(|_| view! { <div flex_none h=44.0/> });
@@ -74,6 +72,31 @@ fn a_large_title_folds_into_the_bar_once_the_scroller_moves_and_returns_at_the_t
         "back at the top it returns"
     );
     assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_title_too_long_for_the_bar_is_cut_short_between_the_bars_edges() -> TestResult {
+    let mut ui = handheld_test().build(|| {
+        view! {
+            <div size_full flex col>
+                <nav_bar title="A channel with a name far too long for one phone" test_id="bar"/>
+            </div>
+        }
+    });
+    let title = ui.rect_of("bar-title")?;
+    let text = ui
+        .outline()
+        .within("bar-title")
+        .nodes
+        .last()
+        .map(|node| node.bounds)
+        .ok_or("title text")?;
+    assert!(
+        text.origin.x >= title.origin.x && text.max().x <= title.max().x,
+        "{text:?} stays inside {title:?}"
+    );
+    assert_eq!(ui.play("expect fit")?, "");
     Ok(())
 }
 

@@ -10,8 +10,8 @@ use crate::util::{Name, field_height, field_name, focus_ring, is_touch, labelled
 use rouge_core::Role;
 use rouge_core::access;
 use rouge_core::{
-    Apply, BuildCx, DelegateStyle, Div, Key, Menu, Point, PointerButton, Rect, Styled, View,
-    component, div, text, view, window_size,
+    Apply, BuildCx, Container, DelegateStyle, Div, Key, Menu, Point, PointerButton, Rect, Styled,
+    View, component, div, text, view,
 };
 use rouge_reactive::{Signal, signal};
 use std::rc::Rc;
@@ -226,7 +226,7 @@ impl View for ContextMenu {
         let place = move |menu: Div| {
             let menu = floating_menu(menu);
             if dropdown {
-                let window = window_size();
+                let window = Container::overlay_host().size();
                 let width = move || anchor.get().size.width.min(window.get().width.floor());
                 Placement::Below.place(menu.min_w(width), anchor)
             } else {

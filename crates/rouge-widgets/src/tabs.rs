@@ -9,8 +9,8 @@ use rouge_core::Role;
 use rouge_core::access;
 use rouge_core::{
     AnyView, Apply, BuildCx, Color, Cursor, DelegateStyle, Div, Fill, IntoProp, Key, Pose, Prop,
-    Rect, Styled, Text, Theme, View, auto, component, div, each, keyboard_inset, pct, presentation,
-    safe_area, show, text, view,
+    Rect, Styled, Text, Theme, View, auto, component, div, each, input, is_compact, keyboard_inset,
+    pct, safe_area, show, text, view,
 };
 use rouge_reactive::{Signal, memo, signal};
 use std::rc::Rc;
@@ -359,14 +359,11 @@ impl View for Tabs {
             test_id: self.test_id,
         };
         let (root, dock) = (self.root, Dock::current());
-        let (presentation, keyboard) = (presentation(), keyboard_inset());
-        let form = memo(move || {
-            let presentation = presentation.get();
-            match (floats && presentation.is_touch(), presentation.is_compact()) {
-                (false, _) => Form::Strip,
-                (true, true) => Form::Bar,
-                (true, false) => Form::Rail,
-            }
+        let (input, compact, keyboard) = (input(), is_compact(), keyboard_inset());
+        let form = memo(move || match (floats, compact.get()) {
+            (true, true) => Form::Bar,
+            (true, false) if input.get().is_touch() => Form::Rail,
+            _ => Form::Strip,
         });
         let docked =
             memo(move || form.get() == Form::Bar && keyboard.get() == 0.0 && !dock.covered());

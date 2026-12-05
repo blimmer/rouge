@@ -9,7 +9,7 @@ use rouge_core::view;
 use rouge_core::virtual_row_index;
 use rouge_core::{
     Color, Cursor, Div, Editable, Fill, FocusHandle, LayoutTransition, Prop, Rect, Role, Styled,
-    Theme, Tween, View, div, dynamic, editable, motion, presentation,
+    Theme, Tween, View, div, dynamic, editable, input, motion,
 };
 use rouge_reactive::{Memo, Signal, effect, memo, signal, spawn, use_context};
 use rouge_theme::NoticeTone;
@@ -29,12 +29,12 @@ pub(crate) fn fade_when_disabled(root: Div, disabled: &Rc<Prop<bool>>) -> Div {
 }
 
 pub(crate) fn row_height() -> impl Fn() -> f32 + Copy + 'static {
-    let presentation = presentation();
-    move || ControlSize::of(presentation.get()).metrics().0
+    let input = input();
+    move || ControlSize::of(input.get()).metrics().0
 }
 
-pub fn is_touch() -> bool {
-    presentation().get_untracked().is_touch()
+pub(crate) fn is_touch() -> bool {
+    input().get_untracked().is_touch()
 }
 
 pub(crate) fn pressable(root: Div) -> Div {

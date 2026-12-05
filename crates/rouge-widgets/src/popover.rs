@@ -7,9 +7,9 @@ use rouge_core::Role;
 use rouge_core::component;
 use rouge_core::view;
 use rouge_core::{
-    AnyView, BuildCx, Chord, DelegateStyle, Div, IntoChord, Key, Point, PointerEvent, Pose, Rect,
-    Size, Styled, View, div, dynamic, occlusions, overlay, presentation, scroll, show, text,
-    window_size,
+    AnyView, BuildCx, Chord, Container, DelegateStyle, Div, IntoChord, IntoProp, Key, Point,
+    PointerEvent, Pose, Prop, Rect, Size, Styled, View, div, dynamic, occlusions, overlay, scroll,
+    show, text,
 };
 use rouge_reactive::{Signal, Task, memo, on_cleanup, signal, sleep, spawn};
 use std::cell::Cell;
@@ -56,9 +56,10 @@ impl Placement {
     }
 
     fn place_near(self, panel: Div, anchor: impl Fn() -> Rect + 'static, gap: f32) -> Div {
-        let window = window_size();
+        let host = Container::overlay_host();
+        let window = host.size();
         let measured = signal(Size::ZERO);
-        let anchor = memo(anchor);
+        let anchor = memo(move || host.localize(anchor()));
         let space = memo(move || PlacementSpace::new(self, anchor.get(), window.get(), gap));
         let limit = memo(move || space.get().limit());
         let position = memo(move || {
@@ -67,7 +68,9 @@ impl Placement {
             let covered = occlusions();
             let clear = |origin: Point| {
                 let panel = Rect { origin, size };
-                covered.iter().all(|page| panel.intersect(page).is_empty())
+                covered
+                    .iter()
+                    .all(|page| panel.intersect(&host.localize(*page)).is_empty())
             };
             if clear(preferred) {
                 return preferred;
@@ -232,14 +235,12 @@ pub(crate) fn popup(
     place: impl Fn(Div) -> Div + 'static,
     content: impl Fn(Div) -> Div + 'static,
 ) -> impl View {
-    let presentation = presentation();
-    let handheld = memo(move || presentation.get().is_handheld());
     let (backdrop, place, content) = (Rc::new(backdrop), Rc::new(place), Rc::new(content));
     view! {
         <dynamic>
             {
                 let (backdrop, place, content) = (backdrop.clone(), place.clone(), content.clone());
-                if handheld.get() {
+                if Container::overlay_host().is_compact().get() {
                     Presenter::new(open)
                         .present(move || content(div()).into_any())
                         .into_any()
@@ -319,7 +320,7 @@ impl View for Popover {
 
 pub struct Tooltip {
     root: Div,
-    label: String,
+    label: Prop<String>,
     shortcut: Option<Chord>,
     content: Option<Rc<dyn Fn() -> AnyView>>,
     delay: Duration,
@@ -327,16 +328,16 @@ pub struct Tooltip {
 }
 
 #[component]
-pub fn tooltip(children: impl View, label: impl Into<String>) -> Tooltip {
+pub fn tooltip<T>(children: impl View, label: impl IntoProp<String, T>) -> Tooltip {
     children.tooltip(label)
 }
 
 pub trait Hint: View + Sized {
-    fn tooltip(self, label: impl Into<String>) -> Tooltip {
+    fn tooltip<T>(self, label: impl IntoProp<String, T>) -> Tooltip {
         let (root, anchor) = anchored(self);
         Tooltip {
             root,
-            label: label.into(),
+            label: label.into_prop(),
             shortcut: None,
             content: None,
             delay: Duration::from_millis(500),
@@ -346,7 +347,7 @@ pub trait Hint: View + Sized {
 
     fn hint(self, label: Option<impl Into<String>>) -> AnyView {
         match label {
-            Some(label) => self.tooltip(label).into_any(),
+            Some(label) => self.tooltip(label.into()).into_any(),
             None => self.into_any(),
         }
     }
@@ -380,7 +381,7 @@ impl DelegateStyle for Tooltip {
 
 impl View for Tooltip {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (label, delay, anchor) = (self.label, self.delay, self.anchor);
+        let (label, delay, anchor) = (Rc::new(self.label), self.delay, self.anchor);
         let (shortcut, content) = (self.shortcut, self.content);
         let open = signal(false);
         let pending = Rc::new(Cell::new(None::<Task>));
@@ -396,11 +397,14 @@ impl View for Tooltip {
             move || open.get(),
             POPPED,
             move || {
-                let body = match &content {
-                    Some(content) => content(),
-                    None => view! { <text small color=Role::Text no_wrap>{label.clone()}</text> }
-                        .into_any(),
-                };
+                let body = content.as_ref().map_or_else(
+                    || {
+                        let label = label.clone();
+                        view! { <text small color=Role::Text no_wrap>{move || label.get()}</text> }
+                            .into_any()
+                    },
+                    |content| content(),
+                );
                 let keys = shortcut
                     .as_ref()
                     .map(|chord| view! { <kbd>{chord.display()}</kbd> });

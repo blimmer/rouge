@@ -53,6 +53,7 @@ mod skeleton;
 mod slider;
 mod snap;
 mod sortable;
+mod split_view;
 mod style;
 #[cfg(feature = "syntax")]
 mod syntax;
@@ -64,6 +65,7 @@ mod toast;
 pub mod tokens;
 #[cfg(feature = "markdown")]
 mod transcript;
+mod transient;
 mod tree;
 pub mod typography;
 mod util;
@@ -141,6 +143,9 @@ pub use sheet::{Detent, Sheet, sheet};
 pub use skeleton::skeleton;
 pub use slider::{Slider, slider};
 pub use sortable::{Reorder, SortHandle, Sortable, sortable, sortable_by};
+pub use split_view::{
+    Pane, PanePlace, SplitView, pane, pane_for, pane_nav, pane_place, split_view,
+};
 pub use style::UiStyle;
 #[cfg(feature = "syntax")]
 pub use syntax::{CODE_WRAP, document_highlights, syntax_spans};
@@ -150,9 +155,10 @@ pub use toast::{Toast, Toasts, toast};
 pub use tokens::Radii;
 #[cfg(feature = "markdown")]
 pub use transcript::{Earlier, Message, Transcript, transcript};
+pub use transient::{Transient, transient};
 pub use tree::{TreeRow, indent, tree_row};
 pub use typography::{TypeScale, UiStyles};
-pub use util::{TestId, focus_ring, is_touch, prop_or};
+pub use util::{TestId, focus_ring, prop_or};
 #[cfg(feature = "webview")]
 pub use web_card::{WebCard, web_card};
 pub use wheel::{Wheel, wheel};

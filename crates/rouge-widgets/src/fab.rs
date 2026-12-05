@@ -7,8 +7,8 @@ use crate::tokens::{ICON_SIZE_LARGE, Radius, Space};
 use crate::typography::UiStyles;
 use crate::util::{TestId, chrome, pressable};
 use rouge_core::{
-    BoxShadow, BuildCx, DelegateStyle, Div, Rect, Role, StyleDelta, Styled, View, component, div,
-    text, view, window_size,
+    BoxShadow, BuildCx, Container, DelegateStyle, Div, Rect, Role, StyleDelta, Styled, View,
+    component, div, text, view,
 };
 use rouge_reactive::{Callback, Signal, signal};
 use std::rc::Rc;
@@ -80,7 +80,8 @@ fn disc(icon: IconName, id: Option<String>, action: impl Fn() + 'static) -> Div 
 impl View for Fab {
     fn build(self, cx: &mut BuildCx<'_>) {
         let clearance = Dock::current().clearance();
-        let (open, at, window) = (signal(false), signal(Rect::ZERO), window_size());
+        let (open, placed, host) = (signal(false), signal(Rect::ZERO), Container::overlay_host());
+        let (window, at) = (host.size(), move || host.localize(placed.get()));
         let (on_click, dials) = (self.on_click, !self.actions.is_empty());
         let button = disc(self.icon, self.test_id.clone(), move || {
             if dials {
@@ -89,7 +90,7 @@ impl View for Fab {
                 on_click.call();
             }
         })
-        .track_bounds(at);
+        .track_bounds(placed);
         let (actions, id): (Rc<[RowAction]>, _) = (self.actions.into(), self.test_id);
         let dial = move || {
             let rows: Vec<Div> = actions
@@ -101,8 +102,8 @@ impl View for Fab {
                 disc(IconName::X, id.part("close"), move || open.set(false)).access_label("Close");
             let stack = view! {
                 <div test_id?=id.part("dial") absolute flex col items_end gap=Space::X3 focus_scope autofocus
-                     right={move || window.get().width - at.get().max().x}
-                     bottom={move || window.get().height - at.get().max().y}>
+                     right={move || window.get().width - at().max().x}
+                     bottom={move || window.get().height - at().max().y}>
                     {..rows}
                     {close}
                 </div>

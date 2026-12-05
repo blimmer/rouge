@@ -190,6 +190,8 @@ pub enum Pace {
     Exit,
     Layout,
     Gesture,
+    Slide,
+    Pop,
 }
 
 impl Pace {
@@ -199,6 +201,8 @@ impl Pace {
             Pace::Exit => Spring::new(900.0, 60.0),
             Pace::Layout => Spring::new(260.0, 32.0),
             Pace::Gesture => Spring::new(320.0, 30.0),
+            Pace::Slide => Spring::new(320.0, 36.0),
+            Pace::Pop => Spring::new(520.0, 22.0),
         }
     }
 }

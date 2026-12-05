@@ -1,6 +1,6 @@
 use crate::tokens::{GRID_COLUMNS, GRID_GUTTER, GRID_MARGIN, TINT_ALPHA};
 use rouge_core::view;
-use rouge_core::{Div, Prop, Show, Styled, Theme, component, div, presentation, show};
+use rouge_core::{Div, Prop, Show, Styled, Theme, component, div, is_compact, show};
 use rouge_reactive::memo;
 
 #[component]
@@ -13,8 +13,8 @@ pub fn grid_cell(
     #[prop(reactive)] span: Prop<u16>,
     #[prop(reactive)] start: Option<Prop<u16>>,
 ) -> Div {
-    let presentation = presentation();
-    let compact = move || presentation.get().is_compact();
+    let compact = is_compact();
+    let compact = move || compact.get();
     let cell = view! {
         <div min_w=0.0 px=GRID_MARGIN
              col_span={move || {

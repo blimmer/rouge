@@ -6,8 +6,8 @@ use crate::util::{TestId, focus_ring};
 use rouge_core::access;
 use rouge_core::view;
 use rouge_core::{
-    AnyView, BuildCx, Color, Cursor, DragAxis, Key, MotionProp, PointerEvent, Role, Size, Styled,
-    View, component, div, motion, overlay, safe_area, show, window_size,
+    AnyView, BuildCx, Color, Container, Cursor, DragAxis, Key, MotionProp, PointerEvent, Role,
+    Size, Styled, View, component, div, motion, on_back, overlay, show,
 };
 use rouge_reactive::{Callback, Signal, effect, signal, spawn};
 use std::rc::Rc;
@@ -88,8 +88,16 @@ impl Presenter {
             detents.push(Detent::default());
         }
         let detents: Rc<[Detent]> = detents.into();
+        on_back(move || {
+            let shown = open.get_untracked();
+            if shown {
+                open.set(false);
+            }
+            shown
+        });
         let fitted = detents.iter().all(|detent| *detent == Detent::Content);
-        let (window, safe) = (window_size(), safe_area());
+        let host = Container::overlay_host();
+        let (window, safe) = (host.size(), host.safe_area());
         let (panel, body) = (signal(Size::ZERO), signal(Size::ZERO));
         let y = motion(0.0);
         let (shown, phase) = (signal(false), signal(Phase::Closed));

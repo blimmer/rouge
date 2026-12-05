@@ -1,18 +1,16 @@
-use crate::common::builder;
+use crate::common::{builder, desktop};
 use rouge_core::testing::TestResult;
-use rouge_core::{Menu, MenuItem, Point, Styled, WindowCommand, div, editable, focus_handle};
-use rouge_reactive::{Runtime, signal};
+use rouge_core::{Menu, MenuItem, Point, Styled, WindowCommand, editable, focus_handle};
+use rouge_reactive::signal;
 use rouge_widgets::menu_bar;
 
-#[test]
+#[rouge_core::test]
 fn application_menu_preserves_editor_focus_and_dispatches_the_shared_action() -> TestResult {
-    let _entered = Runtime::new().enter();
     let value = signal("original".to_owned());
     let (mut ui, focus) = builder().build_with(|| {
         let focus = focus_handle();
         (
-            div()
-                .size_full()
+            desktop()
                 .flex()
                 .col()
                 .child(menu_bar(vec![Menu::edit()]))
@@ -36,9 +34,8 @@ fn application_menu_preserves_editor_focus_and_dispatches_the_shared_action() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn application_submenus_share_callbacks_and_close_the_parent() -> TestResult {
-    let _entered = Runtime::new().enter();
     let called = signal(false);
     let mut ui = builder().size(600.0, 400.0).build(|| {
         menu_bar(vec![Menu::new(

@@ -1,4 +1,4 @@
-use crate::common::{builder, click_over, handheld_test, viewport};
+use crate::common::{builder, click_over, desktop, handheld_test, viewport};
 use rouge_core::access;
 use rouge_core::testing::{TestResult, counter};
 use rouge_core::view;
@@ -10,9 +10,8 @@ use rouge_widgets::{Hint, Material, Placement, hover_card, popover, tooltip};
 use std::thread::sleep;
 use std::time::Duration;
 
-#[test]
+#[rouge_core::test]
 fn hover_card_floats_below_its_anchor_without_blocking_the_page() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(true);
     let anchor = signal(Rect::new(20.0, 20.0, 40.0, 16.0));
     let hovered = signal(false);
@@ -64,9 +63,8 @@ fn hover_card_floats_below_its_anchor_without_blocking_the_page() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn popover_opens_below_its_trigger_and_closes_on_outside_click_or_escape() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(false);
     let (inside, hit_inside) = counter();
     let (behind, hit_behind) = counter();
@@ -121,9 +119,8 @@ fn popover_opens_below_its_trigger_and_closes_on_outside_click_or_escape() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn popover_can_be_placed_on_any_side_of_its_trigger() -> TestResult {
-    let _entered = Runtime::new().enter();
     for placement in [
         Placement::Below,
         Placement::Above,
@@ -155,9 +152,8 @@ fn popover_can_be_placed_on_any_side_of_its_trigger() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn popover_keeps_its_preferred_side_when_it_only_needs_to_shift() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().build(|| {
         viewport().child(
             popover(signal(true), trigger().size(20.0), || {
@@ -178,9 +174,8 @@ fn popover_keeps_its_preferred_side_when_it_only_needs_to_shift() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_oversized_popover_scrolls_on_the_roomier_side_and_returns_below_after_resize() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (open, clicked) = (signal(true), signal(false));
     let mut ui = builder().build(move || {
         viewport().child(
@@ -233,9 +228,8 @@ fn an_oversized_popover_scrolls_on_the_roomier_side_and_returns_below_after_resi
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_oversized_side_popover_stays_clear_of_its_trigger_and_scrolls_horizontally() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().build(|| {
         viewport().child(
             popover(signal(true), trigger().size(20.0), || {
@@ -275,9 +269,8 @@ fn an_oversized_side_popover_stays_clear_of_its_trigger_and_scrolls_horizontally
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_glass_popover_lets_what_is_behind_it_show_through_its_panel() -> TestResult {
-    let _entered = Runtime::new().enter();
     let panel = |material: Material| {
         let open = signal(true);
         let mut ui = builder().build(move || {
@@ -296,9 +289,8 @@ fn a_glass_popover_lets_what_is_behind_it_show_through_its_panel() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tooltip_appears_after_hovering_for_the_delay_and_hides_on_leave() -> TestResult {
-    let _entered = Runtime::new().enter();
     let delay = Duration::from_millis(20);
     let mut ui = builder().build(|| {
         viewport()
@@ -324,9 +316,26 @@ fn tooltip_appears_after_hovering_for_the_delay_and_hides_on_leave() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
+fn a_tooltip_label_follows_a_signal() -> TestResult {
+    let label = signal("Send".to_owned());
+    let mut ui = builder().build(move || {
+        viewport().child(
+            trigger()
+                .tooltip(move || label.get())
+                .delay(Duration::from_millis(20)),
+        )
+    });
+    ui.hover_on("trigger")?;
+    assert!(ui.wait_until(|ui| ui.text_bounds("Send").is_some()));
+    label.set("Stop".to_owned());
+    ui.run(0.1);
+    assert!(ui.text_bounds("Stop").is_some() && ui.text_bounds("Send").is_none());
+    Ok(())
+}
+
+#[rouge_core::test]
 fn any_view_takes_an_optional_hint_and_none_adds_nothing() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().build(|| {
         viewport()
             .child(trigger().hint(Some("Helpful")))
@@ -389,9 +398,8 @@ fn a_tooltip_or_popover_allowed_to_shrink_truncates_its_target() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tooltip_takes_the_surface_of_a_dark_theme() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().build(|| {
         Theme::provide(UiPalette::dark());
         viewport()
@@ -422,9 +430,8 @@ fn tooltip_takes_the_surface_of_a_dark_theme() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_tooltip_shows_a_shortcut_in_a_key_cap_or_rich_content() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(300.0, 200.0).build(|| {
         let plain = view! {
             <div test_id="shortcut-trigger" w=60.0 h=20.0 tooltip="Copy link" shortcut="secondary-c" delay=Duration::from_millis(1)/>
@@ -459,18 +466,15 @@ fn a_tooltip_shows_a_shortcut_in_a_key_cap_or_rich_content() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_popover_scales_in_from_its_trigger_and_then_idles() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(false);
     let mut ui = builder().build(move || {
         let trigger = view! { <div w=60.0 h=24.0/> };
         let content = || view! { <div test_id="panel" size=80.0 bg=Color::RED/> };
-        view! {
-            <div size_full p=10.0>
-                <popover open=open trigger=trigger children=content material=Material::Bare/>
-            </div>
-        }
+        desktop().p(10.0).child(view! {
+            <popover open=open trigger=trigger children=content material=Material::Bare/>
+        })
     });
     open.set(true);
     ui.advance(0.0);
@@ -493,9 +497,8 @@ fn a_popover_scales_in_from_its_trigger_and_then_idles() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tooltip_unmounted_while_pending_never_opens() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mounted = signal(true);
     let mut ui = builder().build(move || {
         div().size_full().p(10.0).child(show(
@@ -512,9 +515,8 @@ fn tooltip_unmounted_while_pending_never_opens() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_popover_is_a_bottom_sheet_on_a_handheld() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(false);
     let mut ui = handheld_test().build(move || {
         let trigger = view! { <div test_id="trigger" size=40.0/> };
@@ -552,6 +554,41 @@ fn a_popover_is_a_bottom_sheet_on_a_handheld() -> TestResult {
     assert!(
         panel.origin.y > trigger.max().y,
         "at a regular width it is anchored again"
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_popover_follows_the_width_of_the_window_and_not_the_kind_of_input() -> TestResult {
+    let open = signal(false);
+    let mut ui = component_test().size(390.0, 700.0).build(move || {
+        let trigger = view! { <div test_id="trigger" size=40.0/> };
+        view! {
+            <div size_full p=20.0 test_id="viewport">
+                <popover open=open trigger=trigger>
+                    <div test_id="panel" h=200.0/>
+                </popover>
+            </div>
+        }
+    });
+    ui.click_on("trigger")?;
+    ui.run(2.0);
+    let (panel, window) = (ui.rect_of("panel")?, ui.rect_of("viewport")?);
+    assert_eq!(
+        (panel.size.width, panel.max().y),
+        (window.size.width, window.max().y),
+        "a sheet in a narrow window, even with a mouse"
+    );
+    open.set(false);
+    ui.run(2.0);
+    ui.play("size 900 700")?;
+    ui.play("input touch")?;
+    open.set(true);
+    ui.run(2.0);
+    let (panel, trigger) = (ui.rect_of("panel")?, ui.rect_of("trigger")?);
+    assert!(
+        panel.origin.y >= trigger.max().y && panel.max().y < 700.0,
+        "anchored to its trigger in a wide one, even by touch: {panel:?}"
     );
     Ok(())
 }

@@ -6,27 +6,28 @@ use crate::{
     progress::spinner,
     sheet::{Detent, Presenter},
     tokens::{self, Hold, MotionScale, Pace, Space},
+    transient::transient,
     tree::indent,
     typography::UiStyles,
     util::{
-        Name, Spot, TestId, by_touch, chrome, fade_when_disabled, focus_ring, hit_box, labelled,
-        row_height, tone_icon,
+        Name, Spot, TestId, by_touch, chrome, fade_when_disabled, focus_ring, hit_box, is_touch,
+        labelled, row_height, tone_icon,
     },
 };
 use rouge_core::Role;
 use rouge_core::access::{self, Toggled};
 use rouge_core::{
-    AnyView, Apply, BackdropBlur, BuildCx, Chord, Color, Cursor, DelegateStyle, Div, DragAxis,
-    DragPhase, Fill, FocusPolicy, IntoChord, IntoProp, Key, Length, Path, Point, PointerButton,
-    PointerEvent, Pose, Presentation, Prop, Rect, Size, StyleDelta, Styled, Text, Theme, Timing,
-    View, auto, canvas, component, div, each, motion, overlay, pct, presentation, px, show, text,
-    view,
+    AnyView, Apply, BackdropBlur, BuildCx, Chord, Color, Container, Cursor, DelegateStyle, Div,
+    DragAxis, DragPhase, Fill, FocusPolicy, InputKind, IntoChord, IntoProp, Key, Length, Path,
+    PointerButton, PointerEvent, Pose, Prop, Rect, Size, StyleDelta, Styled, Text, Theme, Timing,
+    View, auto, canvas, component, div, input, motion, overlay, pct, px, show, text, view,
 };
 use rouge_reactive::{Callback, Signal, signal, spawn, use_context};
 use rouge_theme::{
     ButtonVariant, ControlState, InteractionState, ModalSize, NoticeTone, SelectionState,
 };
 use std::cell::Cell;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ControlSize {
@@ -37,11 +38,18 @@ pub enum ControlSize {
 }
 
 impl ControlSize {
-    pub fn of(presentation: Presentation) -> Self {
-        if presentation.is_touch() {
+    pub fn of(input: InputKind) -> Self {
+        if input.is_touch() {
             ControlSize::Large
         } else {
             ControlSize::Medium
+        }
+    }
+
+    pub(crate) const fn glyph(self) -> f32 {
+        match self {
+            ControlSize::Large => tokens::ICON_SIZE_LARGE,
+            ControlSize::Small | ControlSize::Medium => tokens::ICON_SIZE,
         }
     }
 
@@ -65,18 +73,15 @@ pub enum CheckState {
     Indeterminate,
 }
 
-use std::rc::Rc;
+pub type Button = ButtonControl<ButtonContent>;
+pub type IconButton = ButtonControl<IconContent>;
 
-pub struct Button {
-    label: Prop<String>,
-    icon: Option<IconName>,
-    variant: ButtonVariant,
+pub struct ButtonControl<T> {
+    content: T,
+    variant: Option<ButtonVariant>,
     size: Option<ControlSize>,
-    tooltip: Option<String>,
     disabled: Prop<bool>,
-    loading: Prop<bool>,
     confirm: Option<Hold>,
-    ripple: bool,
     selected: Prop<bool>,
     focus: FocusPolicy,
     on_click: Callback,
@@ -84,34 +89,24 @@ pub struct Button {
     style: StyleDelta,
 }
 
-#[component]
-pub fn button<T>(label: impl IntoProp<String, T>) -> Button {
-    Button {
-        label: label.into_prop(),
-        icon: None,
-        variant: ButtonVariant::default(),
-        size: None,
-        tooltip: None,
-        disabled: Prop::Static(false),
-        loading: Prop::Static(false),
-        confirm: None,
-        ripple: false,
-        selected: Prop::Static(false),
-        focus: FocusPolicy::Tab,
-        on_click: Callback::default(),
-        test_id: None,
-        style: StyleDelta::default(),
-    }
-}
-
-impl Button {
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
-        self
+impl<T> ButtonControl<T> {
+    fn new(content: T) -> Self {
+        Self {
+            content,
+            variant: None,
+            size: None,
+            disabled: Prop::default(),
+            confirm: None,
+            selected: Prop::default(),
+            focus: FocusPolicy::Tab,
+            on_click: Callback::default(),
+            test_id: None,
+            style: StyleDelta::default(),
+        }
     }
 
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
-        self.variant = variant;
+        self.variant = Some(variant);
         self
     }
 
@@ -120,18 +115,8 @@ impl Button {
         self
     }
 
-    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
-        self.tooltip = Some(tooltip.into());
-        self
-    }
-
-    pub fn disabled<T>(mut self, disabled: impl IntoProp<bool, T>) -> Self {
+    pub fn disabled<U>(mut self, disabled: impl IntoProp<bool, U>) -> Self {
         self.disabled = disabled.into_prop();
-        self
-    }
-
-    pub fn loading<T>(mut self, loading: impl IntoProp<bool, T>) -> Self {
-        self.loading = loading.into_prop();
         self
     }
 
@@ -140,12 +125,7 @@ impl Button {
         self
     }
 
-    pub fn ripple(mut self) -> Self {
-        self.ripple = true;
-        self
-    }
-
-    pub fn selected<T>(mut self, selected: impl IntoProp<bool, T>) -> Self {
+    pub fn selected<U>(mut self, selected: impl IntoProp<bool, U>) -> Self {
         self.selected = selected.into_prop();
         self
     }
@@ -161,11 +141,50 @@ impl Button {
     }
 }
 
-chrome!(Button);
+chrome!(impl[T] ButtonControl<T>);
+
+#[derive(Default)]
+pub struct ButtonContent {
+    label: Prop<String>,
+    icon: Option<IconName>,
+    tooltip: Option<String>,
+    loading: Prop<bool>,
+    ripple: bool,
+}
+
+#[component]
+pub fn button<T>(label: impl IntoProp<String, T>) -> Button {
+    ButtonControl::new(ButtonContent {
+        label: label.into_prop(),
+        ..Default::default()
+    })
+}
+
+impl Button {
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.content.icon = Some(icon);
+        self
+    }
+
+    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.content.tooltip = Some(tooltip.into());
+        self
+    }
+
+    pub fn loading<T>(mut self, loading: impl IntoProp<bool, T>) -> Self {
+        self.content.loading = loading.into_prop();
+        self
+    }
+
+    pub fn ripple(mut self) -> Self {
+        self.content.ripple = true;
+        self
+    }
+}
 
 impl View for Button {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (variant, theme) = (self.variant, Theme::current());
+        let (variant, theme) = (self.variant.unwrap_or_default(), Theme::current());
         let look = move |interaction, selected| {
             Theme::control_style(variant, ControlState::new(interaction).selected(selected))
         };
@@ -176,16 +195,16 @@ impl View for Button {
             ButtonVariant::Destructive => theme.get().destructive.with_alpha(OUTLINE_ALPHA),
             ButtonVariant::Primary | ButtonVariant::Ghost => Color::TRANSPARENT,
         };
-        let (size, presentation) = (self.size, presentation());
+        let (size, input) = (self.size, input());
         let metrics = move || {
-            size.unwrap_or_else(|| ControlSize::of(presentation.get()))
+            size.unwrap_or_else(|| ControlSize::of(input.get()))
                 .metrics()
         };
         let (height, padding) = (move || metrics().0, move || metrics().1);
         let disabled = Rc::new(self.disabled);
-        let loading = Rc::new(self.loading);
+        let loading = Rc::new(self.content.loading);
         let selected = Rc::new(self.selected);
-        let (hovered, pressed) = (signal(false), signal(false));
+        let pointer = Pointer::new();
         let busy = {
             let loading = loading.clone();
             move || loading.get()
@@ -203,10 +222,10 @@ impl View for Button {
                 </div>
             </show>
         };
-        let icon = self.icon.map(|icon| {
+        let icon = self.content.icon.map(|icon| {
             let selected = selected.clone();
             Icon::new(icon, move || {
-                let interaction = if hovered.get() {
+                let interaction = if pointer.hovered.get() {
                     InteractionState::Hovered
                 } else {
                     InteractionState::Rest
@@ -218,14 +237,11 @@ impl View for Button {
             <div relative flex items_center justify_center flex_none rounded=tokens::Radius::Control
                  border=1.0 border_color=edge h=height px=padding
                  font_weight=500.0 bg={fill(InteractionState::Rest, false)}
-                 text_color={ink(InteractionState::Rest, false)}
-                 on_hover={move |inside| hovered.set(inside)}
-                 on_press={move |down| pressed.set(down)}
-                 scale={move || if pressed.get() { tokens::PRESS_SCALE } else { 1.0 }}>
+                 text_color={ink(InteractionState::Rest, false)}>
                 <div flex items_center gap=Space::X2 opacity={move || if busy() { 0.0 } else { 1.0 }}
                      transition=Pace::Move>
                     {icon}
-                    <text label no_wrap>{self.label}</text>
+                    <text label no_wrap>{self.content.label}</text>
                 </div>
                 {spinner}
             </div>
@@ -245,14 +261,15 @@ impl View for Button {
             let selected = selected.clone();
             move || selected.get()
         });
-        let root = fade_when_disabled(focus_ring(root), &disabled)
-            .enabled(move || !disabled.get() && !loading.get())
-            .transition(Pace::Press);
-        let root = match self.confirm {
-            Some(hold) => confirming(root, hold, self.on_click, self.focus),
-            None => activate(root, self.on_click, self.focus),
-        };
-        let root = if self.ripple {
+        let root = pointer.button(
+            root,
+            disabled,
+            move || loading.get(),
+            self.confirm,
+            self.on_click,
+            self.focus,
+        );
+        let root = if self.content.ripple {
             let ripple_id = self.test_id.part("ripple");
             rippling(root, ripple_id, move || {
                 let ink = look(InteractionState::Rest, false).foreground;
@@ -263,7 +280,7 @@ impl View for Button {
         };
         self.style
             .apply(root.when_some(self.test_id, Div::test_id))
-            .hint(self.tooltip)
+            .hint(self.content.tooltip)
             .build(cx);
     }
 }
@@ -320,139 +337,70 @@ fn rippling(root: Div, test_id: Option<String>, ink: impl Fn() -> Color + 'stati
     if MotionScale::current() == MotionScale::None {
         return root;
     }
-    let (spot, clock) = (signal(None::<(u64, Point)>), motion(0.0));
-    let wave = view! {
-        <each items={move || spot.get().into_iter().collect::<Vec<_>>()} key={|(press, _)| *press}
-             let:spot>
-            {
-                let (_, center) = spot.get_untracked();
-                effects::overlay(tokens::Radius::Control)
-                    .when_some(test_id.clone(), Div::test_id)
-                    .effect(Ripple { center, ink: ink() })
-            }
-        </each>
-    };
+    let spot = transient(Hold::seconds(RIPPLE_SECONDS));
+    let wave = spot.each(move |center| {
+        effects::overlay(tokens::Radius::Control)
+            .when_some(test_id.clone(), Div::test_id)
+            .effect(Ripple { center, ink: ink() })
+    });
     root.on_pointer_down(move |event| {
-        if event.button != PointerButton::Primary {
-            return;
+        if event.button == PointerButton::Primary {
+            spot.flash(event.local());
         }
-        let press = spot.with_untracked(|spot| spot.map_or(0, |(press, _)| press + 1));
-        spot.set(Some((press, event.local())));
-        clock.set(0.0);
-        let spent = clock.animate_to(1.0, Hold::seconds(RIPPLE_SECONDS));
-        spawn(async move {
-            if spent.await {
-                spot.set(None);
-            }
-        });
     })
     .child(wave)
 }
 
 const RIPPLE_ALPHA: f32 = 0.24;
 
-pub struct IconButton {
+pub struct IconContent {
     icon: IconName,
     label: String,
-    size: Option<ControlSize>,
     icon_size: Option<f32>,
     color: Option<Prop<Fill>>,
-    variant: Option<ButtonVariant>,
     shortcut: Option<Chord>,
-    disabled: Prop<bool>,
-    selected: Prop<bool>,
-    confirm: Option<Hold>,
-    focus: FocusPolicy,
-    on_click: Callback,
-    test_id: Option<String>,
-    style: StyleDelta,
 }
 
 #[component]
 pub fn icon_button(icon: IconName, #[prop(into)] label: String) -> IconButton {
-    IconButton {
+    ButtonControl::new(IconContent {
         icon,
         label,
-        size: None,
         icon_size: None,
         color: None,
-        variant: None,
         shortcut: None,
-        disabled: Prop::Static(false),
-        selected: Prop::Static(false),
-        confirm: None,
-        focus: FocusPolicy::Tab,
-        on_click: Callback::default(),
-        test_id: None,
-        style: StyleDelta::default(),
-    }
+    })
 }
 
 impl IconButton {
-    pub fn confirm(mut self, hold: Hold) -> Self {
-        self.confirm = Some(hold);
-        self
-    }
-
     pub fn icon_size(mut self, size: f32) -> Self {
-        self.icon_size = Some(size);
+        self.content.icon_size = Some(size);
         self
     }
 
     pub fn color<T>(mut self, color: impl IntoProp<Fill, T>) -> Self {
-        self.color = Some(color.into_prop());
-        self
-    }
-
-    pub fn variant(mut self, variant: ButtonVariant) -> Self {
-        self.variant = Some(variant);
+        self.content.color = Some(color.into_prop());
         self
     }
 
     #[track_caller]
     pub fn shortcut(mut self, chord: impl IntoChord) -> Self {
-        self.shortcut = Some(chord.into_chord());
-        self
-    }
-
-    pub fn disabled<T>(mut self, disabled: impl IntoProp<bool, T>) -> Self {
-        self.disabled = disabled.into_prop();
-        self
-    }
-
-    pub fn selected<T>(mut self, selected: impl IntoProp<bool, T>) -> Self {
-        self.selected = selected.into_prop();
-        self
-    }
-
-    pub fn focus_policy(mut self, focus: FocusPolicy) -> Self {
-        self.focus = focus;
-        self
-    }
-
-    pub fn on_click(mut self, on_click: impl Into<Callback>) -> Self {
-        self.on_click = on_click.into();
-        self
-    }
-
-    pub fn control_size(mut self, size: ControlSize) -> Self {
-        self.size = Some(size);
+        self.content.shortcut = Some(chord.into_chord());
         self
     }
 }
-
-chrome!(IconButton);
 
 impl View for IconButton {
     fn build(self, cx: &mut BuildCx<'_>) {
         let disabled = Rc::new(self.disabled);
         let selected = Rc::new(self.selected);
-        let (hovered, pressed) = (signal(false), signal(false));
+        let pointer = Pointer::new();
         let variant = self.variant;
         let foreground = {
-            let (disabled, selected, color) = (disabled.clone(), selected.clone(), self.color);
+            let (disabled, selected, color) =
+                (disabled.clone(), selected.clone(), self.content.color);
             move || {
-                let lit = selected.get() || (!disabled.get() && hovered.get());
+                let lit = selected.get() || (!disabled.get() && pointer.hovered.get());
                 match (&color, variant) {
                     (Some(color), _) => color.get(),
                     (None, Some(variant)) => {
@@ -469,24 +417,18 @@ impl View for IconButton {
             }
         };
         let control = self.size.unwrap_or_else(|| {
-            if presentation().get_untracked().is_touch() {
+            if is_touch() {
                 ControlSize::Large
             } else {
                 ControlSize::Small
             }
         });
         let (side, _) = control.metrics();
-        let glyph = match control {
-            ControlSize::Large => tokens::ICON_SIZE_LARGE,
-            ControlSize::Small | ControlSize::Medium => tokens::ICON_SIZE,
-        };
+        let glyph = control.glyph();
         let root = view! {
             <div flex flex_none items_center justify_center size=side
-                 rounded=tokens::Radius::Control border=1.0 border_color=Color::TRANSPARENT
-                 on_hover={move |inside| hovered.set(inside)}
-                 on_press={move |down| pressed.set(down)}
-                 scale={move || if pressed.get() { tokens::PRESS_SCALE } else { 1.0 }}>
-                {Icon::new(self.icon, foreground).size(self.icon_size.unwrap_or(glyph))}
+                 rounded=tokens::Radius::Control border=1.0 border_color=Color::TRANSPARENT>
+                {Icon::new(self.content.icon, foreground).size(self.content.icon_size.unwrap_or(glyph))}
             </div>
         };
         let root = match variant {
@@ -501,19 +443,20 @@ impl View for IconButton {
                 .disabled(|style| style.bg(Color::TRANSPARENT)),
         }
         .is_selected(move || selected.get());
-        let root = fade_when_disabled(focus_ring(root), &disabled)
-            .enabled(move || !disabled.get())
-            .transition(Pace::Press);
-        let root = match self.confirm {
-            Some(hold) => confirming(root, hold, self.on_click, self.focus),
-            None => activate(root, self.on_click, self.focus),
-        };
+        let root = pointer.button(
+            root,
+            disabled,
+            || false,
+            self.confirm,
+            self.on_click,
+            self.focus,
+        );
         self.style
             .apply(root.when_some(self.test_id, Div::test_id))
             .role(access::Role::Button)
-            .access_label(self.label.clone())
-            .tooltip(self.label)
-            .when_some(self.shortcut, Tooltip::shortcut)
+            .access_label(self.content.label.clone())
+            .tooltip(self.content.label)
+            .when_some(self.content.shortcut, Tooltip::shortcut)
             .build(cx);
     }
 }
@@ -1403,7 +1346,7 @@ impl View for ListRow {
                 self.on_click,
                 FocusPolicy::Tab,
             )
-        } else if presentation().get_untracked().is_touch() {
+        } else if is_touch() {
             swiped(
                 root.children(trailing.map(resting)),
                 self.actions,
@@ -1697,7 +1640,7 @@ impl Modal {
 
 impl View for Modal {
     fn build(self, cx: &mut BuildCx<'_>) {
-        if presentation().get_untracked().is_handheld() {
+        if Container::overlay_host().is_compact().get_untracked() {
             let parts = Cell::new(Some((self.title, self.hint, self.children)));
             let presenter = Presenter {
                 detents: vec![Detent::Large],
@@ -1776,7 +1719,52 @@ pub fn notification(#[prop(into)] message: String, tone: NoticeTone, title: Opti
     }
 }
 
-fn variant_fill(
+#[derive(Clone, Copy)]
+pub(crate) struct Pointer {
+    pub(crate) hovered: Signal<bool>,
+    pub(crate) pressed: Signal<bool>,
+}
+
+impl Pointer {
+    pub(crate) fn new() -> Self {
+        Pointer {
+            hovered: signal(false),
+            pressed: signal(false),
+        }
+    }
+
+    pub(crate) fn track(self, root: Div) -> Div {
+        root.on_hover(move |inside| self.hovered.set(inside))
+            .on_press(move |down| self.pressed.set(down))
+    }
+
+    fn button(
+        self,
+        root: Div,
+        disabled: Rc<Prop<bool>>,
+        busy: impl Fn() -> bool + 'static,
+        confirm: Option<Hold>,
+        action: Callback,
+        focus: FocusPolicy,
+    ) -> Div {
+        let root = self.track(root).scale(move || {
+            if self.pressed.get() {
+                tokens::PRESS_SCALE
+            } else {
+                1.0
+            }
+        });
+        let root = fade_when_disabled(focus_ring(root), &disabled)
+            .enabled(move || !disabled.get() && !busy())
+            .transition(Pace::Press);
+        match confirm {
+            Some(hold) => confirming(root, hold, action, focus),
+            None => activate(root, action, focus),
+        }
+    }
+}
+
+pub(crate) fn variant_fill(
     variant: ButtonVariant,
     interaction: InteractionState,
     selected: bool,
