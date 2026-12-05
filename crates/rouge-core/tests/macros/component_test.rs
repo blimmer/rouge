@@ -15,7 +15,7 @@ fn attributes_matching_parameters_become_arguments_in_declaration_order() -> Tes
         }
     });
     assert_eq!(row_widths(&mut ui), [30.0]);
-    let second = ui.bounds_of("second").ok_or("second bar")?;
+    let second = ui.rect_of("second")?;
     assert_eq!((second.origin.x, second.size.width), (35.0, 20.0));
     Ok(())
 }
@@ -35,7 +35,7 @@ fn a_bare_attribute_naming_a_parameter_is_shorthand_for_a_variable() {
 
 #[rouge_core::test]
 fn view_children_are_passed_as_one_argument() -> TestResult {
-    let ui = TestUi::new(|| {
+    let mut ui = TestUi::new(|| {
         view! {
             <div flex size_full items_start>
                 <labeled name="pair">
@@ -45,7 +45,7 @@ fn view_children_are_passed_as_one_argument() -> TestResult {
             </div>
         }
     });
-    let pair = ui.bounds_of("pair").ok_or("labeled container")?;
+    let pair = ui.rect_of("pair")?;
     assert_eq!(pair.size.width, 30.0, "both children land inside");
     Ok(())
 }
@@ -72,10 +72,10 @@ fn value_children_pass_a_single_child_as_is() -> TestResult {
             </div>
         }
     });
-    let before = ui.bounds_of("caption").ok_or("caption")?.size.width;
+    let before = ui.rect_of("caption")?.size.width;
     name.set("a much longer");
     ui.update();
-    let after = ui.bounds_of("caption").ok_or("caption")?.size.width;
+    let after = ui.rect_of("caption")?.size.width;
     assert!(after > before);
     Ok(())
 }

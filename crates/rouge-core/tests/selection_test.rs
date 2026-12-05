@@ -24,11 +24,8 @@ fn a_selection_is_painted_behind_the_selected_text() -> TestResult {
         .ui
         .drag(scene.start_of("beta")?, scene.end_of("beta")?);
     let after = scene.ui.render()?;
-    let changed = (area.origin.y as u32..area.max().y as u32)
-        .flat_map(|y| (area.origin.x as u32..area.max().x as u32).map(move |x| (x, y)))
-        .filter(|(x, y)| before.pixel(*x, *y) != after.pixel(*x, *y))
-        .count();
-    assert!(changed > 0, "the selected word is highlighted");
+    let changed = before.crop(area).diff(&after.crop(area), 0);
+    assert!(!changed.is_empty(), "the selected word is highlighted");
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-use rouge_core::testing::{TestResult, TestUiBuilder, assert_near};
+use rouge_core::testing::{TestResult, TestUi, TestUiBuilder, assert_near};
 use rouge_core::{Apply, Color, Styled, Typography, div, text};
 use rouge_reactive::{Signal, expect_context, provide_context, signal};
 use std::cell::Cell;
@@ -35,13 +35,10 @@ fn typography_presets_set_size_weight_and_line_height_together() -> TestResult {
         line_height: 2.0,
         weight: 400.0,
     };
-    let (ui, ()) = TestUiBuilder::default().build_with(|| {
-        (
-            div().child(div().test_id("label").child(text("Hi").typography(preset))),
-            (),
-        )
+    let mut ui = TestUi::new(move || {
+        div().child(div().test_id("label").child(text("Hi").typography(preset)))
     });
-    assert_eq!(ui.bounds_of("label").ok_or("label")?.size.height, 40.0);
+    assert_eq!(ui.rect_of("label")?.size.height, 40.0);
     Ok(())
 }
 

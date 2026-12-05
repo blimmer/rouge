@@ -109,7 +109,7 @@ fn long_text_is_cut_to_keep_one_short_line_per_node() {
 }
 
 fn list(rows: usize) -> TestUi {
-    TestUiBuilder::default().size(200.0, 100.0).build(move || {
+    TestUi::new(move || {
         let items = signal((0..rows).collect::<Vec<_>>());
         let row = |index: ReadSignal<usize>| {
             let index = index.get_untracked();

@@ -624,13 +624,6 @@ fn text_placed_by_its_width_is_placed_again_for_each_width() {
     }
 }
 
-fn truncated() -> TextStyle {
-    TextStyle {
-        wrap: TextWrap::Truncate,
-        ..style(16.0)
-    }
-}
-
 #[test]
 fn a_text_system_without_system_fonts_draws_only_the_fonts_it_was_given() {
     let mut text = TextSystem::with_system_fonts(false);
@@ -772,6 +765,13 @@ fn inked(layout: &TextLayout) -> usize {
 fn family(name: &'static str) -> TextStyle {
     TextStyle {
         family: name.into(),
+        ..style(16.0)
+    }
+}
+
+fn truncated() -> TextStyle {
+    TextStyle {
+        wrap: TextWrap::Truncate,
         ..style(16.0)
     }
 }

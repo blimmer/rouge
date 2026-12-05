@@ -32,10 +32,10 @@ fn string_children_become_text_and_holes_track_signals() -> TestResult {
         5,
         "root, container, wrapper and two text leaves"
     );
-    let before = ui.bounds_of("counted").ok_or("counted text")?.size.width;
+    let before = ui.rect_of("counted")?.size.width;
     count.set(1_000_000);
     ui.update();
-    let after = ui.bounds_of("counted").ok_or("counted text")?.size.width;
+    let after = ui.rect_of("counted")?.size.width;
     assert!(after > before, "the hole re-renders: {before} -> {after}");
     assert_eq!(ui.stats().elements, 5, "the leaf is patched, not rebuilt");
     Ok(())

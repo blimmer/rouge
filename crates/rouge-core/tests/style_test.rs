@@ -35,10 +35,7 @@ fn ten_props_changed_in_one_batch_resolve_the_element_once() -> TestResult {
     ui.advance(0.0);
     let work = ui.stats() - before;
     assert_eq!((work.patches, work.style_resolutions), (10, 1));
-    assert_eq!(
-        ui.bounds_of("box").ok_or("box")?.size,
-        Size::new(120.0, 48.0)
-    );
+    assert_eq!(ui.rect_of("box")?.size, Size::new(120.0, 48.0));
     Ok(())
 }
 
@@ -231,8 +228,8 @@ fn inherited_color_changes_only_repaint_inheriting_layers() -> TestResult {
     assert_eq!(after.paints, before.paints + 1);
     assert_eq!(after.layer_paints, before.layer_paints + 1);
     let image = ui.render()?;
-    assert!((0..42).any(|y| (0..100).any(|x| image.pixel(x, y) == GREEN)));
-    assert!((42..84).any(|y| (0..100).any(|x| image.pixel(x, y) == BLUE)));
+    assert!(image.any(Rect::new(0.0, 0.0, 100.0, 42.0), |pixel| pixel == GREEN));
+    assert!(image.any(Rect::new(0.0, 42.0, 100.0, 42.0), |pixel| pixel == BLUE));
     Ok(())
 }
 
@@ -264,7 +261,7 @@ fn unstyled_leaves_fall_back_to_the_reactive_theme() -> TestResult {
     ui.advance(0.0);
     assert_eq!(ui.stats().layouts, before.layouts);
     let image = ui.render()?;
-    assert!((0..20).any(|y| (0..70).any(|x| image.pixel(x, y) == RED)));
+    assert!(image.any(Rect::new(0.0, 0.0, 70.0, 20.0), |pixel| pixel == RED));
     Ok(())
 }
 
@@ -333,7 +330,7 @@ fn scoped_theme_defaults_and_hover_declarations_cascade_without_masking_override
         (view, (outer, inner))
     });
     for id in ["outer", "inner", "override"] {
-        assert_eq!(ui.bounds_of(id).ok_or("missing text")?.size.height, 14.0);
+        assert_eq!(ui.rect_of(id)?.size.height, 14.0);
     }
     outer.set(Palette {
         text: Color::GREEN,
@@ -346,7 +343,7 @@ fn scoped_theme_defaults_and_hover_declarations_cascade_without_masking_override
     ui.advance(0.0);
     ui.hover_on("parent")?;
     for id in ["outer", "inner"] {
-        let bounds = ui.bounds_of(id).ok_or("text")?;
+        let bounds = ui.rect_of(id)?;
         assert_eq!(bounds.size.height, 20.0);
         let image = ui.render()?;
         assert!(
@@ -354,14 +351,11 @@ fn scoped_theme_defaults_and_hover_declarations_cascade_without_masking_override
                 .any(|y| (0..100).any(|x| image.pixel(x, y) == BLUE))
         );
     }
-    assert_eq!(
-        ui.bounds_of("override").ok_or("override")?.size.height,
-        14.0
-    );
+    assert_eq!(ui.rect_of("override")?.size.height, 14.0);
     ui.pointer_left();
     ui.advance(0.0);
-    assert_eq!(ui.bounds_of("outer").ok_or("outer")?.size.height, 14.0);
-    assert_eq!(ui.bounds_of("inner").ok_or("inner")?.size.height, 14.0);
+    assert_eq!(ui.rect_of("outer")?.size.height, 14.0);
+    assert_eq!(ui.rect_of("inner")?.size.height, 14.0);
     Ok(())
 }
 

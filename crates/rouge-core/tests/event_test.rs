@@ -63,7 +63,7 @@ fn typed_whitespace_control_characters_become_named_keys() {
 
 #[rouge_core::test]
 fn dropped_files_reach_the_element_under_the_pointer_or_else_the_focus_path() {
-    let (mut ui, dropped) = TestUiBuilder::default().size(200.0, 100.0).build_with(|| {
+    let (mut ui, dropped) = TestUiBuilder::default().build_with(|| {
         let dropped = signal(Vec::new());
         let target = div()
             .size(100.0)

@@ -1,5 +1,5 @@
 use rouge_core::Corners;
-use rouge_core::testing::{TestResult, TestUiBuilder, assert_near};
+use rouge_core::testing::{TestResult, TestUi, TestUiBuilder, assert_near};
 use rouge_core::{
     Appearance, AppearanceMode, Color, Fill, Palette, Role, Styled, Theme, appearance,
     appearance_mode, div, text,
@@ -67,7 +67,7 @@ fn a_shared_ui_palette_resolves_component_styles_with_its_alpha() {
 
 #[rouge_core::test]
 fn a_theme_switch_runs_no_effects_and_repaints_roles_hover_and_inherited_text() -> TestResult {
-    let (mut ui, theme) = TestUiBuilder::default().size(200.0, 100.0).build_with(|| {
+    let (mut ui, theme) = TestUiBuilder::default().build_with(|| {
         let theme = Theme::current();
         let cell = |index: usize| {
             div()
@@ -109,7 +109,7 @@ fn a_theme_switch_runs_no_effects_and_repaints_roles_hover_and_inherited_text() 
 
 #[rouge_core::test]
 fn a_layered_element_takes_its_role_background_from_the_theme_it_was_built_under() -> TestResult {
-    let mut ui = TestUiBuilder::default().size(200.0, 100.0).build(|| {
+    let mut ui = TestUi::new(|| {
         Theme::provide(UiPalette::dark());
         div()
             .size_full()
