@@ -1,7 +1,7 @@
-use crate::common::{counter, field, lifting, press, settle};
+use crate::common::{counter, empty_field, lifting, settle};
 use rouge_core::access::Role;
 use rouge_core::inspect::{Actor, Journal, immediate, perform};
-use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
+use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{Key, KeyEvent, Point, Styled, div, scroll, text};
 
 #[rouge_core::test]
@@ -19,7 +19,7 @@ fn each_step_done_by_hand_lifts_back_to_that_step() -> TestResult {
             ],
         ),
         (
-            field,
+            empty_field,
             &["click field", "type \"hi x\"", "press Enter Shift-Tab"],
         ),
         (list, &["scroll list 0 -40"]),
@@ -42,7 +42,7 @@ fn each_step_done_by_hand_lifts_back_to_that_step() -> TestResult {
 fn a_click_beside_a_named_element_replays_where_it_landed() -> TestResult {
     let mut ui = lifting(counter());
     let add = ui.center_of("add")?;
-    press(&mut ui, Point::new(add.x - 40.0, add.y + 3.0));
+    ui.click(Point::new(add.x - 40.0, add.y + 3.0));
     assert_eq!(lifted(&mut ui), ["click add"]);
     assert_eq!(ui.text_of("count").as_deref(), Some("Count: 1"));
     Ok(())
@@ -50,9 +50,9 @@ fn a_click_beside_a_named_element_replays_where_it_landed() -> TestResult {
 
 #[rouge_core::test]
 fn typing_gathers_until_it_pauses_and_backspace_takes_back_a_letter() -> TestResult {
-    let mut ui = lifting(field());
+    let mut ui = lifting(empty_field());
     let field = ui.center_of("field")?;
-    press(&mut ui, field);
+    ui.click(field);
     lifted(&mut ui);
     for key in ["h", "i", "p"] {
         ui.key_down(KeyEvent::typed(key));
@@ -100,7 +100,7 @@ fn input_made_while_lifting_is_off_is_not_lifted() -> TestResult {
     let mut ui = lifting(counter());
     ui.lift_input(false);
     let add = ui.center_of("add")?;
-    press(&mut ui, add);
+    ui.click(add);
     assert_eq!(lifted(&mut ui), [] as [&str; 0]);
     Ok(())
 }
@@ -108,21 +108,21 @@ fn input_made_while_lifting_is_off_is_not_lifted() -> TestResult {
 type Case = (fn() -> TestUi, &'static [&'static str]);
 
 fn list() -> TestUi {
-    TestUiBuilder::default().size(200.0, 100.0).build(|| {
+    TestUi::new(|| {
         let rows = (0..20).map(|row| text(format!("Row {row}")).h(20.0));
         scroll().size_full().test_id("list").children(rows)
     })
 }
 
 fn rows() -> TestUi {
-    TestUiBuilder::default().size(200.0, 100.0).build(|| {
+    TestUi::new(|| {
         let rows = (0..20).map(|row| text(format!("Row {row}")).h(20.0).test_id("row"));
         scroll().size_full().test_id("list").children(rows)
     })
 }
 
 fn buttons() -> TestUi {
-    TestUiBuilder::default().size(200.0, 100.0).build(|| {
+    TestUi::new(|| {
         let save = div()
             .role(Role::Button)
             .h(30.0)

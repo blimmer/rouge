@@ -1,14 +1,14 @@
 #![allow(dead_code)]
 
 use rouge_core::access::Role;
-use rouge_core::testing::{LINEAR, TestUi, TestUiBuilder};
+use rouge_core::testing::{LINEAR, TestUi, Work, WorkError};
 use rouge_core::{
     Animation, Color, Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Frame,
     LayerId, LayerProp, Layers, Message, MotionId, Nested, Point, Pose, Quad, Rect, ShaderEffect,
     Size, SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig, WindowId,
 };
-use rouge_core::{PointerButton, Styled, div, editable, show, text};
-use rouge_reactive::signal;
+use rouge_core::{FrameStats, ImeEvent, Styled, div, editable, show, text};
+use rouge_reactive::{Signal, signal};
 use rouge_render::headless::{Image, headless_gpu};
 use rouge_render::testing::RecordingPresenter;
 use rouge_render::{
@@ -368,6 +368,10 @@ impl Stage {
             .image(WINDOW)
             .ok_or("the stage window is closed")??)
     }
+
+    pub(crate) fn pixel(&self, x: u32, y: u32) -> Result<[u8; 4], Box<dyn Error>> {
+        Ok(self.image()?.pixel(x, y))
+    }
 }
 
 pub(crate) fn settled(animation: &mut Animation) -> Option<bool> {
@@ -377,9 +381,9 @@ pub(crate) fn settled(animation: &mut Animation) -> Option<bool> {
     }
 }
 
-pub(crate) fn field() -> TestUi {
+pub(crate) fn empty_field() -> TestUi {
     let value = signal(String::new());
-    TestUiBuilder::default().size(200.0, 100.0).build(move || {
+    TestUi::new(move || {
         let field = editable(value).w_full().h(20.0).test_id("field");
         div().size_full().child(field)
     })
@@ -391,18 +395,12 @@ pub(crate) fn lifting(mut ui: TestUi) -> TestUi {
     ui
 }
 
-pub(crate) fn press(ui: &mut TestUi, at: Point) {
-    ui.pointer_moved(at);
-    ui.pointer_down(PointerButton::Primary);
-    ui.pointer_up(PointerButton::Primary);
-}
-
 pub(crate) fn settle(ui: &mut TestUi, flush: bool) -> bool {
     ui.journaled(|journal, ui| journal.settle(ui, flush)) == Some(true)
 }
 
 pub(crate) fn counter() -> TestUi {
-    TestUiBuilder::default().size(200.0, 100.0).build(|| {
+    TestUi::new(|| {
         let count = signal(0);
         let add = div()
             .role(Role::Button)
@@ -437,4 +435,30 @@ pub(crate) fn row_widths(ui: &mut TestUi) -> Vec<f32> {
         x = b.origin.x + b.size.width + 0.5;
     }
     widths
+}
+
+pub(crate) fn only_composited(frame: FrameStats) -> Result<(), WorkError> {
+    let work = Work {
+        frame,
+        ..Work::default()
+    };
+    work.at_most(&[("layouts", 0), ("paints", 0), ("layer_paints", 0)])
+}
+
+pub(crate) fn preedit(text: &str, cursor: Option<(usize, usize)>) -> ImeEvent {
+    ImeEvent::Preedit {
+        text: text.to_owned(),
+        cursor,
+    }
+}
+
+pub(crate) fn focused(text: &str) -> (Signal<String>, TestUi) {
+    let value = signal(text.to_owned());
+    let mut ui = field(value);
+    ui.click(Point::new(20.0, 15.0));
+    (value, ui)
+}
+
+pub(crate) fn field(value: Signal<String>) -> TestUi {
+    TestUi::new(move || div().size_full().p(10.0).child(editable(value).w_full()))
 }

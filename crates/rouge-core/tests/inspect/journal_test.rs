@@ -1,4 +1,4 @@
-use crate::common::{counter, field, lifting, press, settle};
+use crate::common::{counter, empty_field, lifting, settle};
 use rouge_core::inspect::{Actor, Journal};
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{Point, PointerButton, Styled, Ui, div, text};
@@ -49,12 +49,12 @@ fn a_change_nobody_made_becomes_an_app_turn_unless_input_is_still_being_lifted()
 
 #[rouge_core::test]
 fn focus_that_a_press_moves_lands_on_that_press() -> TestResult {
-    let mut ui = lifting(field());
+    let mut ui = lifting(empty_field());
     settle(&mut ui, false);
     click(&mut ui, "field")?;
     settle(&mut ui, true);
     ui.advance(1.0);
-    press(&mut ui, Point::new(100.0, 80.0));
+    ui.click(Point::new(100.0, 80.0));
     ui.advance(0.0);
     settle(&mut ui, true);
     let turns = shown(&ui);
@@ -106,7 +106,7 @@ fn an_agent_turn_opened_during_a_press_keeps_the_journal_in_order() -> TestResul
 #[rouge_core::test]
 fn an_element_that_only_moves_makes_no_app_turn_and_a_small_move_no_change() {
     let top = signal(0.0);
-    let mut ui = TestUiBuilder::default().size(200.0, 100.0).build(move || {
+    let mut ui = TestUi::new(move || {
         let marker = text("Here").h(20.0).mt(move || top.get()).test_id("marker");
         div().size_full().child(marker)
     });
@@ -154,7 +154,7 @@ fn the_journal_keeps_its_newest_turns_and_numbers_never_restart() {
 }
 
 fn labelled() -> (TestUi, Signal<String>) {
-    let (ui, label) = TestUiBuilder::default().size(200.0, 100.0).build_with(|| {
+    let (ui, label) = TestUiBuilder::default().build_with(|| {
         let label = signal("Saving".to_owned());
         let status = text(move || label.get()).h(20.0).test_id("status");
         (div().size_full().child(status), label)
@@ -169,7 +169,7 @@ fn shown(ui: &TestUi) -> Vec<String> {
 
 fn click(ui: &mut TestUi, name: &str) -> TestResult {
     let at = ui.center_of(name)?;
-    press(ui, at);
+    ui.click(at);
     ui.advance(0.0);
     Ok(())
 }
