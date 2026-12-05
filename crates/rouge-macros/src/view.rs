@@ -22,7 +22,7 @@ pub(crate) fn element(input: TokenStream) -> syn::Result<TokenStream> {
     Expander { root: call.root }.element(&call.component, &call.element)
 }
 
-fn root() -> syn::Result<TokenStream> {
+pub(crate) fn root() -> syn::Result<TokenStream> {
     for (package, path) in [("rouge-core", None), ("rouge", Some(quote!(::core)))] {
         let name = match crate_name(package) {
             Ok(FoundCrate::Itself) => package.replace('-', "_"),
@@ -34,7 +34,7 @@ fn root() -> syn::Result<TokenStream> {
     }
     Err(syn::Error::new(
         Span::call_site(),
-        "`view!` needs `rouge` or `rouge-core` as a dependency",
+        "Rouge's macros need `rouge` or `rouge-core` as a dependency",
     ))
 }
 
