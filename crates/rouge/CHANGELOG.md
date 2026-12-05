@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0](https://github.com/jcarver989/rouge/compare/rouge-v0.11.2...rouge-v0.12.0) - 2026-12-05
+
+### Added
+
+- *(stories)* Preview widgets in framed containers
+- *(web)* Track browser safe areas, keyboard insets, and input kind
+- *(widgets)* [**breaking**] Adapt controls and split panes to their container
+- *(core)* [**breaking**] Make responsive layout and overlays container-aware
+
+### Other
+
+- *(rouge)* Adopt the reactive runtime test attribute
+- *(examples)* Simplify diff syntax tokenization
+
 ## [0.11.2](https://github.com/jcarver989/rouge/compare/rouge-v0.11.1...rouge-v0.11.2) - 2026-12-05
 
 ### Added

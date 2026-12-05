@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.14.0...rouge-core-v0.15.0) - 2026-12-05
+
+### Added
+
+- *(core)* [**breaking**] Make responsive layout and overlays container-aware
+
+### Other
+
+- *(rouge)* Adopt the reactive runtime test attribute
+- *(core)* Use the reactive runtime test attribute
+- *(core)* Share the field and document editing builder
+
 ## [0.14.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.13.0...rouge-core-v0.14.0) - 2026-12-05
 
 ### Added

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2](https://github.com/jcarver989/rouge/compare/rouge-render-v0.11.1...rouge-render-v0.11.2) - 2026-12-05
+
+### Other
+
+- *(rouge)* Adopt the reactive runtime test attribute
+- *(render)* Share retained-frame checks and track live textures
+
 ## [0.11.1](https://github.com/jcarver989/rouge/compare/rouge-render-v0.11.0...rouge-render-v0.11.1) - 2026-12-05
 
 ### Other

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.3](https://github.com/jcarver989/rouge/compare/rouge-reactive-v0.10.2...rouge-reactive-v0.10.3) - 2026-12-05
+
+### Other
+
+- *(rouge)* Adopt the reactive runtime test attribute
+
 ## [0.10.2](https://github.com/jcarver989/rouge/compare/rouge-reactive-v0.10.1...rouge-reactive-v0.10.2) - 2026-12-04
 
 ### Added

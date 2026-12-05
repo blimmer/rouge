@@ -1,7 +1,7 @@
 [package]
 name = "rouge-stories"
 description = "A component workbench for Rouge apps: browse stories in a window, and screenshot and check them headless"
-version = "0.1.2"
+version = "0.1.3"
 edition.workspace = true
 autotests = false
 license.workspace = true
@@ -14,7 +14,7 @@ categories = ["gui", "development-tools::testing"]
 workspace = true
 
 [dependencies]
-rouge = { path = "../rouge", version = "0.11.2", default-features = false, features = ["persist"] }
+rouge = { path = "../rouge", version = "0.12.0", default-features = false, features = ["persist"] }
 serde.workspace = true
 thiserror.workspace = true
 

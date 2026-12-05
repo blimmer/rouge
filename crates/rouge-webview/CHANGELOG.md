@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.4](https://github.com/jcarver989/rouge/compare/rouge-webview-v0.10.3...rouge-webview-v0.10.4) - 2026-12-05
+
+### Other
+
+- *(rouge)* Adopt the reactive runtime test attribute
+
 ## [0.10.3](https://github.com/jcarver989/rouge/compare/rouge-webview-v0.10.2...rouge-webview-v0.10.3) - 2026-12-05
 
 ### Other

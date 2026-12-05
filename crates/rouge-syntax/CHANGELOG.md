@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.6](https://github.com/jcarver989/rouge/compare/rouge-syntax-v0.9.5...rouge-syntax-v0.9.6) - 2026-12-05
+
+### Other
+
+- *(syntax)* Share incremental work budgets across fixtures
+
 ## [0.9.5](https://github.com/jcarver989/rouge/compare/rouge-syntax-v0.9.4...rouge-syntax-v0.9.5) - 2026-12-05
 
 ### Other

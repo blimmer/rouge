@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/jcarver989/rouge/compare/rouge-stories-v0.1.2...rouge-stories-v0.1.3) - 2026-12-05
+
+### Added
+
+- *(stories)* Preview widgets in framed containers
+
+### Other
+
+- *(rouge)* Adopt the reactive runtime test attribute
+
 ## [0.1.2](https://github.com/jcarver989/rouge/compare/rouge-stories-v0.1.1...rouge-stories-v0.1.2) - 2026-12-05
 
 ### Other
