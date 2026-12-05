@@ -52,6 +52,24 @@ impl SyntaxFixture {
         self.stream.edit(edits)
     }
 
+    #[track_caller]
+    pub(crate) fn assert_linear_work(&self) -> usize {
+        let work = self.stream.work_stats();
+        let budget = 4 * self.stream.source().len() + 64 * 1024;
+        for count in [
+            work.parser_input_bytes,
+            work.queried_bytes,
+            work.projected_bytes,
+        ] {
+            assert!(
+                count <= budget,
+                "{}: {work:?}, budget {budget}",
+                self.language
+            );
+        }
+        budget
+    }
+
     pub(crate) fn assert_equivalent(&self) {
         let source = self.stream.source();
         let complete = analyze(self.language.as_str(), source).highlights;

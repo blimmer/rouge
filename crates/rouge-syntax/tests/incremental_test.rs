@@ -16,11 +16,8 @@ fn growing_code_and_plain_text_have_linear_work() -> TestResult {
         for _ in 0..96 {
             fixture.append(&chunk)?;
         }
-        let budget = 4 * fixture.stream.source().len() + 64 * 1024;
+        fixture.assert_linear_work();
         let work = fixture.stream.work_stats();
-        assert!(work.parser_input_bytes <= budget, "{language}: {work:?}");
-        assert!(work.queried_bytes <= budget, "{language}: {work:?}");
-        assert!(work.projected_bytes <= budget, "{language}: {work:?}");
         assert_eq!(work.full_parses, usize::from(language == "rust"));
         assert_eq!(
             work.incremental_parses,
@@ -32,60 +29,34 @@ fn growing_code_and_plain_text_have_linear_work() -> TestResult {
 }
 
 #[test]
-fn aether_code_fixture_meets_the_parser_and_query_budget() -> TestResult {
+fn aether_code_fixtures_meet_the_parser_and_query_budget() -> TestResult {
     let mut source = String::new();
-    let mut line = 0;
-    while source.len() < 24 * 1024 {
+    for line in 0.. {
         writeln!(
             source,
             "let value_{line} = state.reconcile(incoming[{line}]).expect(\"delta accepted\");"
         )?;
-        line += 1;
+        if source.len() >= 24 * 1024 {
+            break;
+        }
     }
-    let mut fixture = SyntaxBuilder::default().build();
-    for chunk in source.as_bytes().chunks(256) {
-        fixture.append(str::from_utf8(chunk)?)?;
+    for open_function in [false, true] {
+        let mut fixture = SyntaxBuilder::default().build();
+        if open_function {
+            fixture.append("fn main() {\n")?;
+        }
+        for chunk in source.as_bytes().chunks(256) {
+            fixture.append(str::from_utf8(chunk)?)?;
+        }
+        let budget = fixture.assert_linear_work();
+        fixture.assert_equivalent();
+        if open_function {
+            let work = fixture.stream.work_stats();
+            assert!(work.compared_nodes <= budget, "{work:?}, budget {budget}");
+            fixture.append("}\n")?;
+            fixture.assert_equivalent();
+        }
     }
-    let work = fixture.stream.work_stats();
-    let budget = 4 * source.len() + 64 * 1024;
-    assert!(
-        work.parser_input_bytes <= budget,
-        "{work:?}, budget {budget}"
-    );
-    assert!(work.queried_bytes <= budget, "{work:?}, budget {budget}");
-    assert!(work.projected_bytes <= budget, "{work:?}, budget {budget}");
-    fixture.assert_equivalent();
-    Ok(())
-}
-
-#[test]
-fn aether_open_function_fixture_meets_the_parser_and_query_budget() -> TestResult {
-    let mut fixture = SyntaxBuilder::default().build();
-    fixture.append("fn main() {\n")?;
-    let mut source = String::new();
-    let mut line = 0;
-    while source.len() < 24 * 1024 {
-        writeln!(
-            source,
-            "let value_{line} = state.reconcile(incoming[{line}]).expect(\"delta accepted\");"
-        )?;
-        line += 1;
-    }
-    for chunk in source.as_bytes().chunks(256) {
-        fixture.append(str::from_utf8(chunk)?)?;
-    }
-    let work = fixture.stream.work_stats();
-    let budget = 4 * fixture.stream.source().len() + 64 * 1024;
-    assert!(
-        work.parser_input_bytes <= budget,
-        "{work:?}, budget {budget}"
-    );
-    assert!(work.queried_bytes <= budget, "{work:?}, budget {budget}");
-    assert!(work.projected_bytes <= budget, "{work:?}, budget {budget}");
-    assert!(work.compared_nodes <= budget, "{work:?}, budget {budget}");
-    fixture.assert_equivalent();
-    fixture.append("}\n")?;
-    fixture.assert_equivalent();
     Ok(())
 }
 
