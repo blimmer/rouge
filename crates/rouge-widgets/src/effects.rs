@@ -37,8 +37,26 @@ impl ShaderEffect for Shimmer {
     }
 }
 
+pub(crate) struct Sheen {
+    pub(crate) light: Color,
+    pub(crate) shade: Color,
+}
+
+impl ShaderEffect for Sheen {
+    const WGSL: &'static str = include_str!("shaders/sheen.wgsl");
+    const INPUTS: Inputs = Inputs::CONTENT;
+
+    fn uniforms(&self, uniforms: &mut [f32; 16]) {
+        uniforms[0..4].copy_from_slice(&self.light.premultiplied());
+        uniforms[4..8].copy_from_slice(&self.shade.premultiplied());
+    }
+}
+
 pub fn bundled_effects(warmup: Warmup) -> Warmup {
-    warmup.effect::<Ripple>().effect::<Shimmer>()
+    warmup
+        .effect::<Ripple>()
+        .effect::<Shimmer>()
+        .effect::<Sheen>()
 }
 
 pub(crate) fn shimmering(block: Div) -> Div {

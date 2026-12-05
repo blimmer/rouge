@@ -1,16 +1,16 @@
 use rouge_core::access::Role as AccessRole;
 use rouge_core::testing::{TestResult, counter};
 use rouge_core::view;
-use rouge_core::{Styled, div};
+use rouge_core::{Point, Styled, View, div};
 use rouge_markdown::{MentionSyntax, RichText};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_widgets::testing::component_test;
+use rouge_widgets::tokens::MotionScale;
 use rouge_widgets::{ComposerDraft, ComposerMessage, Material, PickerItem, Trigger, composer};
 use std::ops::Range;
 
-#[test]
+#[rouge_core::test]
 fn a_composer_sends_on_enter_or_its_button_and_turns_into_stop_while_busy() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (draft, busy, sent) = (
         ComposerDraft::new(RichText::new()),
         signal(false),
@@ -63,9 +63,8 @@ fn a_composer_sends_on_enter_or_its_button_and_turns_into_stop_while_busy() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn typing_a_trigger_opens_matching_completions_that_arrows_and_enter_choose_from() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (draft, sent) = (
         ComposerDraft::new(RichText::new()),
         signal(Vec::<String>::new()),
@@ -150,9 +149,8 @@ fn typing_a_trigger_opens_matching_completions_that_arrows_and_enter_choose_from
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_formatting_toolbar_opens_on_demand_and_formats_the_selection() -> TestResult {
-    let _entered = Runtime::new().enter();
     let draft = ComposerDraft::new(RichText::new());
     let mut ui = component_test().size(480.0, 200.0).build(move || {
         view! {
@@ -189,9 +187,8 @@ fn the_formatting_toolbar_opens_on_demand_and_formats_the_selection() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn typed_markdown_and_shortcuts_become_formatting_that_sends_as_markdown() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (draft, sent) = (
         ComposerDraft::new(RichText::new()),
         signal(Vec::<String>::new()),
@@ -229,9 +226,8 @@ fn typed_markdown_and_shortcuts_become_formatting_that_sends_as_markdown() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_chosen_mention_is_one_styled_token_that_sends_as_the_hosts_syntax() -> TestResult {
-    let _entered = Runtime::new().enter();
     let rich = RichText::new().mentions(Tokens);
     let (draft, sent) = (ComposerDraft::new(rich), signal(Vec::<String>::new()));
     let mut ui = component_test().size(480.0, 400.0).build(move || {
@@ -268,9 +264,8 @@ fn a_chosen_mention_is_one_styled_token_that_sends_as_the_hosts_syntax() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_draft_loads_from_markdown_and_links_wrap_the_selection() -> TestResult {
-    let _entered = Runtime::new().enter();
     let draft = ComposerDraft::from_markdown(RichText::new(), "- first\n- second")?;
     let mut ui = component_test().size(480.0, 240.0).build(move || {
         view! {
@@ -294,10 +289,9 @@ fn a_draft_loads_from_markdown_and_links_wrap_the_selection() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_docked_composer_keeps_its_extras_in_the_bar_and_a_read_only_one_explains_itself() -> TestResult
 {
-    let _entered = Runtime::new().enter();
     let draft = ComposerDraft::new(RichText::new());
     let mut ui = component_test().size(400.0, 300.0).build(move || {
         view! {
@@ -337,6 +331,131 @@ fn a_docked_composer_keeps_its_extras_in_the_bar_and_a_read_only_one_explains_it
     Ok(())
 }
 
+#[rouge_core::test]
+fn a_sent_draft_lifts_off_the_field_and_then_is_gone() -> TestResult {
+    let draft = ComposerDraft::new(RichText::new());
+    let mut ui = component_test()
+        .size(400.0, 200.0)
+        .build(move || bare_composer(draft));
+    ui.click_on("composer-input")?;
+    ui.type_text("lifting off");
+    ui.press("enter");
+    assert_eq!(draft.markdown(), "", "the draft clears at once");
+    assert!(
+        ui.text_bounds("lifting off").is_some(),
+        "the sent text lifts off the field"
+    );
+    ui.run(0.5);
+    assert!(
+        ui.text_bounds("lifting off").is_none(),
+        "and is gone once it has risen"
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn without_motion_a_sent_draft_leaves_at_once() -> TestResult {
+    let draft = ComposerDraft::new(RichText::new());
+    let mut ui = component_test().size(400.0, 200.0).build(move || {
+        MotionScale::None.provide();
+        bare_composer(draft)
+    });
+    ui.click_on("composer-input")?;
+    ui.type_text("lifting off");
+    ui.press("enter");
+    assert!(ui.text_bounds("lifting off").is_none());
+    Ok(())
+}
+
+#[rouge_core::test]
+fn the_send_button_is_a_ghost_until_there_is_something_to_send_and_stays_lit_while_it_sends()
+-> TestResult {
+    let draft = ComposerDraft::new(RichText::new());
+    let mut ui = component_test()
+        .size(400.0, 200.0)
+        .build(move || bare_composer(draft));
+    ui.run(0.5);
+    let send = ui
+        .outline()
+        .find("composer-send")
+        .cloned()
+        .ok_or("a send button")?;
+    assert!(send.disabled, "an empty draft has nothing to send");
+    assert_eq!(send.label.as_deref(), Some("Send"));
+    let rim = Point::new(
+        send.bounds.center().x + send.bounds.size.width * 0.36,
+        send.bounds.center().y,
+    );
+    let ghost = ui.pixel(rim.x as u32, rim.y as u32)?;
+
+    ui.click_on("composer-input")?;
+    ui.type_text("hello");
+    ui.run(0.5);
+    let ready = ui
+        .outline()
+        .find("composer-send")
+        .cloned()
+        .ok_or("a send button")?;
+    assert!(!ready.disabled);
+    let lit = ui.pixel(rim.x as u32, rim.y as u32)?;
+    assert_ne!(lit, ghost, "a draft fills the button");
+
+    ui.press("enter");
+    ui.advance(0.1);
+    assert_eq!(draft.markdown(), "");
+    assert_ne!(
+        ui.pixel(rim.x as u32, rim.y as u32)?,
+        ghost,
+        "it stays lit as the message leaves"
+    );
+    ui.run(1.0);
+    assert_eq!(
+        ui.pixel(rim.x as u32, rim.y as u32)?,
+        ghost,
+        "and settles back to a ghost"
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_busy_composer_without_a_stop_handler_shows_a_stop_button_it_cannot_press() -> TestResult {
+    let (draft, busy) = (ComposerDraft::new(RichText::new()), signal(false));
+    let mut ui = component_test().size(400.0, 200.0).build(move || {
+        view! {
+            <div p=10.0 pt=60.0>
+                <composer draft=draft test_id="composer" busy=busy w=360.0/>
+            </div>
+        }
+    });
+    busy.set(true);
+    ui.run(0.5);
+    let stop = ui
+        .outline()
+        .find("composer-stop")
+        .cloned()
+        .ok_or("a stop button")?;
+    assert!(stop.disabled);
+    assert_eq!(stop.label.as_deref(), Some("Stop"));
+    ui.hover_on("composer-stop")?;
+    assert!(
+        ui.wait_until(|ui| ui.text_bounds("Stop").is_some()),
+        "its tooltip names what it does"
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_draft_takes_a_whole_document_from_another() -> TestResult {
+    let source = ComposerDraft::from_markdown(RichText::new(), "- one\n- **two**")?;
+    let copy = ComposerDraft::new(RichText::new());
+    let document = source
+        .editor()
+        .with_untracked(|model| model.document().clone());
+    copy.set_document(&document)?;
+    assert_eq!(copy.markdown(), source.markdown());
+    Ok(())
+}
+
 fn recorder(sent: Signal<Vec<String>>) -> impl Fn(ComposerMessage) + 'static {
     move |said: ComposerMessage| sent.update(|sent| sent.push(said.markdown()))
 }
@@ -353,5 +472,13 @@ impl MentionSyntax for Tokens {
         let start = text.find("<@")?;
         let end = start + text[start..].find('>')? + 1;
         Some((start..end, text[start + 2..end - 1].to_owned()))
+    }
+}
+
+fn bare_composer(draft: ComposerDraft) -> impl View {
+    view! {
+        <div p=10.0 pt=60.0>
+            <composer draft=draft test_id="composer" placeholder="Message" w=360.0/>
+        </div>
     }
 }

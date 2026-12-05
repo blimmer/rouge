@@ -1,30 +1,33 @@
 use crate::completion::{Token, Trigger};
-use crate::components::{ControlSize, IconButton, icon_button};
+use crate::components::{ControlSize, IconButton, Pointer, activate, icon_button, variant_fill};
+use crate::effects::{self, Sheen};
 use crate::fonts::FontRole;
 use crate::icon::{Icon, IconName};
 use crate::material::{Material, MaterialExt};
 use crate::picker::{SearchPicker, SearchPickerEvent, SearchPickerHandle, search_picker};
-use crate::popover::POPPED;
+use crate::popover::{Hint, POPPED};
 use crate::progress::separator;
 use crate::tokens::{
-    COMPLETION_WIDTH, COMPOSER_MIN_HEIGHT, HAIRLINE, ICON_SIZE, Pace, ROW_HEIGHT, Radius, Space,
-    TINT_ALPHA,
+    COMPLETION_WIDTH, COMPOSER_MIN_HEIGHT, HAIRLINE, Hold, ICON_SIZE, MotionScale, Pace,
+    ROW_HEIGHT, Radius, Space, TINT_ALPHA,
 };
+use crate::transient::{Transient, transient};
 use crate::typography::UiStyles;
-use crate::util::{TestId, chrome, entry, is_touch};
+use crate::util::{TestId, by_touch, chrome, entry, is_touch};
 use rouge_core::editor::{
     ATOM_STR, AtomSpec, Attrs, BlockId, Document, EditError, Editor, Fragment, HistoryMode, KindId,
     Mark, MarkId, MarkSpec, ReplicaId, Selection, Transaction, ViewId,
 };
 use rouge_core::{
-    AnyView, Apply, BackgroundShape, BuildCx, Cursor, DelegateStyle, Div, Editable,
-    EditableDocument, FocusHandle, FocusPolicy, IntoProp, Key, KeyEvent, Modifiers, Prop, Role,
-    SpanStyle, StyleDelta, Styled, Theme, Underline, View, component, div, dynamic, editable,
-    editable_document, focus_handle, pct, scroll, show, text, view,
+    AnyView, Apply, BackgroundShape, BuildCx, Color, Cursor, DelegateStyle, Div, Ease, Editable,
+    EditableDocument, Fill, FocusHandle, FocusPolicy, IntoProp, Key, KeyEvent, Keyframes,
+    Modifiers, Motion, Pose, Prop, Role, SpanStyle, StyleDelta, Styled, Theme, Tween, Underline,
+    View, access, component, div, dynamic, editable, editable_document, focus_handle, motion, pct,
+    scroll, show, switch, text, view,
 };
 use rouge_markdown::RichText;
-use rouge_reactive::{Callback, Memo, Signal, Stored, batch, effect, memo, signal, stored};
-use rouge_theme::ButtonVariant;
+use rouge_reactive::{Callback, Memo, Signal, Stored, batch, effect, memo, signal, spawn, stored};
+use rouge_theme::{ButtonVariant, ControlState, InteractionState};
 use std::rc::Rc;
 
 #[derive(Clone, Copy)]
@@ -79,6 +82,11 @@ impl ComposerDraft {
 
     pub fn set_markdown(&self, markdown: &str) -> Result<(), EditError> {
         let fragment = self.rich.with(|rich| rich.fragment(markdown));
+        self.reset(&fragment)
+    }
+
+    pub fn set_document(&self, document: &Document) -> Result<(), EditError> {
+        let fragment = document.slice(0..document.text().len_bytes())?;
         self.reset(&fragment)
     }
 
@@ -395,6 +403,7 @@ impl View for Composer {
         let attached = memo(move || self.attached.get());
         let blank = memo(move || draft.editor.with(|model| blank(model.document())));
         let empty = memo(move || blank.get() && !attached.get());
+        let launch = Launch::new(draft.rich());
         let send = move || {
             if busy.get_untracked() || empty.get_untracked() {
                 return;
@@ -404,6 +413,7 @@ impl View for Composer {
                 .with_untracked(|model| model.document().clone());
             let rich = draft.rich();
             let document = trimmed(doc, rich.code_block);
+            launch.fire(&document);
             draft.clear();
             on_send.call(ComposerMessage { document, rich });
         };
@@ -420,13 +430,13 @@ impl View for Composer {
             tool => draft.apply(tool),
         };
         let menu = Menu::new(draft, Rc::from(self.triggers));
-        let single = memo(move || {
-            draft
-                .editor
-                .with(|model| model.document().block_count() == 1)
+        let hinted = memo(move || {
+            !launch.lifting.is_shown()
+                && draft
+                    .editor
+                    .with(|model| model.document().block_count() == 1)
         });
-        let hint = self.placeholder.clone();
-        let field = editable_document((draft.editor, draft.view))
+        let field = draft_field(draft, self.placeholder.clone(), hinted)
             .track_focus(focus)
             .submit_on_enter(!touch)
             .on_submit(move |_| {
@@ -454,17 +464,10 @@ impl View for Composer {
                     event.stop_propagation();
                 }
             })
-            .mark_style(mark_style())
-            .atom_style(mention_style(draft))
-            .flex()
-            .col()
-            .w_full()
-            .min_w(0.0)
             .when_some(self.placeholder, EditableDocument::access_label)
-            .when_some(id.part("input"), EditableDocument::test_id)
-            .blocks(move |block| line(draft, block, hint.clone(), single));
+            .when_some(id.part("input"), EditableDocument::test_id);
         let field = scroll().w_full().max_h(FIELD_MAX_HEIGHT).child(field);
-        let action = send_button(busy, empty, on_stop, id.clone(), send);
+        let action = send_button(busy, empty, on_stop, launch, id.clone(), send);
         let formatting = signal(false);
         let tools = self.toolbar.then(|| {
             let id = id.part("tool");
@@ -505,7 +508,10 @@ impl View for Composer {
                 {chips}
                 {tools}
                 {link_row}
-                <div px=Space::X1 pt=Space::X1 min_w=0.0>{field}</div>
+                <div relative px=Space::X1 pt=Space::X1 min_w=0.0>
+                    {field}
+                    {launch.ghost()}
+                </div>
                 {bar}
             </div>
         };
@@ -546,7 +552,18 @@ fn shape_of(rich: &RichText, doc: &Document, id: BlockId) -> Shape {
     }
 }
 
-fn line(draft: ComposerDraft, id: BlockId, hint: Option<String>, single: Memo<bool>) -> impl View {
+fn draft_field(draft: ComposerDraft, hint: Option<String>, hinted: Memo<bool>) -> EditableDocument {
+    editable_document((draft.editor, draft.view))
+        .mark_style(mark_style())
+        .atom_style(mention_style(draft))
+        .flex()
+        .col()
+        .w_full()
+        .min_w(0.0)
+        .blocks(move |block| line(draft, block, hint.clone(), hinted))
+}
+
+fn line(draft: ComposerDraft, id: BlockId, hint: Option<String>, hinted: Memo<bool>) -> impl View {
     let shape = memo(move || {
         let doc = draft.editor.with(|model| model.document().clone());
         draft.rich.with(|rich| shape_of(rich, &doc, id))
@@ -556,7 +573,7 @@ fn line(draft: ComposerDraft, id: BlockId, hint: Option<String>, single: Memo<bo
             hint.clone(),
             |field, hint| {
                 let shown = move || {
-                    if single.get() {
+                    if hinted.get() {
                         hint.clone()
                     } else {
                         String::new()
@@ -639,35 +656,218 @@ fn send_button(
     busy: Memo<bool>,
     empty: Memo<bool>,
     on_stop: Callback,
+    launch: Launch,
     id: Option<String>,
     send: impl Fn() + Copy + 'static,
 ) -> impl View {
-    let size = if is_touch() {
-        ControlSize::Large
-    } else {
-        ControlSize::Medium
-    };
-    let can_stop = on_stop.is_set();
-    dynamic(move || {
-        let button = if busy.get() {
-            icon_button(IconName::SquareStop, "Stop".to_owned())
-                .variant(ButtonVariant::Secondary)
-                .disabled(!can_stop)
-                .on_click(on_stop)
-                .when_some(id.part("stop"), IconButton::test_id)
+    let action = memo(move || {
+        if busy.get() {
+            Action::STOP
         } else {
-            icon_button(IconName::ArrowUp, "Send".to_owned())
-                .variant(ButtonVariant::Primary)
-                .disabled(move || empty.get())
-                .on_click(send)
-                .when_some(id.part("send"), IconButton::test_id)
-        };
-        button
-            .control_size(size)
-            .focus_policy(FocusPolicy::None)
-            .rounded(Radius::Inner)
-    })
+            Action::SEND
+        }
+    });
+    let enabled = memo(move || {
+        if busy.get() {
+            on_stop.is_set()
+        } else {
+            !empty.get()
+        }
+    });
+    let pointer = Pointer::new();
+    let face = memo(move || {
+        let filled = busy.get() || enabled.get() || launch.settling.is_shown();
+        let pressed = enabled.get() && pointer.pressed.get();
+        let highlighted = pressed || (enabled.get() && pointer.hovered.get());
+        Face {
+            opacity: if filled { 1.0 } else { 0.0 },
+            highlighted,
+            scale: if !filled {
+                GHOST_SCALE
+            } else if pressed {
+                PRESSED_SCALE
+            } else if highlighted {
+                HOVER_SCALE
+            } else {
+                1.0
+            },
+        }
+    });
+    let act = move || {
+        if busy.get_untracked() {
+            on_stop.call();
+        } else {
+            send();
+        }
+    };
+    let control = by_touch(ControlSize::Large, ControlSize::Medium);
+    let (side, _) = control.metrics();
+    let root = view! {
+        <div relative flex_none size=side scale={move || face.get().scale} transition=Pace::Pop>
+            <div absolute inset=0.0 pass_through scale=launch.pop>
+                {disc(action, face, side, control.glyph())}
+                {sheen(face)}
+            </div>
+        </div>
+    };
+    let root = pointer
+        .track(root)
+        .enabled(move || enabled.get())
+        .role(access::Role::Button)
+        .access_label(move || action.get().label.to_owned())
+        .when_some(id, |root, id| {
+            root.test_id(move || format!("{id}-{}", action.get().part))
+        });
+    activate(root, act.into(), FocusPolicy::None).tooltip(move || action.get().label.to_owned())
 }
+
+#[derive(Clone, Copy, PartialEq)]
+struct Action {
+    label: &'static str,
+    part: &'static str,
+    icon: IconName,
+}
+
+impl Action {
+    const SEND: Self = Self {
+        label: "Send",
+        part: "send",
+        icon: IconName::ArrowUp,
+    };
+    const STOP: Self = Self {
+        label: "Stop",
+        part: "stop",
+        icon: IconName::SquareStop,
+    };
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Face {
+    opacity: f32,
+    highlighted: bool,
+    scale: f32,
+}
+
+fn disc(action: Memo<Action>, face: Memo<Face>, side: f32, glyph_size: f32) -> impl View {
+    let rest = variant_fill(ButtonVariant::Primary, InteractionState::Rest, false);
+    let hover = variant_fill(ButtonVariant::Primary, InteractionState::Hovered, false);
+    let fill = move || {
+        let face = face.get();
+        let color = if face.highlighted { hover() } else { rest() };
+        color.with_alpha(color.a * face.opacity)
+    };
+    let glyphs = switch(
+        move || action.get(),
+        move |action| glyph(action, face, glyph_size),
+    )
+    .enter(
+        Pose::new().translate_y(side * GLYPH_RISE).opacity(0.0),
+        Pace::Enter,
+    )
+    .exit(
+        Pose::new().translate_y(-side * GLYPH_LEAVE).opacity(0.0),
+        Pace::Exit,
+    );
+    view! {
+        <div absolute inset=0.0 rounded=Radius::Full overflow_hidden pass_through bg=fill
+             transition=Pace::Press>
+            {glyphs}
+        </div>
+    }
+}
+
+fn glyph(action: Action, face: Memo<Face>, size: f32) -> impl View {
+    let ink = Theme::control_style(ButtonVariant::Primary, ControlState::default()).foreground;
+    view! {
+        <div absolute inset=0.0 flex items_center justify_center pass_through>
+            {Icon::new(action.icon, Fill::Role(Role::TextMuted)).size(size)}
+            <div absolute inset=0.0 flex items_center justify_center pass_through
+                 opacity={move || face.get().opacity} transition=Pace::Press>
+                {Icon::new(action.icon, ink).size(size)}
+            </div>
+        </div>
+    }
+}
+
+fn sheen(face: Memo<Face>) -> Div {
+    effects::overlay(Radius::Full)
+        .effect(Sheen {
+            light: Color::WHITE.with_alpha(SHEEN_LIGHT),
+            shade: Color::BLACK.with_alpha(SHEEN_SHADE),
+        })
+        .opacity(move || face.get().opacity)
+        .transition(Pace::Press)
+}
+
+#[derive(Clone, Copy)]
+struct Launch {
+    ghost: ComposerDraft,
+    lifting: Transient<()>,
+    settling: Transient<()>,
+    pop: Motion,
+    animated: bool,
+}
+
+impl Launch {
+    fn new(rich: RichText) -> Self {
+        Launch {
+            ghost: ComposerDraft::new(rich),
+            lifting: transient(Hold::seconds(LIFT_SECONDS)),
+            settling: transient(Hold::seconds(SETTLE_SECONDS)),
+            pop: motion(1.0),
+            animated: MotionScale::current() == MotionScale::Full,
+        }
+    }
+
+    fn fire(self, document: &Document) {
+        if !self.animated {
+            return;
+        }
+        if self.ghost.set_document(document).is_ok() {
+            self.lifting.flash(());
+        }
+        self.settling.flash(());
+        let (pop, dip) = (
+            self.pop,
+            self.pop.animate_to(POP_DIP, Tween::ms(POP_DIP_MS)),
+        );
+        spawn(async move {
+            if dip.await {
+                pop.animate_to(1.0, Pace::Pop);
+            }
+        });
+    }
+
+    fn ghost(self) -> impl View {
+        let ghost = self.ghost;
+        self.lifting.each(move |()| {
+            let text = draft_field(ghost, None, memo(|| false));
+            let rise = Keyframes::new()
+                .at(0.0, |pose| pose.translate_y(0.0).opacity(1.0))
+                .at(1.0, |pose| pose.translate_y(-LIFT_RISE).opacity(0.0))
+                .duration(LIFT_SECONDS)
+                .ease(LIFT_EASE);
+            view! {
+                <div absolute top=Space::X1 left=Space::X1 right=Space::X1 pass_through>{text}</div>
+            }
+            .animate(rise)
+        })
+    }
+}
+
+const GHOST_SCALE: f32 = 0.86;
+const HOVER_SCALE: f32 = 1.06;
+const PRESSED_SCALE: f32 = 0.9;
+const GLYPH_RISE: f32 = 0.6;
+const GLYPH_LEAVE: f32 = 0.9;
+const SHEEN_LIGHT: f32 = 0.12;
+const SHEEN_SHADE: f32 = 0.07;
+const SETTLE_SECONDS: f32 = 0.35;
+const POP_DIP: f32 = 0.93;
+const POP_DIP_MS: f32 = 70.0;
+const LIFT_SECONDS: f32 = 0.26;
+const LIFT_EASE: Ease = Ease::cubic_bezier(0.3, 0.2, 0.5, 1.0);
+const LIFT_RISE: f32 = 14.0;
 
 #[derive(Clone, Copy)]
 struct Menu {
