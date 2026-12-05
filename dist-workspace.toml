@@ -10,3 +10,4 @@ installers = ["shell"]
 install-path = "CARGO_HOME"
 install-updater = false
 tag-namespace = "rouge-cli"
+precise-builds = true

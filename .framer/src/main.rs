@@ -56,7 +56,11 @@ fn main() -> ExitCode {
                             .set("semver_check", true)
                             .setup(install_system_libraries()),
                     )
-                    .dist(Dist::new().set("tag-namespace", "rouge-cli")),
+                    .dist(
+                        Dist::new()
+                            .set("tag-namespace", "rouge-cli")
+                            .set("precise-builds", true),
+                    ),
             )
             .without_conventions(),
     );
