@@ -5,10 +5,10 @@ use rouge_core::testing::{
 };
 use rouge_core::view;
 use rouge_core::{
-    Color, Div, DragAxis, DragEvent, DragPhase, Edges, Key, KeyEvent, Keyframes, Menu, MenuItem,
-    Modifiers, Point, PointerButton, Rect, ScrollState, Scrollable, Size, Styled, TouchPhase, Ui,
-    UiPalette, View, canvas, div, dynamic, keyboard_inset, modifiers, pct, safe_area, scroll, show,
-    text, window_scope, window_size, zoom,
+    Color, DragEvent, DragPhase, Edges, Key, KeyEvent, Keyframes, Menu, MenuItem, Modifiers, Point,
+    PointerButton, Rect, ScrollState, Scrollable, Size, Styled, TouchPhase, Ui, UiPalette, View,
+    canvas, div, dynamic, keyboard_inset, modifiers, pct, safe_area, scroll, show, text,
+    window_scope, window_size, zoom,
 };
 use rouge_reactive::{
     Signal, effect, provide_context, resource, signal, spawn, spawn_blocking, use_context,
@@ -50,9 +50,18 @@ fn a_hovered_view_replaced_while_patches_apply_gets_no_events_after_it_is_dispos
 }
 
 #[rouge_core::test]
-fn paint_only_change_does_not_relayout() -> TestResult {
+fn color_changes_only_repaint_and_content_changes_relayout_once() -> TestResult {
     let color = signal(Color::RED);
-    let mut ui = TestUi::new(|| div().size_full().bg(color));
+    let label = signal(String::from("short"));
+    let mut ui = TestUi::new(|| {
+        div()
+            .flex()
+            .size_full()
+            .items_start()
+            .bg(color)
+            .child(text(label).test_id("label"))
+            .child(div().test_id("next").size(10.0))
+    });
     assert_eq!(ui.passes(), (1, 1));
     assert_eq!(ui.next_frame(), Wake::Idle);
     assert!(!ui.update(), "nothing changed, nothing to do");
@@ -60,26 +69,24 @@ fn paint_only_change_does_not_relayout() -> TestResult {
     color.set(Color::BLUE);
     assert_eq!(ui.next_frame(), Wake::Now);
     assert!(ui.update());
-    assert_eq!(ui.passes(), (1, 2));
-    assert_eq!(ui.pixel(50, 50)?, BLUE);
-    Ok(())
-}
+    assert_eq!(ui.passes(), (1, 2), "color is paint-only");
+    assert_eq!(ui.pixel(150, 90)?, BLUE);
 
-#[rouge_core::test]
-fn layout_change_relayouts_and_moves_siblings() -> TestResult {
-    let width = signal(50.0f32);
-    let mut ui = TestUi::new(|| {
-        div()
-            .flex()
-            .size_full()
-            .child(div().w(width).h(10.0))
-            .child(div().w(10.0).h(10.0))
-    });
-    assert_eq!(ui.bounds(55.0, 5.0)?.origin.x, 50.0);
-    width.set(120.0);
+    let short = ui.rect_of("label")?.size.width;
+    label.set("a considerably longer label".into());
     assert!(ui.update());
     assert_eq!(ui.stats().layouts, 2);
-    assert_eq!(ui.bounds(125.0, 5.0)?, Rect::new(120.0, 0.0, 10.0, 10.0));
+    let long = ui.rect_of("label")?;
+    assert!(long.size.width > short * 2.0);
+    assert_eq!(ui.rect_of("next")?.origin.x, long.max().x, "siblings move");
+
+    label.set("a considerably longer label".into());
+    ui.flush();
+    assert_eq!(
+        ui.next_frame(),
+        Wake::Idle,
+        "identical content changes nothing"
+    );
     Ok(())
 }
 
@@ -401,42 +408,6 @@ fn scrolling_content_under_a_still_pointer_updates_hover() -> TestResult {
     );
     assert_eq!(ui.stats().layouts, 1, "scrolling a layer never relayouts");
     Ok(())
-}
-
-#[rouge_core::test]
-fn an_axis_locked_drag_leaves_the_other_axis_to_a_touch_pan() {
-    let (mut ui, state, dragged) = swipe_row_in_a_scroller(DragAxis::Horizontal);
-    ui.swipe(Point::new(50.0, 80.0), Point::new(50.0, 30.0));
-    assert_eq!(dragged.get_untracked(), 0.0, "a vertical pan is not a drag");
-    assert!(state.get_untracked().offset.y > 0.0, "it scrolls the list");
-    ui.run(5.0);
-    let rested = state.get_untracked().offset.y;
-    ui.swipe(Point::new(80.0, 50.0), Point::new(30.0, 50.0));
-    assert_eq!(dragged.get_untracked(), -50.0, "a sideways swipe drags");
-    assert_eq!(
-        state.get_untracked().offset.y,
-        rested,
-        "and scrolls nothing"
-    );
-}
-
-#[rouge_core::test]
-fn an_axis_locked_drag_yields_to_a_scroller_that_can_still_move() {
-    let (mut ui, state, dragged) = swipe_row_in_a_scroller(DragAxis::Vertical);
-    ui.swipe(Point::new(50.0, 80.0), Point::new(50.0, 30.0));
-    assert_eq!(dragged.get_untracked(), 0.0);
-    assert!(
-        state.get_untracked().offset.y > 0.0,
-        "the list scrolls first"
-    );
-    state.update(|state| state.scroll_to(Point::ZERO));
-    ui.run(5.0);
-    ui.swipe(Point::new(50.0, 30.0), Point::new(50.0, 80.0));
-    assert_eq!(
-        (dragged.get_untracked(), state.get_untracked().offset.y),
-        (50.0, 0.0),
-        "at its top edge the list cannot move down, so the drag takes the pull"
-    );
 }
 
 #[rouge_core::test]
@@ -909,31 +880,6 @@ fn a_tap_clicks_shows_its_press_and_leaves_no_hover_behind() -> TestResult {
 }
 
 #[rouge_core::test]
-fn a_touch_pan_scrolls_without_clicking_and_flings_on_release() {
-    let (mut ui, state, clicks) = touch_scroller();
-    ui.touch(TouchPhase::Start, Point::new(50.0, 80.0));
-    for y in [70.0, 50.0, 30.0] {
-        ui.advance(0.01);
-        ui.touch(TouchPhase::Move, Point::new(50.0, y));
-    }
-    ui.advance(0.0);
-    assert_eq!(
-        state.get_untracked().offset.y,
-        50.0,
-        "content follows the finger"
-    );
-    ui.touch(TouchPhase::End, Point::new(50.0, 30.0));
-    ui.run(0.1);
-    assert!(
-        state.get_untracked().offset.y > 50.0,
-        "keeps moving after the finger lifts"
-    );
-    ui.run(5.0);
-    assert_eq!(clicks.get(), 0, "a pan is not a tap");
-    assert_eq!(ui.next_frame(), Wake::Idle);
-}
-
-#[rouge_core::test]
 fn a_touch_cancel_ends_the_press_without_a_click() {
     let (mut ui, clicks) = clicker();
     ui.touch(TouchPhase::Start, Point::new(20.0, 20.0));
@@ -1127,21 +1073,6 @@ fn a_canvas_resized_by_measurement_feedback_draws_at_its_settled_size_in_the_sam
     assert_eq!(ui.stats().relayouts, 1);
 }
 
-fn clicker() -> (TestUi, Signal<u32>) {
-    let clicks = signal(0u32);
-    let ui = TestUi::new(|| {
-        let target = div()
-            .w(100.0)
-            .h(50.0)
-            .bg(Color::RED)
-            .hover(|s| s.bg(Color::GREEN))
-            .active(|s| s.bg(Color::BLUE))
-            .on_click(move |_| clicks.update(|c| *c += 1));
-        div().size_full().bg(Color::WHITE).child(target)
-    });
-    (ui, clicks)
-}
-
 #[derive(Clone, Copy)]
 struct Refresh;
 
@@ -1188,7 +1119,7 @@ fn a_size_observer_sees_the_new_size_in_the_same_frame_with_one_relayout() -> Te
     ui.advance(0.0);
     let work = ui.stats() - before;
     assert_eq!(measured.get_untracked().width, 80.0);
-    assert_eq!(ui.bounds_of("follower").ok_or("follower")?.size.width, 40.0);
+    assert_eq!(ui.rect_of("follower")?.size.width, 40.0);
     assert_eq!(
         (work.layouts, work.relayouts),
         (2, 1),
@@ -1271,22 +1202,6 @@ fn a_size_observer_does_not_follow_a_moving_parent() {
     );
 }
 
-fn slide() -> Keyframes {
-    Keyframes::new()
-        .at(0.0, |pose| pose.translate_x(0.0))
-        .at(1.0, |pose| pose.translate_x(40.0))
-        .repeat()
-}
-
-fn footer() -> impl View {
-    div()
-        .size_full()
-        .flex()
-        .col()
-        .child(div().flex_1().bg(Color::BLUE))
-        .child(div().h(10.0).bg(Color::RED))
-}
-
 #[rouge_core::test]
 fn named_bounds_lists_every_element_with_a_test_id_in_tree_order() -> TestResult {
     let ui = TestUi::new(|| {
@@ -1302,44 +1217,6 @@ fn named_bounds_lists_every_element_with_a_test_id_in_tree_order() -> TestResult
     assert_eq!(names, ["outer", "inner"]);
     assert_eq!(bounds[1].1.size, Size::new(12.0, 12.0));
     Ok(())
-}
-
-fn swipe_row_in_a_scroller(axis: DragAxis) -> (TestUi, Signal<ScrollState>, Signal<f32>) {
-    let dragged = signal(0.0);
-    let (ui, state) = scroller(move || {
-        view! {
-            <div h=1000.0 drag_axis=axis
-                 on_drag={move |event: &DragEvent| {
-                     let travel = event.translation;
-                     dragged.set(if travel.x.abs() > travel.y.abs() {
-                         travel.x
-                     } else {
-                         travel.y
-                     });
-                 }}/>
-        }
-    });
-    (ui, state, dragged)
-}
-
-fn touch_scroller() -> (TestUi, Signal<ScrollState>, Signal<u32>) {
-    let clicks = signal(0u32);
-    let (ui, state) = scroller(move || {
-        view! { <div h=1000.0 on_click={move |_| clicks.update(|c| *c += 1)}/> }
-    });
-    (ui, state, clicks)
-}
-
-fn scroller(content: impl FnOnce() -> Div + 'static) -> (TestUi, Signal<ScrollState>) {
-    let state = signal(ScrollState::default());
-    let ui = TestUi::new(move || {
-        view! {
-            <div size_full>
-                <scroll w=100.0 h=100.0 scroll_state=state>{content()}</scroll>
-            </div>
-        }
-    });
-    (ui, state)
 }
 
 fn edged() -> impl View {
@@ -1362,4 +1239,35 @@ impl Dice {
             .wrapping_add(1442695040888963407);
         (self.0 >> 33) % sides
     }
+}
+
+fn clicker() -> (TestUi, Signal<u32>) {
+    let clicks = signal(0u32);
+    let ui = TestUi::new(|| {
+        let target = div()
+            .w(100.0)
+            .h(50.0)
+            .bg(Color::RED)
+            .hover(|s| s.bg(Color::GREEN))
+            .active(|s| s.bg(Color::BLUE))
+            .on_click(move |_| clicks.update(|c| *c += 1));
+        div().size_full().bg(Color::WHITE).child(target)
+    });
+    (ui, clicks)
+}
+
+fn slide() -> Keyframes {
+    Keyframes::new()
+        .at(0.0, |pose| pose.translate_x(0.0))
+        .at(1.0, |pose| pose.translate_x(40.0))
+        .repeat()
+}
+
+fn footer() -> impl View {
+    div()
+        .size_full()
+        .flex()
+        .col()
+        .child(div().flex_1().bg(Color::BLUE))
+        .child(div().h(10.0).bg(Color::RED))
 }
