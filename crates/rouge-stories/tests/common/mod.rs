@@ -1,5 +1,5 @@
 use rouge::core::testing::{TestResult, TestUi};
-use rouge::core::{Fill, Role, Styled, Theme, View, div, dynamic, presentation, text};
+use rouge::core::{Fill, Role, Styled, Theme, View, div, dynamic, input, is_compact, text};
 use rouge::reactive::signal;
 use rouge::widgets::testing::component_test;
 use rouge::widgets::{ButtonVariant, button};
@@ -58,10 +58,10 @@ fn counter(controls: Controls) -> impl View {
 }
 
 fn presented(_: Controls) -> impl View {
-    let presentation = presentation();
+    let (input, compact) = (input(), is_compact());
     text(move || {
-        let now = presentation.get();
-        format!("{:?} {:?}", now.input, now.width)
+        let width = if compact.get() { "Compact" } else { "Regular" };
+        format!("{:?} {}", input.get(), width)
     })
     .test_id("presentation")
 }

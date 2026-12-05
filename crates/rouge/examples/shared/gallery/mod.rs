@@ -11,7 +11,7 @@ mod touch;
 
 use rouge::core::{
     AnyView, Appearance, Div, Rgba, Role, Styled, Theme, UiPalette, View, appearance, component,
-    div, presentation, scroll, text, view,
+    div, is_compact, scroll, text, view,
 };
 use rouge::reactive::{Signal, effect, signal};
 use rouge::widgets::tokens::{GRID_COLUMNS, GRID_MARGIN, Radius, Space};
@@ -62,8 +62,8 @@ const MARK: f32 = 9.0;
 const MARK_REACH: f32 = -4.0;
 
 pub(crate) fn compact() -> impl Fn() -> bool + Copy + 'static {
-    let presentation = presentation();
-    move || presentation.get().is_compact()
+    let compact = is_compact();
+    move || compact.get()
 }
 
 #[cfg(feature = "markdown")]

@@ -1,7 +1,7 @@
 use super::stage::ALBUMS;
 use super::{Cell, band, cell, column, section};
 use rouge::core::{
-    Div, Role, ScrollState, Scrollable, Styled, View, div, presentation, scroll, text, view,
+    Div, Role, ScrollState, Scrollable, Styled, View, div, input, is_compact, scroll, text, view,
     window_handle,
 };
 use rouge::reactive::{Signal, effect, signal, sleep, spawn};
@@ -17,15 +17,15 @@ use std::time::Duration;
 const ADAPTS: [(&str, &str); 12] = [
     (
         "popover · select · context_menu",
-        "An anchored glass panel with a pointer. A bottom sheet on a handheld.",
+        "An anchored glass panel in a wide window. A bottom sheet in a narrow one.",
     ),
     (
         "modal",
-        "A centred dialog. A full-height sheet on a handheld.",
+        "A centred dialog. A full-height sheet in a narrow window.",
     ),
     (
         "tabs",
-        "An underlined strip. With .bar(), a floating glass bar on a handheld.",
+        "An underlined strip. With .bar(), a floating glass bar in a narrow window.",
     ),
     (
         "list_row",
@@ -46,15 +46,15 @@ const ADAPTS: [(&str, &str); 12] = [
     ),
     (
         "action_bar",
-        "A strip of buttons. On a handheld, a floating bar in the tab bar's slot.",
+        "A strip of buttons. In a narrow window, a floating bar in the tab bar's slot.",
     ),
     (
-        "resizable_panel",
-        "A sidebar beside the page. With .open(), a drawer over it on a handheld.",
+        "split_view",
+        "Panes beside the page while they fit. A drawer over it, then one page at a time, as it narrows.",
     ),
     (
         "toast",
-        "A stack in the corner. On a handheld, one at a time across the window, swiped away.",
+        "A stack in the corner. In a narrow window, one at a time across it, swiped away.",
     ),
     (
         "context_menu",
@@ -65,7 +65,7 @@ const ADAPTS: [(&str, &str); 12] = [
 pub(crate) fn touch(status: Signal<String>) -> Div {
     section(
         "Touch",
-        "One set for pointer and touch. Components read one Presentation from context, so the same code is a popover on a desktop and a sheet on a phone.",
+        "One set for pointer and touch. Components read their container's width and the input kind from context, so the same code is a popover in a wide window and a sheet in a narrow one.",
         [
             band([device(status), adaptive()]),
             band([screens(status), pickers(status)]),
@@ -168,7 +168,7 @@ fn pickers(status: Signal<String>) -> Cell {
     cell(
         "pager · page_dots · date_picker · wheel · action_bar",
         1.0,
-        "Drag the cards or the wheels; both settle on a whole step. The bar's icon actions are buttons here and a floating bar on a handheld.",
+        "Drag the cards or the wheels; both settle on a whole step. The bar's icon actions are buttons here and a floating bar in a narrow window.",
         view! {
             <column>
                 {pager(page).children(cards)}
@@ -255,10 +255,10 @@ pub(crate) fn library(status: Signal<String>) -> impl View {
 }
 
 fn device(status: Signal<String>) -> Cell {
-    let presentation = presentation();
+    let (input, compact) = (input(), is_compact());
     let reading = move || {
-        let now = presentation.get();
-        format!("Presentation here: {:?}, {:?}", now.input, now.width)
+        let width = if compact.get() { "compact" } else { "regular" };
+        format!("Here: {:?} input in a {width} container", input.get())
     };
     let frame = view! {
         <div h=420.0 rounded=Radius::Floating border=1.0 border_color=Role::BorderSubtle
@@ -291,7 +291,7 @@ fn adaptive() -> Cell {
     cell(
         "Adaptive presentation",
         1.0,
-        "Touch and compact width together make a handheld. The host reports the input kind; the width class follows the window.",
+        "Width decides the layout and the input kind decides the controls. The host reports the input kind; compactness follows the container.",
         view! { <div flex col>{..rows}</div> },
     )
 }

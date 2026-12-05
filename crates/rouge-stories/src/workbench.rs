@@ -2,9 +2,8 @@ use crate::controls::{Control, Store, segments};
 use crate::frame::Frame;
 use crate::stories::{Stories, Story, Wrap, slug};
 use rouge::core::{
-    AnyView, Appearance, BuildCx, Div, InputKind, Presentation, Role, Size, Styled, Theme, View,
-    WidthClass, appearance, div, dynamic, pct, presentation, px, route, scroll, text, view,
-    window_handle,
+    AnyView, Appearance, BuildCx, Div, InputKind, Role, Size, Styled, Theme, View, appearance, div,
+    dynamic, input, pct, px, route, scroll, text, view, window_handle,
 };
 use rouge::persist::{persisted, provide_storage};
 use rouge::reactive::{ReadSignal, Signal, batch, effect, memo, run_once, signal, untrack};
@@ -43,7 +42,7 @@ impl View for Workbench {
         let system = appearance().get_untracked() == Appearance::Dark;
         let environment = Environment {
             frame: signal(if chrome { stories.frame } else { Frame::Fit }),
-            touch: signal(stories.touch || presentation().get_untracked().is_touch()),
+            touch: signal(stories.touch || input().get_untracked().is_touch()),
             dark: signal(stories.dark.unwrap_or(system)),
         };
         if let Some(storage) = stories.storage.clone().filter(|_| chrome) {
@@ -118,41 +117,29 @@ fn selection(list: &[Story]) -> Signal<String> {
     selected
 }
 
-fn presented(environment: Environment, measured: Signal<Size>) -> ReadSignal<Presentation> {
-    let window = presentation();
-    let presented = signal(window.get_untracked());
-    effect(move || {
-        let framed = environment.frame.get().size();
-        let size = framed.unwrap_or_else(|| measured.get());
-        let width = if size.width > 0.0 {
-            WidthClass::of(size)
-        } else {
-            window.get().width
-        };
-        let input = if environment.touch.get() {
+fn presented(environment: Environment) -> ReadSignal<InputKind> {
+    memo(move || {
+        if environment.touch.get() {
             InputKind::Touch
         } else {
             InputKind::Pointer
-        };
-        presented.set_if_changed(Presentation { input, width });
-    });
-    presented.read_only()
+        }
+    })
 }
 
 fn mount(
     story: impl Fn() -> Option<Story> + 'static,
     values: Store,
     wrap: Option<Wrap>,
-    presented: ReadSignal<Presentation>,
+    input: ReadSignal<InputKind>,
 ) -> impl View {
-    let input = memo(move || presented.get().input);
     dynamic(move || -> AnyView {
         let Some(story) = story() else {
             values.shown.set(Vec::new());
             return muted_text("Add a story with Stories::story.".into()).into_any();
         };
         input.get();
-        Presentation::provide(presented);
+        InputKind::provide(input);
         let view = batch(|| {
             let controls = values.controls(&story.slug);
             untrack(|| run_once(|| (story.build)(controls)))
@@ -166,16 +153,14 @@ fn mount(
 
 fn stage<T: View>(
     environment: Environment,
-    mounted: impl Fn(ReadSignal<Presentation>) -> T + 'static,
+    mounted: impl Fn(ReadSignal<InputKind>) -> T + 'static,
 ) -> Div {
-    let (frame, measured) = (environment.frame, signal(Size::ZERO));
-    let presented = presented(environment, measured);
+    let (frame, presented) = (environment.frame, presented(environment));
     let fit = memo(move || frame.get().size().is_none());
     let side = move |side: fn(Size) -> f32| move || px(frame.get().size().map_or(0.0, side));
     let area = dynamic(move || -> AnyView {
         let stage = view! {
-            <div flex items_center justify_center bg=Role::Canvas test_id="stage" track_size=measured
-                 overflow_hidden>
+            <div flex items_center justify_center bg=Role::Canvas test_id="stage" frame overflow_hidden>
                 {mounted(presented)}
             </div>
         };

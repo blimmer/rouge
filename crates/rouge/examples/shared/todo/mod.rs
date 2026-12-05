@@ -4,7 +4,7 @@ mod tokens;
 
 use model::{Filter, Todos};
 use rings::{Touch, ring_field};
-use rouge::core::presentation;
+use rouge::core::is_compact;
 use rouge::prelude::*;
 use rouge::widgets::tokens::{
     CONTROL_HEIGHT_LARGE, FLOATING_INSET, HAIRLINE, ICON_BUTTON_SIZE, Pace, Radius, Space,
@@ -113,8 +113,8 @@ fn todo_row(todos: Todos, id: u64) -> impl View {
 
 #[component]
 fn footer(todos: Todos) -> impl View {
-    let presentation = presentation();
-    let compact = move || presentation.get().is_compact();
+    let compact = is_compact();
+    let compact = move || compact.get();
     let edge = Space::X3.px();
     let items_left = move || match todos.remaining.get() {
         1 => "1 item left".to_owned(),

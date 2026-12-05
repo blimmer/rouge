@@ -42,7 +42,7 @@ Run it with `cargo run --example stories`. To try the workbench in this reposito
 |---|---|
 | Sidebar | The stories. A `/` in a name puts the story in a group. The search field finds a story by a part of its name. |
 | Toolbar | The frame (Fit, Phone, Tablet or Desktop), the input (Pointer or Touch) and the appearance (Light or Dark). |
-| Stage | The story. In a Phone frame with Touch input, `presentation()` in the story reports a compact touch window, so the widgets adapt as they do on a phone. |
+| Stage | The story. The stage is a frame: it is the story's container and hosts its overlays. In a Phone frame with Touch input, `is_compact()` is true and `input()` is `Touch` inside the story, so the widgets adapt as they do on a phone. |
 | Panel | The controls of the story, and the events that the story reports. |
 
 The workbench saves the chosen story, the toolbar settings and the control values, and restores them on the next run. In a browser the address contains the story, so you can link to it.
