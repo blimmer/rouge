@@ -3,7 +3,9 @@ use rouge_core::{Color, Styled, div, text, view};
 use rouge_reactive::Runtime;
 use rouge_theme::UiPalette;
 use rouge_widgets::testing::component_test;
-use rouge_widgets::{ButtonVariant, CODE_FONT, Fonts, Radii, UI_FONT, UiStyle, UiStyles, button};
+use rouge_widgets::{
+    ButtonVariant, CODE_FONT, Fonts, Radii, TypeScale, UI_FONT, UiStyle, UiStyles, button,
+};
 
 #[test]
 fn branded_widgets_use_host_corners_and_font_roles() -> TestResult {
@@ -37,6 +39,29 @@ fn branded_widgets_use_host_corners_and_font_roles() -> TestResult {
         Color::from(UiPalette::default().accent).to_rgba8(),
         "square button corner",
     );
+    Ok(())
+}
+
+#[test]
+fn text_presets_follow_the_host_type_scale() -> TestResult {
+    let _entered = Runtime::new().enter();
+    let mount = |scale: Option<TypeScale>| {
+        component_test().size(240.0, 160.0).build(move || {
+            if let Some(scale) = scale {
+                scale.provide();
+            }
+            view! { <div flex col items_start><div test_id="body"><text body>"Hello"</text></div></div> }
+        })
+    };
+    let mut default = mount(None);
+    let mut larger = mount(Some(TypeScale {
+        body: TypeScale::DEFAULT.reading,
+        ..TypeScale::DEFAULT
+    }));
+    let height = |ui: &mut TestUi| ui.rect_of("body").map(|r| r.size.height);
+    let reading = TypeScale::DEFAULT.reading;
+    assert_eq!(height(&mut default)?, 20.0);
+    assert_eq!(height(&mut larger)?, reading.size * reading.line_height);
     Ok(())
 }
 

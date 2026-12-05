@@ -1,5 +1,6 @@
 use crate::fonts::{CODE_FONT, FontRole, UI_FONT};
 use rouge_core::{Role, Styled, Typography};
+use rouge_reactive::{provide_context, use_context};
 
 pub const CAPTION: Typography = preset(UI_FONT, 11.0, 16.0, 400.0);
 pub const CAPTION_STRONG: Typography = preset(UI_FONT, 11.0, 16.0, 600.0);
@@ -12,6 +13,51 @@ pub const HEADING: Typography = preset(UI_FONT, 16.0, 24.0, 600.0);
 pub const DISPLAY: Typography = preset(UI_FONT, 20.0, 28.0, 600.0);
 pub const CODE: Typography = preset(CODE_FONT, 13.0, 20.0, 400.0);
 pub const READING: Typography = preset(UI_FONT, 15.0, 24.0, 400.0);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TypeScale {
+    pub caption: Typography,
+    pub caption_strong: Typography,
+    pub small: Typography,
+    pub label: Typography,
+    pub body: Typography,
+    pub body_strong: Typography,
+    pub title: Typography,
+    pub heading: Typography,
+    pub display: Typography,
+    pub code: Typography,
+    pub reading: Typography,
+}
+
+impl TypeScale {
+    pub const DEFAULT: Self = Self {
+        caption: CAPTION,
+        caption_strong: CAPTION_STRONG,
+        small: SMALL,
+        label: LABEL,
+        body: BODY,
+        body_strong: BODY_STRONG,
+        title: TITLE,
+        heading: HEADING,
+        display: DISPLAY,
+        code: CODE,
+        reading: READING,
+    };
+
+    pub fn provide(self) {
+        provide_context(self);
+    }
+
+    pub fn current() -> Self {
+        use_context().unwrap_or_default()
+    }
+}
+
+impl Default for TypeScale {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 pub(crate) const fn preset(
     font: &'static str,
@@ -38,47 +84,47 @@ pub(crate) fn apply_preset<T: Styled>(target: T, preset: Typography, role: FontR
 
 pub trait UiStyles: Styled {
     fn caption(self) -> Self {
-        apply_preset(self, CAPTION, FontRole::Ui)
+        apply_preset(self, TypeScale::current().caption, FontRole::Ui)
     }
 
     fn caption_strong(self) -> Self {
-        apply_preset(self, CAPTION_STRONG, FontRole::Ui)
+        apply_preset(self, TypeScale::current().caption_strong, FontRole::Ui)
     }
 
     fn small(self) -> Self {
-        apply_preset(self, SMALL, FontRole::Ui)
+        apply_preset(self, TypeScale::current().small, FontRole::Ui)
     }
 
     fn label(self) -> Self {
-        apply_preset(self, LABEL, FontRole::Ui)
+        apply_preset(self, TypeScale::current().label, FontRole::Ui)
     }
 
     fn body(self) -> Self {
-        apply_preset(self, BODY, FontRole::Ui)
+        apply_preset(self, TypeScale::current().body, FontRole::Ui)
     }
 
     fn body_strong(self) -> Self {
-        apply_preset(self, BODY_STRONG, FontRole::Ui)
+        apply_preset(self, TypeScale::current().body_strong, FontRole::Ui)
     }
 
     fn title(self) -> Self {
-        apply_preset(self, TITLE, FontRole::Ui)
+        apply_preset(self, TypeScale::current().title, FontRole::Ui)
     }
 
     fn heading(self) -> Self {
-        apply_preset(self, HEADING, FontRole::Ui)
+        apply_preset(self, TypeScale::current().heading, FontRole::Ui)
     }
 
     fn display(self) -> Self {
-        apply_preset(self, DISPLAY, FontRole::Ui)
+        apply_preset(self, TypeScale::current().display, FontRole::Ui)
     }
 
     fn code(self) -> Self {
-        apply_preset(self, CODE, FontRole::Code)
+        apply_preset(self, TypeScale::current().code, FontRole::Code)
     }
 
     fn reading(self) -> Self {
-        apply_preset(self, READING, FontRole::Ui)
+        apply_preset(self, TypeScale::current().reading, FontRole::Ui)
     }
 
     #[track_caller]

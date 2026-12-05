@@ -151,7 +151,7 @@ pub use tokens::Radii;
 #[cfg(feature = "markdown")]
 pub use transcript::{Earlier, Message, Transcript, transcript};
 pub use tree::{TreeRow, indent, tree_row};
-pub use typography::UiStyles;
+pub use typography::{TypeScale, UiStyles};
 pub use util::{TestId, focus_ring, is_touch, prop_or};
 #[cfg(feature = "webview")]
 pub use web_card::{WebCard, web_card};
