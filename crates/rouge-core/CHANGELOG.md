@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.15.0...rouge-core-v0.16.0) - 2026-12-05
+
+### Other
+
+- *(core)* Trim view tests that repeat compositor and fragment coverage
+- *(core)* Move scroll gesture tests to scroll_test and merge repaint tests
+- *(core)* Use TestUi lookups and image helpers
+- *(core)* Share editable fixtures and merge IME undo coverage
+- *(core)* Check compositor-only work with a shared budget
+- *(core)* Shorten compositor stage assertions
+- *(core)* Remove control-flow tests the fragment tests cover
+- *(core)* Add shared helpers to the integration test common module
+- *(core)* Share text hit scoring between selection and editing
+- *(core)* Walk element subtrees with one shared helper
+- *(core)* Hold window state on WindowHandle and trim Ui pass-throughs
+- *(core)* Drop unused text listener modifiers and row offset requests
+
 ## [0.15.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.14.0...rouge-core-v0.15.0) - 2026-12-05
 
 ### Added
