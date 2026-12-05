@@ -45,19 +45,28 @@ pub(crate) async fn next_frame() -> Result<(), JsValue> {
 }
 
 pub(crate) fn click(canvas: &Element) -> Result<(), JsValue> {
+    press(canvas, "mouse")
+}
+
+#[allow(dead_code)]
+pub(crate) fn tap(canvas: &Element) -> Result<(), JsValue> {
+    press(canvas, "touch")
+}
+
+fn press(canvas: &Element, kind: &str) -> Result<(), JsValue> {
     for name in ["pointerdown", "pointerup"] {
-        canvas.dispatch_event(&pointer(canvas, name)?)?;
+        canvas.dispatch_event(&pointer(canvas, name, kind)?)?;
     }
     Ok(())
 }
 
-fn pointer(canvas: &Element, name: &str) -> Result<Event, JsValue> {
+fn pointer(canvas: &Element, name: &str, kind: &str) -> Result<Event, JsValue> {
     let rect = canvas.get_bounding_client_rect();
     let init = PointerEventInit::new();
     init.set_bubbles(true);
     init.set_cancelable(true);
     init.set_pointer_id(1);
-    init.set_pointer_type("mouse");
+    init.set_pointer_type(kind);
     init.set_is_primary(true);
     init.set_client_x((rect.left() + 20.0) as i32);
     init.set_client_y((rect.top() + 15.0) as i32);

@@ -68,6 +68,7 @@ pub(crate) type Options = <Current as Platform>::Options;
 pub(crate) trait Platform {
     type Options: Default;
 
+    #[cfg(not(target_arch = "wasm32"))]
     const MOBILE: bool = false;
     const MENU_BAR: bool = true;
     const WINDOW_MENU: bool = false;
@@ -169,9 +170,6 @@ pub(crate) fn window_root(
 }
 
 fn safe_area_root(root: AnyView) -> AnyView {
-    if !Current::MOBILE {
-        return root;
-    }
     let insets = safe_area();
     div()
         .size_full()

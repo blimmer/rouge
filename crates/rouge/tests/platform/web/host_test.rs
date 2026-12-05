@@ -3,11 +3,11 @@
 mod support;
 
 use gloo_timers::future::TimeoutFuture;
-use rouge::core::{Styled, div, editable, window_handle};
+use rouge::core::{Styled, div, editable, input, window_handle};
 use rouge::reactive::{effect, signal, sleep, spawn};
 use rouge::{App, WindowOptions};
 use std::time::Duration;
-use support::{click, container, document, drawn, until};
+use support::{click, container, document, drawn, tap, until};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use web_sys::{ClipboardEvent, ClipboardEventInit, DataTransfer};
@@ -38,6 +38,25 @@ async fn a_mounted_app_sizes_its_canvas_and_answers_dom_pointer_events() -> Resu
     assert_eq!(canvas.height(), (100.0 * scale).round() as u32);
     click(&canvas)?;
     until("the click", || document.title() == "clicked 1").await
+}
+
+#[wasm_bindgen_test]
+async fn the_input_kind_follows_the_pointer_that_was_last_used() -> Result<(), JsValue> {
+    let document = document()?;
+    let container = container(&document, "input-host")?;
+    App::new()
+        .window(WindowOptions::default().canvas("input-host"), || {
+            let (input, window) = (input(), window_handle());
+            effect(move || window.set_title(format!("input {:?}", input.get())));
+            div().size_full()
+        })
+        .run()
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let canvas = drawn(&document, &container, "input Pointer").await?;
+    tap(&canvas)?;
+    until("the touch", || document.title() == "input Touch").await?;
+    click(&canvas)?;
+    until("the mouse", || document.title() == "input Pointer").await
 }
 
 #[wasm_bindgen_test]

@@ -12,7 +12,7 @@ use rouge_core::{
     PointerButton, TouchPhase, Ui, WindowCommand, WindowId, mailbox,
 };
 use rouge_reactive::Runtime;
-use rouge_render::{Gpu, Warmup};
+use rouge_render::{Edges, Gpu, Warmup};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::mem::{forget, replace, take};
 use std::rc::{Rc, Weak};
@@ -52,9 +52,12 @@ enum Source {
     Input,
     Scheme,
     Resolution,
+    Coarse,
+    Viewport,
 }
 
 const PINCH_PER_PIXEL: f64 = 0.01;
+const KEYBOARD_SLACK: f32 = 1.0;
 const PAGE_EVENTS: &[&str] = &["resize", "scroll", "focus", "blur", "hashchange"];
 const DOCUMENT_EVENTS: &[&str] = &["visibilitychange"];
 const CANVAS_EVENTS: &[&str] = &[
@@ -85,6 +88,10 @@ const INPUT_EVENTS: &[&str] = &[
     "compositionend",
 ];
 const MEDIA_EVENTS: &[&str] = &["change"];
+const VIEWPORT_EVENTS: &[&str] = &["resize", "scroll"];
+const PROBE_STYLE: &str = "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;\
+    pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) \
+    env(safe-area-inset-bottom) env(safe-area-inset-left);";
 
 fn host(id: u64) -> Option<Rc<Host>> {
     HOSTS.with_borrow(|hosts| {
@@ -268,6 +275,7 @@ struct Host {
     document: Document,
     canvas: HtmlCanvasElement,
     input: HtmlTextAreaElement,
+    probe: Element,
     mac: bool,
     state: RefCell<State>,
     id: u64,
@@ -297,6 +305,7 @@ impl Drop for Host {
             self.window.clear_timeout_with_handle(timer);
         }
         self.input.remove();
+        self.probe.remove();
         HOSTS.with_borrow_mut(|hosts| hosts.retain(|(host, _)| *host != self.id));
     }
 }
@@ -327,6 +336,7 @@ impl Host {
         GPU.set(shared);
         let (gpu, surface) = connected?;
         let input = textarea(&document)?;
+        let probe = probe(&document)?;
         canvas.set_tab_index(0);
         let rect = canvas.get_bounding_client_rect();
         let scale = window.device_pixel_ratio();
@@ -387,6 +397,7 @@ impl Host {
             document,
             canvas,
             input,
+            probe,
             state: RefCell::new(State {
                 driver,
                 tracked: Tracked::default(),
@@ -424,7 +435,7 @@ impl Host {
         {
             host.observer.observe(&host.canvas);
         }
-        host.update(|_, _| {});
+        host.update(Host::inset);
         Ok(host)
     }
 
@@ -624,7 +635,12 @@ impl Host {
         let name = event.type_();
         let name = name.as_str();
         match (source, name) {
-            (Source::Page, "resize" | "scroll") => self.invalidate_rect(),
+            (Source::Page, "resize" | "scroll") => {
+                self.invalidate_rect();
+                self.inset(state);
+            }
+            (Source::Viewport, _) => self.inset(state),
+            (Source::Coarse, _) => state.driver.ui().set_input(input_kind(&self.window)),
             (Source::Page, "focus") => state.driver.ui().set_focused(true),
             (Source::Page, "blur") if !self.document.has_focus().unwrap_or(false) => {
                 self.blur(state);
@@ -635,6 +651,7 @@ impl Host {
             (Source::Resolution, _) => {
                 self.invalidate_rect();
                 self.resized.set(true);
+                self.inset(state);
             }
             (Source::Canvas, "pointerleave") => Self::leave(state, event),
             (Source::Canvas, "contextmenu") => event.prevent_default(),
@@ -673,6 +690,37 @@ impl Host {
         ui.clear_focus();
     }
 
+    fn inset(&self, state: &mut State) {
+        let (rect, viewport) = (self.rect(), visual_viewport(&self.window));
+        let page = (
+            pixels(&self.window.inner_width()),
+            pixels(&self.window.inner_height()),
+        );
+        let style = self.window.get_computed_style(&self.probe).ok().flatten();
+        let padding = |side: &str| {
+            let value = style
+                .as_ref()
+                .and_then(|style| style.get_property_value(side).ok());
+            value.map_or(0.0, |value| length(&value))
+        };
+        let reach = |inset: f64, gap: f64| (inset - gap).max(0.0) as f32;
+        let insets = Edges {
+            top: reach(padding("padding-top"), rect.top()),
+            right: reach(padding("padding-right"), page.0 - rect.right()),
+            bottom: reach(padding("padding-bottom"), page.1 - rect.bottom()),
+            left: reach(padding("padding-left"), rect.left()),
+        };
+        let shown = viewport.map_or(page.1, |(top, height)| top + height);
+        let keyboard = reach(rect.bottom().min(page.1), shown);
+        let ui = state.driver.ui();
+        ui.set_safe_area(insets);
+        ui.set_keyboard_inset(if keyboard > KEYBOARD_SLACK {
+            keyboard
+        } else {
+            0.0
+        });
+    }
+
     fn visibility(&self, state: &mut State) {
         let visible = !self.document.hidden();
         state.driver.ui().set_visible(visible);
@@ -694,6 +742,11 @@ impl Host {
         let ui = state.driver.ui();
         let position = self.local(event, ui);
         ui.set_modifiers(modifiers(event));
+        match event.pointer_type().as_str() {
+            "touch" => ui.set_input(InputKind::Touch),
+            "mouse" => ui.set_input(InputKind::Pointer),
+            _ => {}
+        }
         if event.pointer_type() == "touch" {
             self.touch(state, name, event, position);
             return;
@@ -907,6 +960,11 @@ fn listeners(
         (input.clone().into(), Source::Input, INPUT_EVENTS),
     ];
     table.extend(color_scheme(window).map(|query| (query.into(), Source::Scheme, MEDIA_EVENTS)));
+    table.extend(coarse_pointer(window).map(|query| (query.into(), Source::Coarse, MEDIA_EVENTS)));
+    let viewport = field(window, "visualViewport")
+        .dyn_into::<EventTarget>()
+        .ok();
+    table.extend(viewport.map(|viewport| (viewport, Source::Viewport, VIEWPORT_EVENTS)));
     table.extend(
         window
             .match_media(&resolution)?
@@ -1021,9 +1079,34 @@ fn appearance(window: &Window) -> Appearance {
     }
 }
 
+fn coarse_pointer(window: &Window) -> Option<MediaQueryList> {
+    window.match_media("(pointer: coarse)").ok().flatten()
+}
+
+fn visual_viewport(window: &Window) -> Option<(f64, f64)> {
+    let viewport = field(window, "visualViewport");
+    let read = |name: &str| field(&viewport, name).as_f64();
+    read("offsetTop").zip(read("height"))
+}
+
+fn pixels(value: &Result<JsValue, JsValue>) -> f64 {
+    value.as_ref().ok().and_then(JsValue::as_f64).unwrap_or(0.0)
+}
+
+fn length(value: &str) -> f64 {
+    value.trim().trim_end_matches("px").parse().unwrap_or(0.0)
+}
+
+fn probe(document: &Document) -> Result<Element, AppError> {
+    let probe = document.create_element("div")?;
+    probe.set_attribute("aria-hidden", "true")?;
+    probe.set_attribute("style", PROBE_STYLE)?;
+    body(document)?.append_child(&probe)?;
+    Ok(probe)
+}
+
 fn input_kind(window: &Window) -> InputKind {
-    let coarse = window.match_media("(pointer: coarse)").ok().flatten();
-    if coarse.is_some_and(|query| query.matches()) {
+    if coarse_pointer(window).is_some_and(|query| query.matches()) {
         InputKind::Touch
     } else {
         InputKind::Pointer
