@@ -1,5 +1,5 @@
 use rouge_core::{
-    CompositorEvent, Frame, Layers, Message, Rect, WindowConfig, WindowId, mailbox, spawn,
+    CompositorEvent, Frame, Layers, Message, Pacing, Rect, WindowConfig, WindowId, mailbox, spawn,
 };
 use rouge_render::Target;
 use rouge_render::headless::headless_gpu;
@@ -22,6 +22,7 @@ fn commits_cross_to_the_compositor_thread_and_are_acknowledged() -> Result<(), B
     let config = WindowConfig {
         interval: Duration::from_millis(8),
         visible: true,
+        pacing: Pacing::Compositor,
     };
     let open = Message::Open(WINDOW, Target::offscreen(&gpu, 32, 32), config);
     messages.send(open).map_err(|_| "the thread is gone")?;

@@ -22,7 +22,7 @@ use rouge_core::access::{ActionHandler, ActionRequest, ActivationHandler, TreeUp
 use rouge_core::text::{byte_offset, utf16_offset};
 use rouge_core::{
     CompositorEvent, ContentType, EditTransaction, EnterKey, Font, InputKind, Key, KeyEvent, Menu,
-    Modifiers, TouchPhase, WindowCommand, WindowId,
+    Modifiers, Pacing, TouchPhase, WindowCommand, WindowId,
 };
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
@@ -500,6 +500,7 @@ impl Host {
             pixels,
             scale,
             interval: refresh_interval(),
+            pacing: Pacing::Compositor,
             epoch: compositor.epoch,
             appearance: appearance(),
             input: InputKind::Touch,

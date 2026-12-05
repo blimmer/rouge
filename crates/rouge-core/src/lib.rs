@@ -43,7 +43,7 @@ pub use clipboard::{Clipboard, ClipboardMedia, MemoryClipboard, PasteRequest};
 pub use compositor::{Captured, ThreadError, spawn};
 pub use compositor::{
     Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Events, Frame, LayerChanges,
-    LayerDelta, LayerId, LayerModel, LayerPose, Layers, Mailbox, Message, MotionId, Nested,
+    LayerDelta, LayerId, LayerModel, LayerPose, Layers, Mailbox, Message, MotionId, Nested, Pacing,
     ScrollLinked, ScrollState, SurfaceOp, WindowConfig, WindowId, mailbox,
 };
 pub use container::{

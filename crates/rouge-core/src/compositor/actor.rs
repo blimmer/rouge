@@ -1,5 +1,5 @@
 use super::commit::Frame;
-use super::pacing::FramePacing;
+use super::pacing::{FramePacing, Pacing};
 use super::{Commit, Compositor, CompositorEvent, SurfaceOp};
 use crate::timing::CompositeTiming;
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +29,7 @@ const RESIZE_GAP: f64 = 2.0;
 pub struct WindowConfig {
     pub interval: Duration,
     pub visible: bool,
+    pub pacing: Pacing,
 }
 
 pub enum Message {
@@ -74,9 +75,39 @@ struct Window {
     owed: bool,
     surfaced: bool,
     unshown: bool,
+    quiet: Quiet,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Quiet {
+    Drawing,
+    Since(f64),
+    Dormant,
 }
 
 impl Window {
+    fn stir(&mut self) {
+        self.quiet = Quiet::Drawing;
+    }
+
+    fn settle(&mut self, now: f64, drew: bool) {
+        if drew {
+            self.stir();
+            return;
+        }
+        let since = match self.quiet {
+            Quiet::Dormant => return,
+            Quiet::Since(since) => since,
+            Quiet::Drawing => now,
+        };
+        let period = self.compositor.model().ambient_period(now);
+        self.quiet = if period.is_some_and(|period| now - since >= period) {
+            Quiet::Dormant
+        } else {
+            Quiet::Since(since)
+        };
+    }
+
     fn follow(&mut self) {
         let model = self.compositor.model();
         self.change = model.next_change(self.pacing.presented().unwrap_or(model.time()));
@@ -92,6 +123,8 @@ impl Window {
         }
         let want = if self.owed || self.surfaced || self.unshown {
             now
+        } else if self.quiet == Quiet::Dormant {
+            return None;
         } else {
             self.change?
         };
@@ -202,7 +235,7 @@ impl CompositorActor {
                     renderer,
                     target: Some(target),
                     config,
-                    pacing: FramePacing::new(config.interval),
+                    pacing: FramePacing::new(config.interval, config.pacing),
                     clear: Color::TRANSPARENT,
                     scale: 1.0,
                     size,
@@ -212,6 +245,7 @@ impl CompositorActor {
                     owed: false,
                     surfaced: false,
                     unshown: false,
+                    quiet: Quiet::Drawing,
                 });
             }
             Message::Configure(id, config) => {
@@ -220,7 +254,7 @@ impl CompositorActor {
                 };
                 let hidden = window.config.visible && !config.visible;
                 window.config = config;
-                window.pacing.set_interval(config.interval);
+                window.pacing.set(config.interval, config.pacing);
                 if hidden {
                     self.events.extend(window.acknowledge(None));
                 }
@@ -249,6 +283,7 @@ impl CompositorActor {
                 window.handoff = Handoff::Shown;
                 window.pacing.reset();
                 window.unshown = true;
+                window.stir();
                 window.follow();
             }
             Message::Trim(id) => {
@@ -327,6 +362,7 @@ impl CompositorActor {
             window.resize = Resize::Owed;
         }
         window.owed = true;
+        window.stir();
         window.follow();
         if !window.shown() && !held {
             self.events.extend(window.acknowledge(None));
@@ -373,8 +409,7 @@ impl CompositorActor {
         !idle
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn finish_warmup(&mut self) {
+    pub fn finish_warmup(&mut self) {
         for window in &mut self.windows {
             while window.renderer.warm_next() {}
         }
@@ -417,6 +452,7 @@ impl CompositorActor {
             return;
         };
         let started = Instant::now();
+        let forced = window.owed || window.surfaced || window.unshown;
         let model = window.compositor.model();
         window.change = model.next_change(now);
         let (width, height) = target.size();
@@ -433,9 +469,11 @@ impl CompositorActor {
             clear: window.clear,
         };
         let (mut frame, mut retry, mut acquiring) = (None, false, Duration::ZERO);
+        let mut drew = false;
         {
             let _encode = trace_span!("encode").entered();
             let acquire = |changed: bool| {
+                drew = changed;
                 *unshown |= changed;
                 if !*unshown {
                     return None;
@@ -471,6 +509,7 @@ impl CompositorActor {
             window.resize = Resize::Drawn(presented);
         }
         window.pacing.record(presented, encode);
+        window.settle(now, drew || forced);
         window.surfaced = false;
         self.stats = window.renderer.stats();
         trace!(target: "rouge::render", stats = ?self.stats, memory = ?window.renderer.memory());

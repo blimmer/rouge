@@ -29,6 +29,7 @@ pub use model::{
     EffectSlot, LayerChanges, LayerDelta, LayerId, LayerModel, LayerPose, MotionId, Nested,
     ScrollLinked, ScrollState,
 };
+pub use pacing::Pacing;
 #[cfg(not(target_arch = "wasm32"))]
 pub use thread::{ThreadError, spawn};
 

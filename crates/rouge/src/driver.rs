@@ -10,7 +10,7 @@ use rouge_core::access::TreeUpdate;
 use rouge_core::text::TextSystem;
 use rouge_core::{
     AnyView, Appearance, Clipboard, CompositorActor, CompositorEvent, Font, InputKind, Mailbox,
-    Menu, Message, Ui, Wake, WindowCommand, WindowConfig, WindowId,
+    Menu, Message, Pacing, Ui, Wake, WindowCommand, WindowConfig, WindowId,
 };
 use rouge_reactive::take_stale_reads;
 use rouge_render::{Gpu, Point, Size, Surfaces, Target, Warmup};
@@ -54,6 +54,7 @@ pub(crate) struct Setup<'a> {
     pub(crate) pixels: (u32, u32),
     pub(crate) scale: f32,
     pub(crate) interval: Duration,
+    pub(crate) pacing: Pacing,
     pub(crate) epoch: Instant,
     pub(crate) appearance: Appearance,
     pub(crate) input: InputKind,
@@ -86,10 +87,20 @@ impl Inline {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn turn(&mut self) -> Option<Instant> {
-        let now = self.epoch.elapsed().as_secs_f64();
+        self.turn_at(Instant::now())
+    }
+
+    pub(crate) fn turn_at(&mut self, at: Instant) -> Option<Instant> {
+        let now = at.saturating_duration_since(self.epoch).as_secs_f64();
         let _ = self.mailbox.turn(&mut self.actor, now);
         self.next_wake()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn finish_warmup(&mut self) {
+        self.actor.finish_warmup();
     }
 
     pub(crate) fn next_wake(&mut self) -> Option<Instant> {
@@ -141,6 +152,7 @@ impl Driver {
             pixels: (width, height),
             scale,
             interval,
+            pacing,
             epoch,
             appearance,
             input,
@@ -207,6 +219,7 @@ impl Driver {
             config: WindowConfig {
                 interval,
                 visible: true,
+                pacing,
             },
             ui,
             token: true,
@@ -448,6 +461,13 @@ fn swapchain(
     Ok(config)
 }
 
+#[cfg(not(target_os = "android"))]
+impl Driver {
+    pub(crate) fn has_presented(&self) -> bool {
+        self.frames > 0
+    }
+}
+
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 impl Driver {
     pub(crate) fn applied(&self) {
@@ -466,10 +486,6 @@ impl Driver {
 
     pub(crate) fn superseded(&self, size: (u32, u32)) -> bool {
         self.unsent || size != self.pixels
-    }
-
-    pub(crate) fn has_presented(&self) -> bool {
-        self.frames > 0
     }
 
     pub(crate) fn record_settle(&mut self, waited: Duration, settled: bool) {

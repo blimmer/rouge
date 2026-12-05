@@ -7,24 +7,34 @@ const MAX_LEAD_FRACTION: f64 = 0.9;
 const WORK_MARGIN: f64 = 1.25;
 const WORK_DECAY: f64 = 0.1;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pacing {
+    #[default]
+    Compositor,
+    Host,
+}
+
 pub(super) struct FramePacing {
+    pacing: Pacing,
     interval: f64,
     presented: Option<f64>,
     work: f64,
 }
 
 impl FramePacing {
-    pub(super) fn new(interval: Duration) -> Self {
-        let mut pacing = FramePacing {
+    pub(super) fn new(interval: Duration, pacing: Pacing) -> Self {
+        let mut frames = FramePacing {
+            pacing,
             interval: 1.0 / 60.0,
             presented: None,
             work: 0.0,
         };
-        pacing.set_interval(interval);
-        pacing
+        frames.set(interval, pacing);
+        frames
     }
 
-    pub(super) fn set_interval(&mut self, interval: Duration) {
+    pub(super) fn set(&mut self, interval: Duration, pacing: Pacing) {
+        self.pacing = pacing;
         if !interval.is_zero() {
             self.interval = interval.as_secs_f64().clamp(MIN_INTERVAL, MAX_INTERVAL);
         }
@@ -53,7 +63,7 @@ impl FramePacing {
     }
 
     pub(super) fn due_at(&self) -> f64 {
-        let Some(presented) = self.presented else {
+        let Some(presented) = self.presented.filter(|_| self.pacing == Pacing::Compositor) else {
             return f64::NEG_INFINITY;
         };
         let min_lead = self.interval * MIN_LEAD_FRACTION;

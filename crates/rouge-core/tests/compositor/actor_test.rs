@@ -1,7 +1,8 @@
 use crate::common::{Stage, StageBuilder, WINDOW, square};
 use rouge_core::testing::{LINEAR, TestResult};
 use rouge_core::{
-    CompositorEvent, EffectSlot, Frame, Glass, Keyframes, LayerProp, Message, MotionId, Warmup,
+    CompositorEvent, EffectSlot, Frame, Glass, Keyframes, LayerProp, Message, MotionId, Pacing,
+    Warmup,
 };
 use rouge_render::headless::assert_near;
 use std::error::Error;
@@ -527,13 +528,76 @@ fn a_window_paces_its_next_frame_within_the_interval() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_host_paced_window_is_due_on_every_call_while_it_animates() -> TestResult {
+    let mut stage = slide(StageBuilder::default().paced(Pacing::Host))?;
+    stage.frame(0.0);
+    let wake = stage.actor.next_wake(0.001);
+    assert!(wake.is_some_and(|at| at <= 0.001), "not {wake:?}");
+    assert!(stage.actor.frame(0.001), "and the next call draws");
+    Ok(())
+}
+
+#[test]
+fn a_repeating_animation_that_draws_nothing_for_a_whole_cycle_stops_waking_the_compositor()
+-> TestResult {
+    let mut stage = repeating(StageBuilder::default().at(200.0, 200.0), spin())?;
+    let now = spin_for(&mut stage, 0.0, 24);
+    assert_eq!(stage.actor.next_wake(now), None, "out of view");
+    Ok(())
+}
+
+#[test]
+fn a_repeating_animation_in_view_keeps_waking_the_compositor() -> TestResult {
+    let mut stage = repeating(StageBuilder::default(), spin())?;
+    let now = spin_for(&mut stage, 0.0, 40);
+    let wake = stage.actor.next_wake(now);
+    assert!(wake.is_some_and(|at| at <= now), "not {wake:?}");
+    Ok(())
+}
+
+#[test]
+fn a_commit_wakes_a_repeating_animation_that_had_stopped() -> TestResult {
+    let mut stage = repeating(StageBuilder::default().at(200.0, 200.0), spin())?;
+    let now = spin_for(&mut stage, 0.0, 24);
+    stage.set(stage.child, LayerProp::TranslateX, -190.0);
+    stage.set(stage.child, LayerProp::TranslateY, -190.0);
+    stage.sync();
+    let now = spin_for(&mut stage, now, 40);
+    let wake = stage.actor.next_wake(now);
+    assert!(
+        wake.is_some_and(|at| at <= now),
+        "in view, so still spinning, not {wake:?}"
+    );
+    Ok(())
+}
+
 fn stepping(keyframes: Keyframes) -> Result<Stage, Box<dyn Error>> {
-    let mut stage = StageBuilder::default().child(square()).build()?;
+    repeating(StageBuilder::default(), keyframes)
+}
+
+fn repeating(builder: StageBuilder, keyframes: Keyframes) -> Result<Stage, Box<dyn Error>> {
+    let mut stage = builder.child(square()).build()?;
     stage
         .layers
         .animate(stage.child, keyframes.duration(1.0).repeat());
     stage.sync();
     Ok(stage)
+}
+
+fn spin() -> Keyframes {
+    Keyframes::new()
+        .at(0.0, |pose| pose.rotate(0.0))
+        .at(1.0, |pose| pose.rotate(360.0))
+}
+
+fn spin_for(stage: &mut Stage, from: f64, frames: u32) -> f64 {
+    let mut now = from;
+    for frame in 0..frames {
+        now = from + f64::from(frame) * 0.05;
+        stage.frame(now);
+    }
+    now + 0.05
 }
 
 fn assert_wakes_at(stage: &mut Stage, now: f64, expected: f64) {
@@ -545,7 +609,11 @@ fn assert_wakes_at(stage: &mut Stage, now: f64, expected: f64) {
 }
 
 fn sliding() -> Result<Stage, Box<dyn Error>> {
-    let mut stage = StageBuilder::default().child(square()).build()?;
+    slide(StageBuilder::default())
+}
+
+fn slide(builder: StageBuilder) -> Result<Stage, Box<dyn Error>> {
+    let mut stage = builder.child(square()).build()?;
     (stage.layers).set_transition(stage.child, Some(LINEAR.into()));
     (stage.layers).set_prop(stage.child, LayerProp::TranslateX, 40.0, true);
     stage.sync();

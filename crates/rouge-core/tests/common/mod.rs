@@ -4,8 +4,9 @@ use rouge_core::access::Role;
 use rouge_core::testing::{LINEAR, TestUi, Work, WorkError};
 use rouge_core::{
     Animation, Color, Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Frame,
-    LayerId, LayerProp, Layers, Message, MotionId, Nested, Point, Pose, Quad, Rect, ShaderEffect,
-    Size, SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig, WindowId,
+    LayerId, LayerProp, Layers, Message, MotionId, Nested, Pacing, Point, Pose, Quad, Rect,
+    ShaderEffect, Size, SurfaceOp, SurfaceSource, SurfaceStatus, Timing, Warmup, WindowConfig,
+    WindowId,
 };
 use rouge_core::{FrameStats, ImeEvent, Styled, div, editable, show, text};
 use rouge_reactive::{Signal, signal};
@@ -30,6 +31,7 @@ const SIZE: (u32, u32) = (100, 100);
 const CONFIG: WindowConfig = WindowConfig {
     interval: Duration::from_millis(10),
     visible: true,
+    pacing: Pacing::Compositor,
 };
 
 pub(crate) fn quads(quads: impl IntoIterator<Item = Quad>) -> DrawList {
@@ -55,6 +57,7 @@ pub(crate) struct StageBuilder {
     surface: Option<SurfaceSource>,
     warmup: Warmup,
     handoff: Handoff,
+    pacing: Pacing,
 }
 
 impl Default for StageBuilder {
@@ -68,6 +71,7 @@ impl Default for StageBuilder {
             surface: None,
             warmup: Warmup::default(),
             handoff: Handoff::Shown,
+            pacing: Pacing::Compositor,
         }
     }
 }
@@ -108,6 +112,11 @@ impl StageBuilder {
         self
     }
 
+    pub(crate) fn paced(mut self, pacing: Pacing) -> Self {
+        self.pacing = pacing;
+        self
+    }
+
     pub(crate) fn handing_off(mut self) -> Self {
         self.handoff = Handoff::Pending;
         self
@@ -118,7 +127,11 @@ impl StageBuilder {
         let mut actor = CompositorActor::new(gpu.clone(), Surfaces::new(&gpu));
         let (presenter, handed) = RecordingPresenter::new(self.handoff);
         let target = Target::offscreen(&gpu, SIZE.0, SIZE.1).with_presenter(presenter);
-        actor.handle(Message::Open(WINDOW, target, CONFIG));
+        let config = WindowConfig {
+            pacing: self.pacing,
+            ..CONFIG
+        };
+        actor.handle(Message::Open(WINDOW, target, config));
         let mut layers = Layers::new();
         let (root, child) = (layers.create_layer(), layers.create_layer());
         let mut stage = Stage {
@@ -133,6 +146,7 @@ impl StageBuilder {
             handed,
             size: Some(SIZE),
             time: 0.0,
+            config,
         };
         stage.layers.set_root(stage.root);
         stage
@@ -185,6 +199,7 @@ pub(crate) struct Stage {
     handed: Receiver<Presenting>,
     size: Option<(u32, u32)>,
     time: f64,
+    config: WindowConfig,
 }
 
 impl Stage {
@@ -286,7 +301,10 @@ impl Stage {
     }
 
     pub(crate) fn show(&mut self, visible: bool) {
-        let config = WindowConfig { visible, ..CONFIG };
+        let config = WindowConfig {
+            visible,
+            ..self.config
+        };
         self.actor.handle(Message::Configure(WINDOW, config));
         self.collect();
     }

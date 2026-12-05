@@ -8,13 +8,14 @@ use crate::platform::{LINE_SCROLL, css_cursor, default_menus, web_engine, window
 use crate::profile::{ProfileSettings, subscribe};
 use js_sys::{Array, Error as JsError, Function, Reflect};
 use rouge_core::{
-    Appearance, EditAction, Events, Font, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Point,
-    PointerButton, TouchPhase, Ui, WindowCommand, WindowId, mailbox,
+    Appearance, EditAction, Events, Font, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Pacing,
+    Point, PointerButton, TouchPhase, Ui, WindowCommand, WindowId, mailbox,
 };
 use rouge_reactive::Runtime;
 use rouge_render::{Edges, Gpu, Warmup};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::mem::{forget, replace, take};
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 use wasm_bindgen::closure::Closure;
@@ -57,6 +58,9 @@ enum Source {
 }
 
 const PINCH_PER_PIXEL: f64 = 0.01;
+const FRAME_MS: Range<f64> = 4.0..50.0;
+const FRAME_SMOOTHING: f64 = 0.1;
+const SPARE_WORK: f64 = 0.75;
 const KEYBOARD_SLACK: f32 = 1.0;
 const PAGE_EVENTS: &[&str] = &["resize", "scroll", "focus", "blur", "hashchange"];
 const DOCUMENT_EVENTS: &[&str] = &["visibilitychange"];
@@ -255,18 +259,35 @@ struct State {
     touch: Option<i32>,
     last_frame: Option<f64>,
     frame_ms: f64,
+    work_ms: f64,
+    target: Option<Instant>,
     commands: Vec<WindowCommand>,
 }
 
 impl State {
-    fn tick(&mut self, time: f64) -> Duration {
-        if let Some(last) = self.last_frame.replace(time) {
+    fn tick(&mut self, time: f64, chained: bool) -> Duration {
+        let last = self.last_frame.replace(time);
+        let spare = self.work_ms < self.frame_ms * SPARE_WORK;
+        if let Some(last) = last.filter(|_| chained && spare) {
             let delta = time - last;
-            if (4.0..50.0).contains(&delta) {
-                self.frame_ms += (delta - self.frame_ms) * 0.1;
+            if FRAME_MS.contains(&delta) {
+                self.frame_ms += (delta - self.frame_ms) * FRAME_SMOOTHING;
             }
         }
+        self.interval()
+    }
+
+    fn interval(&self) -> Duration {
         Duration::from_secs_f64(self.frame_ms / 1000.0)
+    }
+
+    fn target(&mut self, time: f64, now: f64) -> Instant {
+        let wall = Instant::now();
+        let age = Duration::from_secs_f64(((now - time) / 1000.0).max(0.0));
+        let target = wall.checked_sub(age).unwrap_or(wall) + self.interval();
+        *self
+            .target
+            .insert(self.target.map_or(target, |last| last.max(target)))
     }
 }
 
@@ -283,6 +304,8 @@ struct Host {
     runtime: Runtime,
     clipboard: WebClipboard,
     frame: Cell<Option<i32>>,
+    chained: Cell<bool>,
+    warmed: Cell<bool>,
     timer: Cell<Option<i32>>,
     wake: Closure<dyn FnMut()>,
     rect: RefCell<Option<DomRect>>,
@@ -358,6 +381,7 @@ impl Host {
                 pixels,
                 scale: scale as f32,
                 interval: Duration::from_secs_f64(1.0 / 60.0),
+                pacing: Pacing::Host,
                 epoch,
                 appearance: appearance(&window),
                 input: input_kind(&window),
@@ -408,11 +432,15 @@ impl Host {
                 touch: None,
                 last_frame: None,
                 frame_ms: 1000.0 / 60.0,
+                work_ms: 0.0,
+                target: None,
                 commands: Vec::new(),
             }),
             runtime,
             clipboard,
             frame: Cell::new(None),
+            chained: Cell::new(false),
+            warmed: Cell::new(false),
             timer: Cell::new(None),
             wake,
             rect: RefCell::new(Some(rect)),
@@ -445,16 +473,22 @@ impl Host {
             return;
         };
         change(self, &mut state);
+        if !self.document.hidden() {
+            drop(state);
+            self.schedule();
+            return;
+        }
         self.commands(&mut state);
         let due = self.due(&mut state);
+        let interval = state.interval();
         drop(state);
-        self.schedule_at(due);
+        self.schedule_at(due, interval);
     }
 
-    fn schedule_at(&self, due: Option<Instant>) {
+    fn schedule_at(&self, due: Option<Instant>, interval: Duration) {
         let Some(due) = due else { return };
         let delay = due.saturating_duration_since(Instant::now());
-        if delay.is_zero() {
+        if delay <= interval {
             self.schedule();
             return;
         }
@@ -462,7 +496,10 @@ impl Host {
             self.window.clear_timeout_with_handle(timer);
         }
         let callback = self.wake.as_ref().unchecked_ref();
-        let millis = delay.as_millis().try_into().unwrap_or(i32::MAX);
+        let millis = (delay.saturating_sub(interval))
+            .as_millis()
+            .try_into()
+            .unwrap_or(i32::MAX);
         self.timer.set(
             self.window
                 .set_timeout_with_callback_and_timeout_and_arguments_0(callback, millis)
@@ -561,12 +598,16 @@ impl Host {
 
     fn draw(&self, time: f64) {
         self.frame.set(None);
+        let chained = self.chained.replace(false);
         let _entered = self.runtime.enter();
         let Ok(mut state) = self.state.try_borrow_mut() else {
             self.schedule();
             return;
         };
-        let interval = state.tick(time);
+        let started = Instant::now();
+        let interval = state.tick(time, chained);
+        let now = self.window.performance().map_or(time, |clock| clock.now());
+        let target = state.target(time, now);
         state.driver.configure(|config| config.interval = interval);
         if self.resized.take() {
             let scale = self.window.device_pixel_ratio() as f32;
@@ -581,16 +622,34 @@ impl Host {
         }
         self.commands(&mut state);
         pump(&mut state);
-        if state.driver.frame_due(Instant::now()).is_some() {
+        let due = state.driver.frame_due(Instant::now());
+        if due.is_some_and(|due| due <= target) {
             state.driver.step();
         }
-        state.compositor.turn();
+        state.compositor.turn_at(target);
         pump(&mut state);
+        if !self.warmed.get() && state.driver.has_presented() {
+            self.warmed.set(true);
+            self.warm_soon();
+        }
         let due = self.due(&mut state);
         let input = self.sync(&mut state);
+        state.work_ms = started.elapsed().as_secs_f64() * 1000.0;
         drop(state);
         self.place_input(input, false);
-        self.schedule_at(due);
+        self.schedule_at(due, interval);
+        self.chained.set(self.frame.get().is_some());
+    }
+
+    fn warm_soon(&self) {
+        let id = self.id;
+        let warm = Closure::once_into_js(move || {
+            if let Some(host) = host(id) {
+                host.update(|_, state| state.compositor.finish_warmup());
+            }
+        });
+        let _ = (self.window)
+            .set_timeout_with_callback_and_timeout_and_arguments_0(warm.unchecked_ref(), 0);
     }
 
     fn sync(&self, state: &mut State) -> Option<TextInput> {

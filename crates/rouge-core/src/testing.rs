@@ -1,6 +1,6 @@
 use crate::access::{Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId};
 use crate::animation::{Ease, Tween};
-use crate::compositor::{CompositorActor, Message, WindowConfig, WindowId};
+use crate::compositor::{CompositorActor, Message, Pacing, WindowConfig, WindowId};
 use crate::container::InputKind;
 use crate::event::{FileDropPhase, PointerButton, TouchPhase};
 use crate::explain::Explanation;
@@ -240,6 +240,7 @@ impl TestUi {
             let config = WindowConfig {
                 interval: Duration::from_secs_f64(self.interval),
                 visible: true,
+                pacing: Pacing::Compositor,
             };
             let (width, height) = self.ui.pixel_size();
             let gpu = headless_gpu()?.with_warmup(take(&mut self.warmup));

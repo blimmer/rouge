@@ -15,7 +15,7 @@ use pollster::block_on;
 use rouge_core::access::TreeUpdate;
 use rouge_core::{
     CompositorEvent, Decorations, FileDropPhase, Font, ImeEvent, InputKind, Key, KeyEvent, Menu,
-    Modifiers, WindowCommand, WindowId as LinkWindow,
+    Modifiers, Pacing, WindowCommand, WindowId as LinkWindow,
 };
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
@@ -184,6 +184,7 @@ impl Runner {
             pixels: (physical.width, physical.height),
             scale: (window.scale_factor() * text_scale) as f32,
             interval,
+            pacing: Pacing::Compositor,
             epoch: compositor.epoch,
             appearance: self
                 .platform

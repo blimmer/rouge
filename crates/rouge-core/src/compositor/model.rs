@@ -604,6 +604,11 @@ impl Layer {
         )
     }
 
+    fn cycle(&self) -> Option<f64> {
+        let (keyframes, _) = self.keyframes.as_ref()?;
+        (!keyframes.is_finished(f64::INFINITY)).then(|| f64::from(keyframes.length()))
+    }
+
     fn next_change(&self, at: f64) -> Option<f64> {
         let running = latest(self.motion_ends())
             .filter(|end| *end > at)
@@ -825,6 +830,20 @@ impl LayerModel {
             .map(|_| since);
         let layers = (self.layers.values()).filter_map(|layer| layer.next_change(since));
         motions.chain(layers).reduce(f64::min)
+    }
+
+    pub fn ambient_period(&self, at: f64) -> Option<f64> {
+        let motions = self.motions.values().filter_map(Animated::end);
+        let layers = self.layers.values().filter_map(Layer::rests_at);
+        if motions.chain(layers).any(|end| end > at) {
+            return None;
+        }
+        Some(
+            self.layers
+                .values()
+                .filter_map(Layer::cycle)
+                .fold(0.0, f64::max),
+        )
     }
 
     pub fn motion_end(&self, id: MotionId) -> Option<f64> {
