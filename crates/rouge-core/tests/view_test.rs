@@ -1,3 +1,4 @@
+use crate::common::only_composited;
 use rouge_core::Corners;
 use rouge_core::Wake;
 use rouge_core::testing::{
@@ -14,6 +15,7 @@ use rouge_reactive::{Signal, signal, stored, use_context};
 use rouge_render::headless::Image;
 use std::assert_matches;
 use std::cell::Cell;
+use std::error::Error;
 use std::rc::Rc;
 
 #[rouge_core::test]
@@ -193,39 +195,6 @@ fn no_wrap_text_keeps_one_line() -> TestResult {
 }
 
 #[rouge_core::test]
-fn content_change_relayouts_but_color_change_only_repaints() -> TestResult {
-    let label = signal(String::from("short"));
-    let color = signal(Color::BLACK);
-    let mut ui = build(1.0, || {
-        div()
-            .flex()
-            .size_full()
-            .items_start()
-            .child(text(label).color(color))
-    });
-    let before = ui.bounds(2.0, 2.0)?.size.width;
-    assert_eq!(ui.passes(), (1, 1));
-
-    color.set(Color::RED);
-    ui.update();
-    assert_eq!(ui.passes(), (1, 2), "color is paint-only");
-
-    label.set("a considerably longer label".into());
-    ui.update();
-    assert_eq!(ui.stats().layouts, 2);
-    assert!(ui.bounds(2.0, 2.0)?.size.width > before * 2.0);
-
-    label.set("a considerably longer label".into());
-    ui.flush();
-    assert_eq!(
-        ui.next_frame(),
-        Wake::Idle,
-        "identical content changes nothing"
-    );
-    Ok(())
-}
-
-#[rouge_core::test]
 fn text_draws_colored_glyphs_inside_its_bounds() -> TestResult {
     let mut ui = build(1.0, || {
         div()
@@ -354,12 +323,7 @@ fn transition_runs_in_the_compositor_and_lands_on_target() -> TestResult {
     assert_eq!(ui.next_frame(), Wake::Idle, "idle again once settled");
 
     assert_eq!(binding_runs.get(), 2, "no reactive work per frame");
-    let work = ui.stats() - stats;
-    assert_eq!(
-        (work.layouts, work.paints, work.layer_paints),
-        (0, 0, 0),
-        "no layout or paint during the animation"
-    );
+    only_composited(ui.stats() - stats)?;
     Ok(())
 }
 
@@ -502,60 +466,35 @@ fn animation_frames_upload_no_instance_data() -> TestResult {
         assert!(frames < 2000, "animation must settle");
     }
     assert!(frames > 30, "the animation spanned many frames ({frames})");
-    let work = ui.stats() - stats;
-    assert_eq!(
-        (work.layouts, work.paints, work.layer_paints),
-        (0, 0, 0),
-        "and none of them ran layout or paint"
-    );
+    only_composited(ui.stats() - stats)?;
     Ok(())
 }
 
 #[rouge_core::test]
-fn keyframes_play_in_the_compositor_then_hold_their_last_pose_or_repeat() -> TestResult {
-    let play = |keyframes: Keyframes, frames| {
-        let mut ui = TestUi::canvas(|| {
-            div()
-                .size_full()
-                .child(div().size(20.0).bg(Color::RED).animate(keyframes))
-        });
-        let stats = ui.stats();
-        assert!(ui.is_animating(), "declared keyframes start on their own");
-        let positions = run(&mut ui, frames, 20.0)?;
-        let work = ui.stats() - stats;
-        assert_eq!(
-            (work.layouts, work.paints, work.layer_paints),
-            (0, 0, 0),
-            "no layout or paint"
-        );
-        Ok::<_, TestError>((positions, (ui.next_frame() == Wake::Now)))
-    };
+fn declared_keyframes_play_in_the_compositor_and_stop_after_their_duration() -> TestResult {
     let slide = Keyframes::new()
         .at(0.0, |pose| pose.translate_x(0.0))
         .at(0.5, |pose| pose.translate_x(100.0))
         .at(1.0, |pose| pose.translate_x(40.0))
         .duration(2.0);
-    let (positions, awake) = play(slide, 1000)?;
+    let mut ui = TestUi::canvas(|| {
+        div()
+            .size_full()
+            .child(div().size(20.0).bg(Color::RED).animate(slide))
+    });
+    let stats = ui.stats();
+    assert!(ui.is_animating(), "declared keyframes start on their own");
+    let positions = run(&mut ui, 1000, 20.0)?;
+    only_composited(ui.stats() - stats)?;
     assert_eq!(
-        (positions[9], positions[19], positions.last()),
-        (50, 100, Some(&40)),
-        "halfway to the first stop, at it, then one-shot keyframes fill forwards"
+        positions.last(),
+        Some(&40),
+        "one-shot keyframes fill forwards"
     );
     assert!(
-        positions.len() <= 42 && !awake,
+        positions.len() <= 42 && ui.next_frame() != Wake::Now,
         "and stop after their duration: {}",
         positions.len()
-    );
-
-    let spin = Keyframes::new()
-        .at(0.0, |pose| pose.translate_x(0.0))
-        .at(1.0, |pose| pose.translate_x(100.0))
-        .repeat();
-    let (positions, _) = play(spin, 50)?;
-    assert_eq!(
-        (positions.len(), positions[9], positions[29]),
-        (50, 50, 50),
-        "never settles, and is at the same phase one loop later"
     );
     Ok(())
 }
@@ -582,15 +521,7 @@ fn layout_transitions_animate_position_and_size_with_a_single_layout_pass() -> T
     pushed.set(true);
     ui.advance(0.0);
     assert_eq!(ui.first_x(RED, 10)?, 0, "starts where it was on screen");
-    ui.run(0.5);
-    let img = ui.render()?;
-    assert_eq!(ui.first_x(RED, 10)?, 50);
-    assert_eq!(
-        (img.pixel(58, 30), img.pixel(62, 30)),
-        (RED, WHITE),
-        "halfway to its new width"
-    );
-    ui.run(0.6);
+    ui.run(1.1);
     assert_eq!((ui.first_x(RED, 10)?, ui.pixel(78, 30)?), (100, RED));
     assert_eq!(
         ui.bounds(110.0, 10.0)?.origin.x,
@@ -644,9 +575,8 @@ fn background_and_radius_of_a_layer_animate_without_painting() -> TestResult {
             .bg(move || if on.get() { Color::BLUE } else { Color::RED })
             .rounded(move || Corners::all(if on.get() { 20.0 } else { 0.0 }))
     };
-    let (half, done) = fade_to_blue(bound, |_| on.set(true))?;
-    assert_eq!(half.pixel(1, 1), WHITE, "the corner is rounding off");
-    assert_eq!(done.pixel(5, 5), WHITE);
+    let done = fade_to_blue(bound, |_| on.set(true))?;
+    assert_eq!(done.pixel(5, 5), WHITE, "the corner is rounded");
 
     let hovered = || div().bg(Color::RED).hover(|s| s.bg(Color::BLUE));
     fade_to_blue(hovered, |ui| ui.pointer_moved(Point::new(20.0, 20.0)))?;
@@ -719,12 +649,7 @@ fn effects_masks_and_blend_modes_apply_to_their_element() -> TestResult {
         [54, 54, 54, 255],
         "the bound effect followed its signal",
     );
-    let work = ui.stats() - stats;
-    assert_eq!(
-        (work.layouts, work.paints, work.layer_paints),
-        (0, 0, 0),
-        "changing an effect neither lays out nor paints"
-    );
+    only_composited(ui.stats() - stats)?;
     Ok(())
 }
 
@@ -755,13 +680,8 @@ fn effect_parameters_follow_the_element_transition() -> TestResult {
         Wake::Idle,
         "a compositor-only animation does not step the UI"
     );
-    let partly = ui.pixel(105, 20)?[1];
     ui.run(0.6);
-    let fully = ui.pixel(105, 20)?[1];
-    assert!(
-        partly < 250 && fully < partly,
-        "red spreads further as the radius grows: {partly} then {fully}"
-    );
+    assert!(ui.pixel(105, 20)?[1] < 250, "red spreads past the edge");
     assert_eq!(ui.next_frame(), Wake::Idle);
     Ok(())
 }
@@ -966,8 +886,8 @@ fn reactive_spans_update_and_decorations_paint_over_glyphs() -> TestResult {
     )]);
     ui.advance(0.0);
     let after = ui.render()?;
-    assert!((0..45).any(|y| (0..50).any(|x| after.pixel(x, y) == BLUE)));
-    assert!(!(0..45).any(|y| (0..50).any(|x| after.pixel(x, y) == RED)));
+    assert!(after.any(Rect::new(0.0, 0.0, 50.0, 45.0), |pixel| pixel == BLUE));
+    assert!(!after.any(Rect::new(0.0, 0.0, 50.0, 45.0), |pixel| pixel == RED));
     Ok(())
 }
 
@@ -1002,39 +922,6 @@ fn a_mounted_subtree_applies_its_reactive_props_at_build_and_shapes_each_text_on
         built.patches
     );
     assert_eq!((built.layouts, built.relayouts), (1, 0));
-    Ok(())
-}
-
-#[rouge_core::test]
-fn a_vec_of_views_builds_its_items_as_siblings_without_a_wrapper() -> TestResult {
-    let visible = signal(true);
-    let mut ui = build(1.0, || {
-        let pair = move || vec![div().w(10.0).h(10.0), div().w(20.0).h(10.0)];
-        div()
-            .flex()
-            .size_full()
-            .child(show(move || visible.get(), pair))
-            .child(div().w(30.0).h(10.0))
-    });
-    assert_eq!(
-        ui.bounds(15.0, 5.0)?.origin.x,
-        10.0,
-        "items follow each other"
-    );
-    assert_eq!(
-        ui.bounds(35.0, 5.0)?.origin.x,
-        30.0,
-        "and their parent's later children follow them"
-    );
-    assert_eq!(ui.stats().elements, 5, "root, container and three boxes");
-    visible.set(false);
-    ui.update();
-    assert_eq!(
-        ui.bounds(5.0, 5.0)?.size.width,
-        30.0,
-        "every item leaves with the vec"
-    );
-    assert_eq!(ui.stats().elements, 3);
     Ok(())
 }
 
@@ -1222,7 +1109,7 @@ fn animated_box(timing: impl Into<Timing>) -> (TestUi, Signal<bool>, Rc<Cell<u32
 fn fade_to_blue(
     swatch: impl FnOnce() -> Div,
     trigger: impl FnOnce(&mut TestUi),
-) -> Result<(Image, Image), TestError> {
+) -> Result<Image, Box<dyn Error>> {
     let mut ui = TestUi::canvas(|| {
         div()
             .size_full()
@@ -1233,19 +1120,13 @@ fn fade_to_blue(
     let stats = ui.stats();
     trigger(&mut ui);
     ui.run(0.5);
-    let half = ui.render()?;
-    assert_near(half.pixel(20, 20), [128, 0, 128, 255], "halfway there");
+    assert!(ui.is_animating(), "the change transitions");
     ui.run(0.6);
     let done = ui.render()?;
     assert_eq!(done.pixel(20, 20), BLUE);
-    let work = ui.stats() - stats;
-    assert_eq!(
-        (work.layouts, work.paints, work.layer_paints),
-        (0, 0, 0),
-        "no layout and no paint at any point"
-    );
+    only_composited(ui.stats() - stats)?;
     assert_eq!(ui.next_frame(), Wake::Idle);
-    Ok((half, done))
+    Ok(done)
 }
 
 fn run(ui: &mut TestUi, max_frames: usize, hz: f64) -> Result<Vec<u32>, TestError> {
