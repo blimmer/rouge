@@ -1,6 +1,6 @@
 use framer::github::Step;
 use framer::testing::render_preset;
-use framer::{DiskFs, Mode, Project};
+use framer::{DiskFs, MemoryFs, Mode, Project};
 use rouge_framer::{
     Action, Android, AndroidToolchain, Channel, Device, GitHubPages, GitHubReleases, Ios, Linux,
     Macos, Orientation, Packager, PlayInternal, PublishError, RougePublish, Target, TestFlight,
@@ -8,19 +8,22 @@ use rouge_framer::{
 };
 use rouge_update::SecretKey;
 use serde_json::{Value, json};
+use std::error::Error;
 use std::fs;
-use std::io::Error;
+use std::io::Error as IoError;
 use tempfile::tempdir;
 
 #[test]
-fn only_generates_enabled_targets() -> Result<(), Box<dyn std::error::Error>> {
+fn only_generates_enabled_targets() -> TestResult {
     let fs = render_preset(RougePublish::new(APP_ID).web(GitHubPages))?;
-    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
+    let workflow = file(&fs, WORKFLOW)?;
     assert!(fs.get("PUBLISHING.md").is_none());
-    assert!(workflow.contains("options: [all, web]"));
-    assert!(workflow.contains("actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e"));
-    assert!(!workflow.contains("secrets."));
-    let steps = [
+    workflow.has(&[
+        "options: [all, web]",
+        "actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e",
+    ]);
+    workflow.lacks(&["secrets.", "cargo rouge build ios"]);
+    workflow.ordered(&[
         "sudo apt-get update && sudo apt-get install -y binaryen brotli",
         "taiki-e/install-action@",
         "run: cargo rouge build web",
@@ -28,63 +31,64 @@ fn only_generates_enabled_targets() -> Result<(), Box<dyn std::error::Error>> {
         "actions/upload-pages-artifact@",
         "actions/deploy-pages@",
         "run: cargo rouge publish web",
-    ];
-    let mut remaining = workflow;
-    for step in steps {
-        (_, remaining) = remaining.split_once(step).ok_or_else(|| missing(step))?;
-    }
-    assert!(!workflow.contains("cargo rouge build ios"));
+    ])?;
     assert!(fs.get("mise.toml").is_none());
     assert!(fs.paths().all(|path| !path.starts_with(".rouge")));
     Ok(())
 }
 
 #[test]
-fn renders_a_full_default_branch_workflow() -> Result<(), Box<dyn std::error::Error>> {
+fn renders_a_full_default_branch_workflow() -> TestResult {
     let fs = render_preset(all_targets())?;
-    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
-    assert!(workflow.contains("options: [all, web, linux, macos, ios, android]"));
-    assert!(!workflow.contains("@@"));
-    assert!(!workflow.contains("pull_request"));
+    let workflow = file(&fs, WORKFLOW)?;
+    workflow.has(&[
+        "options: [all, web, linux, macos, ios, android]",
+        "ROUGE_CHANNEL: ${{ inputs.channel }}",
+        "ROUGE_BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}",
+        "permissions:\n  contents: read",
+    ]);
+    workflow.lacks(&[
+        "@@",
+        "pull_request",
+        "secrets.IOS_PROFILE_BASE64",
+        "PLAY_SERVICE_ACCOUNT_JSON",
+    ]);
     assert_eq!(
         workflow
+            .text
             .matches("github.event.repository.default_branch")
             .count(),
         6
     );
-    assert!(workflow.contains("ROUGE_CHANNEL: ${{ inputs.channel }}"));
-    assert!(
-        workflow.contains("ROUGE_BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}")
-    );
-    assert!(workflow.contains("permissions:\n  contents: read"));
-    assert_eq!(workflow.matches("id-token: write").count(), 2);
+    assert_eq!(workflow.text.matches("id-token: write").count(), 2);
     for target in ["web", "linux", "macos"] {
-        let job = workflow_job(workflow, target)?;
-        assert!(job.contains(&format!("run: cargo rouge build {target}")));
-        assert!(job.contains(&format!("run: cargo rouge publish {target}")));
-        assert_eq!(job.contains("id-token: write"), target == "web");
-        assert!(!job.contains("include-hidden-files"));
+        let job = workflow.job(target)?;
+        job.has(&[
+            &format!("run: cargo rouge build {target}"),
+            &format!("run: cargo rouge publish {target}"),
+        ]);
+        assert_eq!(job.text.contains("id-token: write"), target == "web");
+        job.lacks(&["include-hidden-files"]);
     }
     for (target, secret) in [
         ("ios", "APPLE_API_KEY"),
         ("android", "ANDROID_UPLOAD_KEYSTORE_BASE64"),
     ] {
-        let job = workflow_job(workflow, target)?;
-        for expected in [
+        let job = workflow.job(target)?;
+        job.has(&[
             "inputs.channel != 'production'",
             &format!("inputs.target == '{target}'"),
             &format!("inputs.channel == 'preview' && secrets.{secret} || ''"),
             "include-hidden-files",
-        ] {
-            assert!(job.contains(expected), "missing {expected} in {job}");
-        }
+        ]);
         assert_eq!(
-            job.matches(&format!("run: cargo rouge build {target}"))
+            job.text
+                .matches(&format!("run: cargo rouge build {target}"))
                 .count(),
             1
         );
-        assert!(!job.contains("id-token: write"));
-        for line in job.lines().filter(|line| line.contains("secrets.")) {
+        job.lacks(&["id-token: write"]);
+        for line in job.text.lines().filter(|line| line.contains("secrets.")) {
             assert!(line.contains("inputs.channel == 'preview'"), "{line}");
         }
     }
@@ -95,15 +99,13 @@ fn renders_a_full_default_branch_workflow() -> Result<(), Box<dyn std::error::Er
         ),
         ("android", "run: cargo rouge setup android"),
     ] {
-        let job = workflow_job(workflow, target)?;
-        let (_, after) = job
-            .split_once("name: Install cargo-binstall")
-            .ok_or_else(|| missing("cargo-binstall"))?;
-        assert!(after.contains(setup), "missing {setup} in {job}");
+        workflow
+            .job(target)?
+            .ordered(&["name: Install cargo-binstall", setup])?;
     }
-    assert!(!workflow_job(workflow, "linux")?.contains("cargo-binstall"));
-    let preview = workflow_job(workflow, "android-preview")?;
-    for expected in [
+    workflow.job("linux")?.lacks(&["cargo-binstall"]);
+    let preview = workflow.job("android-preview")?;
+    preview.has(&[
         "inputs.channel == 'preview'",
         "rouge-android-preview",
         "id-token: write",
@@ -113,21 +115,10 @@ fn renders_a_full_default_branch_workflow() -> Result<(), Box<dyn std::error::Er
         "steps.auth.outputs.credentials_file_path",
         "r0adkll/upload-google-play@",
         "packageName: com.example.app",
-    ] {
-        assert!(
-            preview.contains(expected),
-            "missing {expected} in {preview}"
-        );
-    }
-    assert!(!preview.contains("secrets."));
-    assert!(!preview.contains("github.run_attempt"));
-    assert!(!workflow.contains("secrets.IOS_PROFILE_BASE64"));
-    assert!(!workflow.contains("PLAY_SERVICE_ACCOUNT_JSON"));
+    ]);
+    preview.lacks(&["secrets.", "github.run_attempt"]);
     if let Some(path) = std::env::var_os("ROUGE_TEST_WORKFLOW") {
-        std::fs::write(path, workflow).map_err(|source| framer::FramerError::Io {
-            path: WORKFLOW.into(),
-            source,
-        })?;
+        fs::write(path, workflow.text)?;
     }
     Ok(())
 }
@@ -158,14 +149,10 @@ fn validates_identity_and_platform_requirements() {
 }
 
 #[test]
-fn adds_the_packaging_command_as_a_cargo_alias() -> Result<(), Box<dyn std::error::Error>> {
+fn adds_the_packaging_command_as_a_cargo_alias() -> TestResult {
     let fs = render_preset(RougePublish::new(APP_ID).web(GitHubPages))?;
-    let config = fs
-        .get(".cargo/config.toml")
-        .ok_or_else(|| missing(".cargo/config.toml"))?;
-    assert!(
-        config.contains("rouge = \"run --quiet --locked --manifest-path .framer/Cargo.toml --\"")
-    );
+    file(&fs, ".cargo/config.toml")?
+        .has(&["rouge = \"run --quiet --locked --manifest-path .framer/Cargo.toml --\""]);
     Ok(())
 }
 
@@ -181,7 +168,7 @@ fn rejects_targets_that_are_not_enabled() {
 }
 
 #[test]
-fn generated_files_pass_framer_check() -> Result<(), Box<dyn std::error::Error>> {
+fn generated_files_pass_framer_check() -> TestResult {
     let root = tempdir()?;
     let mut fs = DiskFs::new(root.path());
     let mut project = Project::new();
@@ -197,7 +184,7 @@ fn generated_files_pass_framer_check() -> Result<(), Box<dyn std::error::Error>>
 }
 
 #[test]
-fn adds_and_removes_only_the_simulator_task() -> Result<(), Box<dyn std::error::Error>> {
+fn adds_and_removes_only_the_simulator_task() -> TestResult {
     let root = tempdir()?;
     let mut fs = DiskFs::new(root.path());
     let mise_config = root.path().join("mise.toml");
@@ -232,7 +219,7 @@ fn adds_and_removes_only_the_simulator_task() -> Result<(), Box<dyn std::error::
 }
 
 #[test]
-fn only_publishes_preview_and_production_channels() -> Result<(), Box<dyn std::error::Error>> {
+fn only_publishes_preview_and_production_channels() -> TestResult {
     let app = tempdir()?;
     fs::create_dir(app.path().join("src"))?;
     fs::write(
@@ -262,7 +249,7 @@ fn only_publishes_preview_and_production_channels() -> Result<(), Box<dyn std::e
 }
 
 #[test]
-fn platform_options_change_the_generated_workflow() -> Result<(), Box<dyn std::error::Error>> {
+fn platform_options_change_the_generated_workflow() -> TestResult {
     let fs = render_preset(
         RougePublish::new(APP_ID)
             .icon("assets/icon.png")
@@ -283,22 +270,19 @@ fn platform_options_change_the_generated_workflow() -> Result<(), Box<dyn std::e
                 ),
             ),
     )?;
-    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
-    for expected in [
+    file(&fs, WORKFLOW)?.has(&[
         "timeout-minutes: 20",
         "apt-get install -y libfontconfig1-dev libasound2-dev",
         "runs-on: macos-15",
         "runs-on: macos-26-xlarge",
         "name: Install xcbeautify",
         "java-version: \"21\"",
-    ] {
-        assert!(workflow.contains(expected), "missing {expected}");
-    }
+    ]);
     Ok(())
 }
 
 #[test]
-fn desktop_platforms_build_downloads_for_dist_releases() -> Result<(), Box<dyn std::error::Error>> {
+fn desktop_platforms_build_downloads_for_dist_releases() -> TestResult {
     let fs = render_preset(
         RougePublish::new(APP_ID)
             .icon("assets/icon.png")
@@ -309,28 +293,25 @@ fn desktop_platforms_build_downloads_for_dist_releases() -> Result<(), Box<dyn s
                     .release_with_dist("app-desktop-v"),
             ),
     )?;
-    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
-    assert!(!workflow.contains("push:"));
-    assert!(!workflow.contains("refs/tags/"));
-    assert!(workflow.contains("ROUGE_CHANNEL: ${{ inputs.channel }}\n"));
-    assert!(workflow_job(workflow, "macos")?.contains("cargo rouge publish macos"));
+    let workflow = file(&fs, WORKFLOW)?;
+    workflow.lacks(&["push:", "refs/tags/"]);
+    workflow.has(&["ROUGE_CHANNEL: ${{ inputs.channel }}\n"]);
+    workflow.job("macos")?.has(&["cargo rouge publish macos"]);
 
-    let dist = fs
-        .get(DIST_WORKFLOW)
-        .ok_or_else(|| missing(DIST_WORKFLOW))?;
-    for expected in [
+    let dist = file(&fs, DIST_WORKFLOW)?;
+    dist.has(&[
         "on:\n  workflow_call:\n    inputs:\n      plan:\n        required: true\n        type: string\n",
         "ROUGE_CHANNEL: production\n",
         "permissions:\n  contents: read\n",
-    ] {
-        assert!(dist.contains(expected), "missing {expected} in {dist}");
-    }
-    let job = workflow_job(dist, "macos")?;
-    assert!(job.starts_with("    if: ${{ startsWith(github.ref, 'refs/tags/app-desktop-v') }}\n"));
-    assert!(job.contains("    environment: rouge-macos-production\n"));
-    assert!(!job.contains("inputs.channel"));
-    assert!(!job.contains("contents: write"));
-    let steps = [
+    ]);
+    let job = dist.job("macos")?;
+    assert!(
+        job.text
+            .starts_with("    if: ${{ startsWith(github.ref, 'refs/tags/app-desktop-v') }}\n")
+    );
+    job.has(&["    environment: rouge-macos-production\n"]);
+    job.lacks(&["inputs.channel", "contents: write"]);
+    job.ordered(&[
         "name: Custom setup",
         "name: Install cargo-binstall",
         "run: cargo rouge setup macos",
@@ -339,11 +320,7 @@ fn desktop_platforms_build_downloads_for_dist_releases() -> Result<(), Box<dyn s
         "run: cargo rouge stage macos",
         "name: artifacts-rouge-macos",
         "path: .rouge/out/macos/dist/*",
-    ];
-    let mut remaining = job;
-    for step in steps {
-        (_, remaining) = remaining.split_once(step).ok_or_else(|| missing(step))?;
-    }
+    ])?;
 
     let fs = render_preset(RougePublish::new(APP_ID).desktop(GitHubReleases))?;
     assert!(fs.get(DIST_WORKFLOW).is_none());
@@ -353,75 +330,50 @@ fn desktop_platforms_build_downloads_for_dist_releases() -> Result<(), Box<dyn s
 
 #[test]
 fn rejects_platform_options_rouge_cannot_build() {
+    let app = || RougePublish::new(APP_ID);
+    let android = || Android::new(PlayInternal);
+    let linux = || Linux::new(GitHubReleases);
+    let macos = || Macos::new(GitHubReleases);
     let ios = || Ios::new(TestFlight::new("12345"));
+    let ios_app = || app().icon("icon.png");
+    let gradle = AndroidToolchain::new().gradle("9.5", "not-a-digest");
     for (bad, reason) in vec![
+        (app().android(android().min_sdk(24)), "API level 30"),
+        (app().android(android().target_sdk(27)), "target_sdk"),
+        (app().android(android().compile_sdk(35)), "compile_sdk"),
         (
-            RougePublish::new(APP_ID).android(Android::new(PlayInternal).min_sdk(24)),
-            "API level 30",
-        ),
-        (
-            RougePublish::new(APP_ID).android(Android::new(PlayInternal).target_sdk(27)),
-            "target_sdk",
-        ),
-        (
-            RougePublish::new(APP_ID).android(Android::new(PlayInternal).compile_sdk(35)),
-            "compile_sdk",
-        ),
-        (
-            RougePublish::new(APP_ID).android(
-                Android::new(PlayInternal)
-                    .toolchain(AndroidToolchain::new().gradle("9.5", "not-a-digest")),
-            ),
+            app().android(android().toolchain(gradle)),
             "AndroidToolchain::gradle",
         ),
         (
-            RougePublish::new(APP_ID)
-                .android(Android::new(PlayInternal).permission("INTERNET\" />")),
+            app().android(android().permission("INTERNET\" />")),
             "permission name",
         ),
+        (ios_app().ios(ios().minimum_os("16.4")), "iOS 17.0"),
+        (ios_app().ios(ios().devices([])), "Device::Phone"),
         (
-            RougePublish::new(APP_ID)
-                .icon("icon.png")
-                .ios(ios().minimum_os("16.4")),
-            "iOS 17.0",
-        ),
-        (
-            RougePublish::new(APP_ID)
-                .icon("icon.png")
-                .ios(ios().devices([])),
-            "Device::Phone",
-        ),
-        (
-            RougePublish::new(APP_ID)
-                .icon("icon.png")
-                .ios(ios().orientations([Orientation::Portrait; 0])),
+            ios_app().ios(ios().orientations([Orientation::Portrait; 0])),
             "orientation",
         ),
+        (app().macos(macos().minimum_os("latest")), "macOS version"),
         (
-            RougePublish::new(APP_ID).macos(Macos::new(GitHubReleases).minimum_os("latest")),
-            "macOS version",
-        ),
-        (
-            RougePublish::new(APP_ID)
-                .linux(Linux::new(GitHubReleases).apt_packages(["curl; rm -rf /"])),
+            app().linux(linux().apt_packages(["curl; rm -rf /"])),
             "apt package",
         ),
         (
-            RougePublish::new(APP_ID).macos(Macos::new(GitHubReleases).id("com.example.App")),
+            app().macos(macos().id("com.example.App")),
             "reverse-DNS app ID",
         ),
         (
-            RougePublish::new(APP_ID).linux(Linux::new(GitHubReleases).release_with_dist("v*")),
+            app().linux(linux().release_with_dist("v*")),
             "release tag prefix",
         ),
         (
-            RougePublish::new(APP_ID).macos(Macos::new(GitHubReleases).icon("../icon.png")),
+            app().macos(macos().icon("../icon.png")),
             "repository-relative PNG",
         ),
         (
-            RougePublish::new(APP_ID)
-                .name("App/Name")
-                .macos(GitHubReleases),
+            app().name("App/Name").macos(GitHubReleases),
             "without / or :",
         ),
     ] {
@@ -435,7 +387,7 @@ fn rejects_platform_options_rouge_cannot_build() {
 }
 
 #[test]
-fn generates_an_xcode_project_from_typed_ios_options() -> Result<(), Box<dyn std::error::Error>> {
+fn generates_an_xcode_project_from_typed_ios_options() -> TestResult {
     let fs = render_preset(
         RougePublish::new(APP_ID)
             .name("Fixture")
@@ -451,20 +403,17 @@ fn generates_an_xcode_project_from_typed_ios_options() -> Result<(), Box<dyn std
                     .entitlement("aps-environment", "production"),
             ),
     )?;
-    let file = |path: &'static str| fs.get(path).ok_or_else(|| missing(path));
-    let project = file("ios/RougeApp.xcodeproj/project.pbxproj")?;
-    assert!(!project.contains("@@"));
-    for setting in [
+    let project = file(&fs, "ios/RougeApp.xcodeproj/project.pbxproj")?;
+    project.lacks(&["@@"]);
+    project.has(&[
         "IPHONEOS_DEPLOYMENT_TARGET = \"17.2.1\";",
         "TARGETED_DEVICE_FAMILY = \"1\";",
         "PRODUCT_BUNDLE_IDENTIFIER = \"com.example.app\";",
         "ROUGE_DISPLAY_NAME = \"Fixture\";",
         "CODE_SIGN_ENTITLEMENTS = App.entitlements;",
         "path = \"PrivacyInfo.xcprivacy\";",
-    ] {
-        assert_eq!(project.matches(setting).count().min(1), 1, "{setting}");
-    }
-    let info: Value = plist::from_bytes(file("ios/Info.plist")?.as_bytes())?;
+    ]);
+    let info: Value = plist::from_bytes(file(&fs, "ios/Info.plist")?.text.as_bytes())?;
     assert!(
         info.as_object()
             .is_some_and(|keys| keys.keys().all(|key| !key.starts_with("DT")))
@@ -483,17 +432,17 @@ fn generates_an_xcode_project_from_typed_ios_options() -> Result<(), Box<dyn std
     ] {
         assert_eq!(info[key], value, "{key}");
     }
-    let entitlements: Value = plist::from_bytes(file("ios/App.entitlements")?.as_bytes())?;
+    let entitlements: Value =
+        plist::from_bytes(file(&fs, "ios/App.entitlements")?.text.as_bytes())?;
     assert_eq!(entitlements["aps-environment"], "production");
-    let _: Value = plist::from_bytes(file("ios/PrivacyInfo.xcprivacy")?.as_bytes())?;
-    assert!(file("ios/cargo.sh")?.contains("cp \"icon.png\""));
-    assert!(file(".gitignore")?.contains("/ios/Assets.xcassets/AppIcon.appiconset/icon.png"));
+    let _: Value = plist::from_bytes(file(&fs, "ios/PrivacyInfo.xcprivacy")?.text.as_bytes())?;
+    file(&fs, "ios/cargo.sh")?.has(&["cp \"icon.png\""]);
+    file(&fs, ".gitignore")?.has(&["/ios/Assets.xcassets/AppIcon.appiconset/icon.png"]);
     Ok(())
 }
 
 #[test]
-fn generates_a_gradle_project_that_builds_the_rust_library()
--> Result<(), Box<dyn std::error::Error>> {
+fn generates_a_gradle_project_that_builds_the_rust_library() -> TestResult {
     let fs = render_preset(
         RougePublish::new(APP_ID)
             .name("It's an app")
@@ -501,10 +450,9 @@ fn generates_a_gradle_project_that_builds_the_rust_library()
             .package("fixture-app")
             .android(Android::new(PlayInternal).permission("android.permission.INTERNET")),
     )?;
-    let file = |path: &'static str| fs.get(path).ok_or_else(|| missing(path));
-    let gradle = file("android/build.gradle")?;
-    assert!(!gradle.contains("@@"));
-    for expected in [
+    let gradle = file(&fs, "android/build.gradle")?;
+    gradle.lacks(&["@@"]);
+    gradle.has(&[
         "id 'com.android.application' version '9.5.1'",
         "namespace 'com.example.app'",
         "compileSdk { version = release(37) }",
@@ -521,30 +469,30 @@ fn generates_a_gradle_project_that_builds_the_rust_library()
         "cargo', 'metadata', '--locked', '--format-version', '1', '--filter-platform', 'aarch64-linux-android",
         "android/src/main/java",
         "proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'",
-    ] {
-        assert!(gradle.contains(expected), "missing {expected} in {gradle}");
-    }
-    let manifest = file("android/src/main/AndroidManifest.xml")?;
-    assert!(manifest.contains("<uses-permission android:name=\"android.permission.INTERNET\" />"));
-    assert!(manifest.contains("android:icon=\"@drawable/rouge_icon\""));
-    assert!(manifest.contains("android:name=\".RougeActivity\""));
-    assert!(manifest.contains("android:windowSoftInputMode=\"adjustResize\""));
-    let activity = file("android/src/main/java/com/example/app/RougeActivity.java")?;
-    assert!(activity.contains("package com.example.app;"));
-    assert!(activity.contains("class RougeActivity extends GameActivity"));
-    assert!(activity.contains("public void stateChanged(State state, boolean dismissed)"));
+    ]);
+    file(&fs, "android/src/main/AndroidManifest.xml")?.has(&[
+        "<uses-permission android:name=\"android.permission.INTERNET\" />",
+        "android:icon=\"@drawable/rouge_icon\"",
+        "android:name=\".RougeActivity\"",
+        "android:windowSoftInputMode=\"adjustResize\"",
+    ]);
+    file(
+        &fs,
+        "android/src/main/java/com/example/app/RougeActivity.java",
+    )?
+    .has(&[
+        "package com.example.app;",
+        "class RougeActivity extends GameActivity",
+        "public void stateChanged(State state, boolean dismissed)",
+    ]);
     assert!(
         fs.paths()
             .all(|path| path != "android/src/main/java/rouge/webview/WebPage.java")
     );
-    assert!(
-        file("android/proguard-rules.pro")?.contains("-keep class com.example.app.RougeActivity")
-    );
-    assert!(
-        file("android/gradle/wrapper/gradle-wrapper.properties")?.contains("gradle-9.6.0-bin.zip")
-    );
-    assert!(file("android/settings.gradle")?.contains("rootProject.name = 'RougeApp'"));
-    assert!(file(".gitignore")?.contains("/android/src/*/jniLibs/"));
+    file(&fs, "android/proguard-rules.pro")?.has(&["-keep class com.example.app.RougeActivity"]);
+    file(&fs, "android/gradle/wrapper/gradle-wrapper.properties")?.has(&["gradle-9.6.0-bin.zip"]);
+    file(&fs, "android/settings.gradle")?.has(&["rootProject.name = 'RougeApp'"]);
+    file(&fs, ".gitignore")?.has(&["/android/src/*/jniLibs/"]);
     let web = render_preset(RougePublish::new(APP_ID).web(GitHubPages))?;
     assert!(
         web.paths()
@@ -554,7 +502,7 @@ fn generates_a_gradle_project_that_builds_the_rust_library()
 }
 
 #[test]
-fn update_publishing_signs_manifests_in_desktop_jobs() -> Result<(), Box<dyn std::error::Error>> {
+fn update_publishing_signs_manifests_in_desktop_jobs() -> TestResult {
     let key = public_key()?;
     let fs = render_preset(
         RougePublish::new(APP_ID)
@@ -567,35 +515,26 @@ fn update_publishing_signs_manifests_in_desktop_jobs() -> Result<(), Box<dyn std
                 ),
             ),
     )?;
-    let workflow = fs.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
+    let workflow = file(&fs, WORKFLOW)?;
     for target in ["linux", "macos"] {
-        let job = workflow_job(workflow, target)?;
-        let (_, after) = job
-            .split_once("name: Publish download")
-            .ok_or_else(|| missing("publish step"))?;
-        for expected in [
+        let (build, after) = workflow.job(target)?.split("name: Publish download")?;
+        build.lacks(&["ROUGE_UPDATE_SECRET_KEY"]);
+        after.has(&[
             "ROUGE_UPDATE_SECRET_KEY: ${{ secrets.ROUGE_UPDATE_SECRET_KEY }}",
             "ROUGE_UPDATE_ROLLOUT: ${{ vars.ROUGE_UPDATE_ROLLOUT }}",
             "ROUGE_UPDATE_NOTES: ${{ vars.ROUGE_UPDATE_NOTES }}",
             "ROUGE_UPDATE_MINIMUM_VERSION: ${{ vars.ROUGE_UPDATE_MINIMUM_VERSION }}",
             "name: Upload updates",
             "aws s3 sync .rouge/out/updates s3://bucket/app",
-        ] {
-            assert!(after.contains(expected), "missing {expected} in {job}");
-        }
-        let (build, _) = job
-            .split_once("name: Publish download")
-            .ok_or_else(|| missing("publish step"))?;
-        assert!(!build.contains("ROUGE_UPDATE_SECRET_KEY"));
+        ]);
     }
     let plain = render_preset(all_targets())?;
-    let plain = plain.get(WORKFLOW).ok_or_else(|| missing(WORKFLOW))?;
-    assert!(!plain.contains("ROUGE_UPDATE"));
+    file(&plain, WORKFLOW)?.lacks(&["ROUGE_UPDATE"]);
     Ok(())
 }
 
 #[test]
-fn rejects_update_settings_rouge_cannot_publish() -> Result<(), Box<dyn std::error::Error>> {
+fn rejects_update_settings_rouge_cannot_publish() -> TestResult {
     let key = public_key()?;
     let linux = |updates| {
         RougePublish::new(APP_ID)
@@ -622,8 +561,7 @@ fn rejects_update_settings_rouge_cannot_publish() -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn dist_releases_sign_updates_and_publish_the_feed_once_released()
--> Result<(), Box<dyn std::error::Error>> {
+fn dist_releases_sign_updates_and_publish_the_feed_once_released() -> TestResult {
     let key = public_key()?;
     let upload = Step::run("aws s3 sync .rouge/out/updates s3://bucket/app").name("Upload updates");
     let fs = render_preset(
@@ -639,57 +577,44 @@ fn dist_releases_sign_updates_and_publish_the_feed_once_released()
                     .permission("id-token", "write"),
             ),
     )?;
-    let dist = fs
-        .get(DIST_WORKFLOW)
-        .ok_or_else(|| missing(DIST_WORKFLOW))?;
-    let (build, stage) = workflow_job(dist, "macos")?
-        .split_once("name: Stage download for dist")
-        .ok_or_else(|| missing("stage step"))?;
-    for expected in [
+    let (build, stage) = file(&fs, DIST_WORKFLOW)?
+        .job("macos")?
+        .split("name: Stage download for dist")?;
+    stage.has(&[
         "ROUGE_UPDATE_SECRET_KEY: ${{ secrets.ROUGE_UPDATE_SECRET_KEY }}",
         "ROUGE_UPDATE_ROLLOUT: ${{ vars.ROUGE_UPDATE_ROLLOUT }}",
-    ] {
-        assert!(stage.contains(expected), "missing {expected} in {stage}");
-    }
-    assert!(!build.contains("ROUGE_UPDATE_SECRET_KEY"));
-    assert!(!stage.contains("Upload updates"));
+    ]);
+    build.lacks(&["ROUGE_UPDATE_SECRET_KEY"]);
+    stage.lacks(&["Upload updates"]);
 
-    let updates = fs
-        .get(UPDATES_WORKFLOW)
-        .ok_or_else(|| missing(UPDATES_WORKFLOW))?;
-    assert!(updates.contains(
-        "on:\n  workflow_call:\n    inputs:\n      plan:\n        required: true\n        type: string\n"
-    ));
-    let job = workflow_job(updates, "macos")?;
-    assert!(job.starts_with("    if: ${{ startsWith(github.ref, 'refs/tags/app-desktop-v') }}\n"));
-    for expected in [
+    let updates = file(&fs, UPDATES_WORKFLOW)?;
+    updates.has(&["on:\n  workflow_call:\n    inputs:\n      plan:\n        required: true\n        type: string\n"]);
+    let job = updates.job("macos")?;
+    assert!(
+        job.text
+            .starts_with("    if: ${{ startsWith(github.ref, 'refs/tags/app-desktop-v') }}\n")
+    );
+    job.has(&[
         "    environment: rouge-macos-production\n",
         "      contents: read\n",
         "      id-token: write\n",
-    ] {
-        assert!(job.contains(expected), "missing {expected} in {job}");
-    }
-    assert!(!job.contains("ROUGE_UPDATE_SECRET_KEY"));
-    assert!(!job.contains("cargo rouge setup"));
-    let mut remaining = job;
-    for step in [
+    ]);
+    job.lacks(&["ROUGE_UPDATE_SECRET_KEY", "cargo rouge setup"]);
+    job.ordered(&[
         "name: Custom setup",
         "GH_TOKEN: ${{ github.token }}",
         "run: cargo rouge announce macos",
         "name: Upload updates",
-    ] {
-        (_, remaining) = remaining.split_once(step).ok_or_else(|| missing(step))?;
-    }
+    ])?;
 
     let github = render_preset(
         RougePublish::new(APP_ID)
             .macos(Macos::new(GitHubReleases).release_with_dist("app-desktop-v"))
             .updates(Updates::github(key)),
     )?;
-    let updates = github
-        .get(UPDATES_WORKFLOW)
-        .ok_or_else(|| missing(UPDATES_WORKFLOW))?;
-    assert!(workflow_job(updates, "macos")?.contains("      contents: write\n"));
+    file(&github, UPDATES_WORKFLOW)?
+        .job("macos")?
+        .has(&["      contents: write\n"]);
     let plain = render_preset(
         RougePublish::new(APP_ID).macos(Macos::new(GitHubReleases).release_with_dist("app-v")),
     )?;
@@ -703,37 +628,29 @@ fn dist_releases_sign_updates_and_publish_the_feed_once_released()
 }
 
 #[test]
-fn android_checks_play_for_updates_only_when_enabled() -> Result<(), Box<dyn std::error::Error>> {
+fn android_checks_play_for_updates_only_when_enabled() -> TestResult {
     let activity = "android/src/main/java/com/example/app/RougeActivity.java";
     let enabled = render_preset(
         RougePublish::new(APP_ID)
             .android(PlayInternal)
             .updates(Updates::github(public_key()?)),
     )?;
-    let gradle = enabled
-        .get("android/build.gradle")
-        .ok_or_else(|| missing("android/build.gradle"))?;
-    assert!(gradle.contains("implementation 'com.google.android.play:app-update:2.1.0'"));
-    let java = enabled.get(activity).ok_or_else(|| missing(activity))?;
-    for method in [
+    file(&enabled, "android/build.gradle")?
+        .has(&["implementation 'com.google.android.play:app-update:2.1.0'"]);
+    let java = file(&enabled, activity)?;
+    java.has(&[
         "public int rougeCheckForUpdate()",
         "public int rougeUpdateState()",
         "public int rougeStartUpdate()",
-    ] {
-        assert!(java.contains(method), "missing {method}");
-    }
-    assert!(!java.contains("@@"));
+    ]);
+    java.lacks(&["@@"]);
     let disabled = render_preset(RougePublish::new(APP_ID).android(PlayInternal))?;
-    let gradle = disabled
-        .get("android/build.gradle")
-        .ok_or_else(|| missing("android/build.gradle"))?;
-    assert!(!gradle.contains("app-update"));
-    assert!(!gradle.contains("@@"));
-    let java = disabled.get(activity).ok_or_else(|| missing(activity))?;
-    assert!(!java.contains("rougeStartUpdate"));
-    assert!(!java.contains("@@"));
+    file(&disabled, "android/build.gradle")?.lacks(&["app-update", "@@"]);
+    file(&disabled, activity)?.lacks(&["rougeStartUpdate", "@@"]);
     Ok(())
 }
+
+type TestResult = Result<(), Box<dyn Error>>;
 
 const APP_ID: &str = "com.example.app";
 const WORKFLOW: &str = ".github/workflows/rouge-publish.yml";
@@ -750,22 +667,80 @@ fn all_targets() -> RougePublish {
         .android(PlayInternal)
 }
 
-fn missing(path: &str) -> Error {
-    Error::other(format!("Missing generated {path}"))
+#[derive(Clone)]
+struct Output<'a> {
+    location: String,
+    text: &'a str,
 }
 
-fn workflow_job<'a>(workflow: &'a str, id: &str) -> Result<&'a str, Error> {
-    let (_, job) = workflow
-        .split_once(&format!("\n  {id}:\n"))
-        .ok_or_else(|| missing(id))?;
-    let len = job
-        .split_inclusive('\n')
-        .take_while(|line| line.starts_with("    "))
-        .map(str::len)
-        .sum();
-    Ok(&job[..len])
+fn file<'a>(fs: &'a MemoryFs, path: &str) -> Result<Output<'a>, IoError> {
+    let text = fs
+        .get(path)
+        .ok_or_else(|| IoError::other(format!("missing generated file {path}")))?;
+    Ok(Output {
+        location: path.to_owned(),
+        text,
+    })
 }
 
-fn public_key() -> Result<String, Box<dyn std::error::Error>> {
+impl<'a> Output<'a> {
+    fn split_text(&self, text: &'a str, marker: &str) -> Result<(&'a str, &'a str), IoError> {
+        text.split_once(marker)
+            .ok_or_else(|| IoError::other(format!("{}: missing {marker:?}", self.location)))
+    }
+
+    fn job(&self, id: &str) -> Result<Self, IoError> {
+        let (_, body) = self.split_text(self.text, &format!("\n  {id}:\n"))?;
+        let len = body
+            .split_inclusive('\n')
+            .take_while(|line| line.starts_with("    "))
+            .map(str::len)
+            .sum();
+        Ok(Self {
+            location: format!("{} job {id}", self.location),
+            text: &body[..len],
+        })
+    }
+
+    fn split(self, marker: &str) -> Result<(Self, Self), IoError> {
+        let (before, after) = self.split_text(self.text, marker)?;
+        Ok((
+            Self {
+                text: before,
+                ..self.clone()
+            },
+            Self {
+                text: after,
+                ..self
+            },
+        ))
+    }
+
+    fn ordered(&self, steps: &[&str]) -> Result<(), IoError> {
+        let mut remaining = self.text;
+        for step in steps {
+            (_, remaining) = self.split_text(remaining, step)?;
+        }
+        Ok(())
+    }
+
+    #[track_caller]
+    fn has(&self, expected: &[&str]) {
+        let Self { location, text } = self;
+        for part in expected {
+            assert!(text.contains(part), "{location}: missing {part:?}");
+        }
+    }
+
+    #[track_caller]
+    fn lacks(&self, forbidden: &[&str]) {
+        let Self { location, text } = self;
+        for part in forbidden {
+            assert!(!text.contains(part), "{location}: unexpected {part:?}");
+        }
+    }
+}
+
+fn public_key() -> Result<String, Box<dyn Error>> {
     Ok(SecretKey::generate()?.public_key().to_string())
 }
