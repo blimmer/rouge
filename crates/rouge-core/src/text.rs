@@ -24,6 +24,7 @@ use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
 pub const SUBPIXEL_BUCKETS: u8 = 4;
+pub const HINTED_BELOW_SCALE: f32 = 2.0;
 const GENERATION_LIMIT: usize = 4096;
 const WIDTHS_PER_TEXT: usize = 4;
 const SPACER: &str = "\u{2007}";
@@ -136,6 +137,7 @@ pub struct GlyphKey {
     pub glyph_id: u32,
     pub size_bits: u32,
     pub subpixel: u8,
+    pub hinted: bool,
     pub variation: u64,
 }
 
@@ -166,6 +168,7 @@ impl PositionedGlyph<'_> {
             glyph_id: self.glyph_id,
             size_bits: (self.font_size * scale).to_bits(),
             subpixel,
+            hinted: scale < HINTED_BELOW_SCALE,
             variation: self.variation,
         };
         (key, px as i32, y.round() as i32)
@@ -1065,7 +1068,7 @@ impl TextSystem {
             .scaler
             .builder(font)
             .size(f32::from_bits(key.size_bits))
-            .hint(false)
+            .hint(key.hinted)
             .normalized_coords(coords)
             .build();
         let offset = Vector::new(f32::from(key.subpixel) / f32::from(SUBPIXEL_BUCKETS), 0.0);
