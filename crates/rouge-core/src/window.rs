@@ -4,7 +4,7 @@ use crate::tree::edit::EditOp;
 use crate::ui::Ui;
 use crate::view::Queue;
 use rouge_reactive::{ReadSignal, Signal, expect_context};
-pub use rouge_theme::Appearance;
+pub use rouge_theme::{Appearance, AppearanceMode};
 use std::any::Any;
 use std::rc::Rc;
 use std::slice::from_ref;
@@ -271,6 +271,7 @@ pub struct WindowHandle {
     pub(crate) title: Signal<String>,
     pub(crate) route: Signal<String>,
     pub(crate) appearance: Signal<Appearance>,
+    pub(crate) appearance_mode: Signal<AppearanceMode>,
     pub(crate) focused: Signal<bool>,
 }
 
@@ -280,6 +281,10 @@ pub fn window_handle() -> WindowHandle {
 
 pub fn appearance() -> ReadSignal<Appearance> {
     window_handle().appearance.read_only()
+}
+
+pub fn appearance_mode() -> Signal<AppearanceMode> {
+    window_handle().appearance_mode
 }
 
 pub fn window_focused() -> ReadSignal<bool> {

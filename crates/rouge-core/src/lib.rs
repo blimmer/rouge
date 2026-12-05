@@ -100,6 +100,6 @@ pub use text::{
 };
 
 pub use window::{
-    Appearance, Decorations, EditAction, Menu, MenuAction, MenuItem, ResizeEdge, WindowCommand,
-    WindowHandle, appearance, route, window_focused, window_handle,
+    Appearance, AppearanceMode, Decorations, EditAction, Menu, MenuAction, MenuItem, ResizeEdge,
+    WindowCommand, WindowHandle, appearance, appearance_mode, route, window_focused, window_handle,
 };

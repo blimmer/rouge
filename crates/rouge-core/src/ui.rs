@@ -23,7 +23,9 @@ use crate::tree::{
     PaintCache, Tree, emit,
 };
 use crate::view::{BuildCx, Patch, Queue, View};
-use crate::window::{Appearance, EditAction, Menu, MenuItem, Sent, WindowCommand, WindowHandle};
+use crate::window::{
+    Appearance, AppearanceMode, EditAction, Menu, MenuItem, Sent, WindowCommand, WindowHandle,
+};
 use rouge_reactive::{
     ReadSignal, Scope, Signal, batch, expect_context, poll_tasks, provide_context, run_once,
     signal, start_trace, stats, take_stale_reads, take_trace, untrack,
@@ -154,6 +156,7 @@ struct ScrollDrag {
 
 pub struct Ui {
     window_handle: WindowHandle,
+    system_appearance: Appearance,
     theme: Theme,
     tree: Tree,
     size: Signal<Size>,
@@ -246,6 +249,7 @@ impl Ui {
                     title: signal(String::new()),
                     route: signal(String::new()),
                     appearance: signal(appearance),
+                    appearance_mode: signal(AppearanceMode::System),
                     focused: signal(true),
                 };
                 provide_context(window_handle);
@@ -295,6 +299,7 @@ impl Ui {
             });
         Ui {
             window_handle,
+            system_appearance: appearance,
             theme,
             tree,
             size,
@@ -453,6 +458,7 @@ impl Ui {
                 });
             });
             self.apply_zoom();
+            self.apply_appearance();
             if self.queue.is_empty() {
                 break;
             }
@@ -493,6 +499,13 @@ impl Ui {
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance) {
+        self.system_appearance = appearance;
+        self.apply_appearance();
+    }
+
+    fn apply_appearance(&mut self) {
+        let mode = self.window_handle.appearance_mode.get_untracked();
+        let appearance = mode.resolve(self.system_appearance);
         let before = self.window_handle.appearance.get_untracked();
         if !self.window_handle.appearance.set_if_changed(appearance) {
             return;

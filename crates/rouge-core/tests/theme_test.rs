@@ -1,6 +1,9 @@
 use rouge_core::Corners;
 use rouge_core::testing::{TestResult, TestUiBuilder, assert_near};
-use rouge_core::{Appearance, Color, Fill, Palette, Role, Styled, Theme, div, text};
+use rouge_core::{
+    Appearance, AppearanceMode, Color, Fill, Palette, Role, Styled, Theme, appearance,
+    appearance_mode, div, text,
+};
 use rouge_reactive::Runtime;
 use rouge_theme::{
     ButtonVariant, ControlState, InteractionState, NoticeTone, Rgba, SelectionState, UiPalette,
@@ -155,6 +158,32 @@ fn the_default_root_theme_follows_the_system_appearance() {
     assert_eq!(theme.get_untracked(), UiPalette::dark().map(Color::from));
     ui.set_appearance(Appearance::Light);
     assert_eq!(theme.get_untracked(), UiPalette::light().map(Color::from));
+}
+
+#[test]
+fn a_chosen_appearance_mode_holds_until_the_app_returns_to_the_system() {
+    let _rt = Runtime::new().enter();
+    let (mut ui, (mode, appearance, theme)) = TestUiBuilder::default()
+        .build_with(|| (div(), (appearance_mode(), appearance(), Theme::current())));
+    let dark = UiPalette::dark().map(Color::from);
+    mode.set(AppearanceMode::Dark);
+    ui.advance(0.0);
+    assert_eq!(
+        (appearance.get_untracked(), theme.get_untracked()),
+        (Appearance::Dark, dark)
+    );
+    ui.set_appearance(Appearance::Light);
+    assert_eq!(
+        (appearance.get_untracked(), theme.get_untracked()),
+        (Appearance::Dark, dark),
+        "a chosen mode ignores the system"
+    );
+    mode.set(AppearanceMode::System);
+    ui.advance(0.0);
+    assert_eq!(
+        (appearance.get_untracked(), theme.get_untracked()),
+        (Appearance::Light, UiPalette::light().map(Color::from))
+    );
 }
 
 #[test]
