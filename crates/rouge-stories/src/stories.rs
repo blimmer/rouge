@@ -3,9 +3,7 @@ use crate::error::StoriesError;
 use crate::frame::Frame;
 use crate::workbench::Workbench;
 use rouge::core::{AnyView, Font, Palette, Size, UiPalette, View};
-use rouge::persist::Storage;
-#[cfg(not(target_arch = "wasm32"))]
-use rouge::persist::app_storage;
+use rouge::persist::{Storage, app_storage};
 use rouge::{App, WindowOptions};
 use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]
@@ -166,7 +164,6 @@ impl Stories {
 
     pub(crate) fn open(mut self, solo: bool) -> Result<(), StoriesError> {
         self.validate()?;
-        #[cfg(not(target_arch = "wasm32"))]
         if self.storage.is_none() {
             self.storage = Some(app_storage(&format!("rouge-stories-{}", slug(&self.title))));
         }
