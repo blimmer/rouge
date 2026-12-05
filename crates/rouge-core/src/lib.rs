@@ -85,7 +85,7 @@ pub use tree::{
     ContentType, EditTransaction, Editor, EditorId, EnterKey, FrameStats, InputHints, Interaction,
     PaintRegion,
 };
-pub use ui::{Ui, Wake, device_scale, modifiers, window_scope, window_size, zoom};
+pub use ui::{Ui, Wake};
 pub use view::{AnyView, Apply, BuildCx, Div, FocusPolicy, Text, View, div, rich_text, text};
 
 #[doc(hidden)]
@@ -106,5 +106,6 @@ pub use text::{
 
 pub use window::{
     Appearance, AppearanceMode, Decorations, EditAction, Menu, MenuAction, MenuItem, ResizeEdge,
-    WindowCommand, WindowHandle, appearance, appearance_mode, route, window_focused, window_handle,
+    WindowCommand, WindowHandle, appearance, appearance_mode, device_scale, modifiers, route,
+    window_focused, window_handle, window_scope, window_size, zoom,
 };

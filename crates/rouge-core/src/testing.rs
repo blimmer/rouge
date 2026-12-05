@@ -427,6 +427,7 @@ impl TestUi {
     pub fn visible_rect_of(&mut self, name: &str) -> Result<Rect, TestError> {
         self.advance(0.0);
         self.ui
+            .tree
             .visible_bounds_of(name)
             .ok_or_else(|| self.missing(name))
     }
@@ -567,7 +568,7 @@ impl TestUi {
     }
 
     fn missing(&self, name: &str) -> TestError {
-        TestError::NoTestId(Missing::new(name, &self.ui.test_ids()))
+        TestError::NoTestId(Missing::new(name, &self.ui.tree.test_ids()))
     }
 
     pub fn explain<T>(&mut self, act: impl FnOnce(&mut TestUi) -> T) -> (T, Explanation) {

@@ -3,7 +3,8 @@ use crate::path::Path;
 use crate::tree::edit::EditOp;
 use crate::ui::Ui;
 use crate::view::Queue;
-use rouge_reactive::{ReadSignal, Signal, expect_context};
+use rouge_reactive::{ReadSignal, Scope, Signal, expect_context};
+use rouge_render::Size;
 pub use rouge_theme::{Appearance, AppearanceMode};
 use std::any::Any;
 use std::rc::Rc;
@@ -273,6 +274,11 @@ pub struct WindowHandle {
     pub(crate) appearance: Signal<Appearance>,
     pub(crate) appearance_mode: Signal<AppearanceMode>,
     pub(crate) focused: Signal<bool>,
+    pub(crate) size: ReadSignal<Size>,
+    pub(crate) scope: Scope,
+    pub(crate) device_scale: ReadSignal<f32>,
+    pub(crate) zoom: Signal<f32>,
+    pub(crate) modifiers: ReadSignal<Modifiers>,
 }
 
 pub fn window_handle() -> WindowHandle {
@@ -293,6 +299,26 @@ pub fn window_focused() -> ReadSignal<bool> {
 
 pub fn route() -> ReadSignal<String> {
     window_handle().route.read_only()
+}
+
+pub fn window_size() -> ReadSignal<Size> {
+    window_handle().size
+}
+
+pub fn window_scope() -> Scope {
+    window_handle().scope
+}
+
+pub fn device_scale() -> ReadSignal<f32> {
+    window_handle().device_scale
+}
+
+pub fn zoom() -> Signal<f32> {
+    window_handle().zoom
+}
+
+pub fn modifiers() -> ReadSignal<Modifiers> {
+    window_handle().modifiers
 }
 
 impl WindowHandle {

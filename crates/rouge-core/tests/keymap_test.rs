@@ -6,8 +6,9 @@ use rouge_reactive::signal;
 fn binding_queries_follow_focus_and_ignore_shadowed_chords() -> TestResult {
     let save = Chord::parse("cmd-s")?;
     let local = Chord::parse("cmd-p")?;
-    let (mut ui, binding) = TestUiBuilder::default().build_with(|| {
+    let (mut ui, (binding, close)) = TestUiBuilder::default().build_with(|| {
         let binding = use_binding::<Save>();
+        let close = use_binding::<Close>();
         let label = text(move || binding.get().map_or(String::new(), |chord| chord.display()));
         let view = div()
             .size_full()
@@ -29,17 +30,14 @@ fn binding_queries_follow_focus_and_ignore_shadowed_chords() -> TestResult {
                     .bind_key(save.clone(), Close),
             )
             .child(label);
-        (view, binding)
+        (view, (binding, close))
     });
-    assert_eq!(ui.binding_for::<Save>(), Some(save.clone()));
     assert_eq!(binding.get(), Some(save));
     ui.click_on("local")?;
-    assert_eq!(ui.binding_for::<Save>(), Some(local.clone()));
     assert_eq!(binding.get(), Some(local));
     ui.click_on("shadow")?;
-    assert_eq!(ui.binding_for::<Save>(), None);
     assert_eq!(binding.get(), None);
-    assert!(ui.binding_for::<Close>().is_some());
+    assert!(close.get().is_some());
     Ok(())
 }
 

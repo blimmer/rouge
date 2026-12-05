@@ -28,12 +28,12 @@ use crate::window::{
     Appearance, AppearanceMode, EditAction, Menu, MenuItem, Sent, WindowCommand, WindowHandle,
 };
 use rouge_reactive::{
-    ReadSignal, Scope, Signal, batch, expect_context, poll_tasks, provide_context, run_once,
-    signal, start_trace, stats, take_stale_reads, take_trace, untrack,
+    Scope, Signal, batch, poll_tasks, provide_context, run_once, signal, start_trace, stats,
+    take_stale_reads, take_trace, untrack,
 };
 use rouge_render::{Color, Edges, Point, Rect, Size};
 use rouge_theme::UiPalette;
-use std::any::{Any, TypeId};
+use std::any::Any;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::mem::take;
@@ -44,41 +44,6 @@ use std::time::Instant;
 use tracing::{trace_span, warn};
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
-
-#[derive(Clone, Copy)]
-struct WindowSize(ReadSignal<Size>);
-
-pub fn window_size() -> ReadSignal<Size> {
-    expect_context::<WindowSize>().0
-}
-
-#[derive(Clone, Copy)]
-struct WindowScope(Scope);
-
-pub fn window_scope() -> Scope {
-    expect_context::<WindowScope>().0
-}
-
-#[derive(Clone, Copy)]
-struct DeviceScale(ReadSignal<f32>);
-
-pub fn device_scale() -> ReadSignal<f32> {
-    expect_context::<DeviceScale>().0
-}
-
-#[derive(Clone, Copy)]
-struct Zoom(Signal<f32>);
-
-pub fn zoom() -> Signal<f32> {
-    expect_context::<Zoom>().0
-}
-
-#[derive(Clone, Copy)]
-struct HeldModifiers(ReadSignal<Modifiers>);
-
-pub fn modifiers() -> ReadSignal<Modifiers> {
-    expect_context::<HeldModifiers>().0
-}
 
 const MAX_RELAYOUTS: usize = 4;
 const DRAG_SLOP: f32 = 3.0;
@@ -146,7 +111,7 @@ pub struct Ui {
     window_handle: WindowHandle,
     system_appearance: Appearance,
     theme: Theme,
-    tree: Tree,
+    pub(crate) tree: Tree,
     size: Signal<Size>,
     viewport: Size,
     safe_area: Signal<Edges>,
@@ -233,6 +198,9 @@ impl Ui {
         let frame_observers = scope.run(FrameObservers::new);
         let (size, safe_area, keyboard_inset, input, back, zoom, modifiers, window_handle, theme) =
             scope.run(|| {
+                let size = signal(size);
+                let zoom = signal(1.0);
+                let modifiers = signal(Modifiers::NONE);
                 let window_handle = WindowHandle {
                     queue: signal(queue.clone()),
                     title: signal(String::new()),
@@ -240,11 +208,13 @@ impl Ui {
                     appearance: signal(appearance),
                     appearance_mode: signal(AppearanceMode::System),
                     focused: signal(true),
+                    size: size.read_only(),
+                    scope,
+                    device_scale: device_scale.read_only(),
+                    zoom,
+                    modifiers: modifiers.read_only(),
                 };
                 provide_context(window_handle);
-                provide_context(WindowScope(scope));
-                let size = signal(size);
-                provide_context(WindowSize(size.read_only()));
                 let safe_area = signal(Edges::ZERO);
                 let keyboard_inset = signal(0.0);
                 Container::window(
@@ -255,12 +225,7 @@ impl Ui {
                 let input = signal(input);
                 InputKind::provide(input.read_only());
                 let back = BackStack::provide();
-                let zoom = signal(1.0);
-                provide_context(Zoom(zoom));
-                provide_context(DeviceScale(device_scale.read_only()));
                 provide_context(Occlusions::new());
-                let modifiers = signal(Modifiers::NONE);
-                provide_context(HeldModifiers(modifiers.read_only()));
                 provide_context(UiContext::new(queue.clone()));
                 provide_context(frame_observers);
                 let keymap = Keymap(signal(Vec::new()));
@@ -480,8 +445,7 @@ impl Ui {
         }
         if self.pointer.is_some() {
             let _hover = trace_span!("hover").entered();
-            self.tree
-                .set_pointer(self.pointer, self.modifiers.get_untracked());
+            self.tree.set_pointer(self.pointer);
         }
         true
     }
@@ -738,10 +702,6 @@ impl Ui {
         self.tree.outline()
     }
 
-    pub fn inspect_named(&self, name: &str, index: usize) -> Option<String> {
-        self.tree.inspect_named(name, index)
-    }
-
     pub fn inspect_at(&self, position: Point) -> Option<String> {
         self.tree.inspect_at(position)
     }
@@ -795,16 +755,8 @@ impl Ui {
         (self.outline(), self.stats())
     }
 
-    pub fn test_ids(&self) -> Vec<String> {
-        self.tree.test_ids()
-    }
-
     pub fn texts(&self) -> Vec<String> {
         self.tree.texts()
-    }
-
-    pub fn blocker(&self, name: &str, index: usize, position: Point) -> Option<String> {
-        self.tree.blocker(name, index, position)
     }
 
     pub fn busy(&self) -> Vec<String> {
@@ -866,11 +818,6 @@ impl Ui {
 
     pub fn bounds_of_all(&self, name: &str) -> Vec<Rect> {
         self.tree.bounds_of_all(name)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn visible_bounds_of(&self, name: &str) -> Option<Rect> {
-        self.tree.visible_bounds_of(name)
     }
 
     pub fn named_bounds(&self) -> Vec<(String, Rect)> {
@@ -1011,14 +958,6 @@ impl Ui {
         true
     }
 
-    pub fn binding_for<T: Any>(&self) -> Option<Chord> {
-        self.tree
-            .effective_bindings()
-            .into_iter()
-            .find(|(kind, _)| *kind == TypeId::of::<T>())
-            .map(|(_, chord)| chord)
-    }
-
     fn emit(&mut self, listeners: &Listeners, event: Event<'_>) {
         self.scope.run(|| emit(listeners, event, |_| {}));
         self.flush();
@@ -1026,8 +965,7 @@ impl Ui {
 
     fn refresh_pointer(&mut self) {
         self.flush();
-        self.tree
-            .set_pointer(self.pointer, self.modifiers.get_untracked());
+        self.tree.set_pointer(self.pointer);
         self.flush();
     }
 
@@ -1526,8 +1464,7 @@ impl Ui {
     fn dispatch(&mut self, path: &[ElementId], on: On, position: Point, button: PointerButton) {
         self.flush();
         if on == On::Click {
-            self.tree
-                .text_click(path, position, self.modifiers.get_untracked());
+            self.tree.text_click(path, position);
             self.flush();
         }
         let listeners = self.tree.listeners(path, on);

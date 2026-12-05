@@ -623,7 +623,7 @@ pub(crate) fn locate(ui: &Ui, name: &str, index: usize) -> Result<Rect, InspectE
     let found = ui.bounds_of_all(name).get(index).copied();
     found.ok_or_else(|| {
         let shown = Target::Id(name.to_owned(), index).to_string();
-        InspectError::NoTestId(Missing::new(shown, &ui.test_ids()))
+        InspectError::NoTestId(Missing::new(shown, &ui.tree.test_ids()))
     })
 }
 
@@ -648,7 +648,7 @@ async fn point_of<T: Stage>(
         }
         Target::Point(point) => return Ok(*point),
     };
-    match ui.blocker(name, index, point).filter(|_| receives) {
+    match ui.tree.blocker(name, index, point).filter(|_| receives) {
         Some(by) => Err(InspectError::Blocked {
             target: target.to_string(),
             by,
@@ -801,7 +801,7 @@ async fn inspect<T: Stage>(stage: &mut T, step: &Step) -> Result<String, Inspect
             let point = point_of(stage, target, false).await?;
             let ui = stage.ui();
             let found = match target {
-                Target::Id(name, index) => ui.inspect_named(name, *index),
+                Target::Id(name, index) => ui.tree.inspect_named(name, *index),
                 Target::Within(..) | Target::Text(_) | Target::Point(_) => ui.inspect_at(point),
             };
             let (x, y) = (point.x, point.y);
