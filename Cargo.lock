@@ -4741,7 +4741,7 @@ dependencies = [
 
 [[package]]
 name = "rouge"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "accesskit_android",
  "accesskit_winit",
@@ -4953,7 +4953,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-stories"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "rouge",
  "serde",
@@ -5092,7 +5092,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-widgets"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "emojis",
  "kurbo",

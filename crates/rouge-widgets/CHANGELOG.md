@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.3](https://github.com/jcarver989/rouge/compare/rouge-widgets-v0.13.2...rouge-widgets-v0.13.3) - 2026-12-05
+
+### Fixed
+
+- *(widgets)* Name popover triggers and report whether they are open ([#54](https://github.com/jcarver989/rouge/pull/54))
+
 ## [0.13.2](https://github.com/jcarver989/rouge/compare/rouge-widgets-v0.13.1...rouge-widgets-v0.13.2) - 2026-12-05
 
 ### Other
