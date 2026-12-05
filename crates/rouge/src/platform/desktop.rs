@@ -1,9 +1,13 @@
 use super::Platform;
 use super::native::clipboard::DesktopClipboard;
+#[cfg(target_os = "linux")]
+use super::native::portal::Portal;
 use super::native::{UserEvent, WinitInput, WinitPlatform, run};
 use crate::app::{App, AppError};
 use image::imageops::FilterType;
 use image::{ImageFormat, load_from_memory_with_format};
+#[cfg(target_os = "linux")]
+use rouge_core::Appearance;
 use rouge_core::{Clipboard, Menu};
 #[cfg(feature = "persist")]
 use std::env::{home_dir, var_os};
@@ -16,6 +20,10 @@ use winit::event::KeyEvent;
 use winit::event_loop::EventLoopProxy;
 use winit::keyboard::Key;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+#[cfg(target_os = "linux")]
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(target_os = "linux")]
+use winit::window::Window;
 use winit::window::Icon;
 
 #[derive(Debug, Error)]
@@ -24,7 +32,10 @@ pub enum Error {}
 #[derive(Default)]
 pub(crate) struct Options;
 
-pub(crate) struct Desktop;
+pub(crate) struct Desktop {
+    #[cfg(target_os = "linux")]
+    portal: Portal,
+}
 
 impl Platform for Desktop {
     type Options = Options;
@@ -53,8 +64,34 @@ impl Platform for Desktop {
 impl WinitPlatform for Desktop {
     type Input = WinitInput;
 
-    fn new(_menus: &[Menu], _waker: &EventLoopProxy<UserEvent>) -> Result<Self, AppError> {
-        Ok(Desktop)
+    #[cfg_attr(not(target_os = "linux"), expect(unused_variables))]
+    fn new(_menus: &[Menu], waker: &EventLoopProxy<UserEvent>) -> Result<Self, AppError> {
+        Ok(Desktop {
+            #[cfg(target_os = "linux")]
+            portal: Portal::open(waker),
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn text_scale(&self, window: &Window) -> f64 {
+        let wayland = window
+            .window_handle()
+            .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
+        if wayland {
+            self.portal.settings().text_scale
+        } else {
+            1.0
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn system_appearance(&self) -> Option<Appearance> {
+        self.portal.settings().appearance
+    }
+
+    #[cfg(target_os = "linux")]
+    fn poll_settings(&mut self) -> bool {
+        self.portal.poll()
     }
 
     fn clipboard() -> impl Clipboard + 'static {
@@ -74,3 +111,4 @@ impl WinitPlatform for Desktop {
         event.key_without_modifiers()
     }
 }
+

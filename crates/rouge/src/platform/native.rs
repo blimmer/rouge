@@ -1,5 +1,7 @@
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) mod clipboard;
+#[cfg(target_os = "linux")]
+pub(crate) mod portal;
 mod runner;
 
 pub(crate) use runner::run;
@@ -91,6 +93,18 @@ pub(crate) trait WinitPlatform: Platform + Sized {
 
     fn safe_area(_window: &Window) -> Edges {
         Edges::ZERO
+    }
+
+    fn text_scale(&self, _window: &Window) -> f64 {
+        1.0
+    }
+
+    fn system_appearance(&self) -> Option<Appearance> {
+        None
+    }
+
+    fn poll_settings(&mut self) -> bool {
+        false
     }
 
     fn appearance(window: &Window) -> Appearance {

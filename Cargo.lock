@@ -4744,6 +4744,7 @@ dependencies = [
  "web-time",
  "wgpu",
  "winit",
+ "zbus",
 ]
 
 [[package]]

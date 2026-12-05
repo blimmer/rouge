@@ -179,12 +179,16 @@ impl Runner {
         let engine = web_engine(window.clone());
         let monitor = monitor_interval(&window);
         let interval = monitor.unwrap_or(Duration::from_secs_f64(1.0 / 60.0));
+        let text_scale = self.platform.text_scale(&window);
         let setup = Setup {
             pixels: (physical.width, physical.height),
-            scale: window.scale_factor() as f32,
+            scale: (window.scale_factor() * text_scale) as f32,
             interval,
             epoch: compositor.epoch,
-            appearance: Current::appearance(&window),
+            appearance: self
+                .platform
+                .system_appearance()
+                .unwrap_or_else(|| Current::appearance(&window)),
             input: if Current::MOBILE {
                 InputKind::Touch
             } else {
@@ -222,6 +226,7 @@ impl Runner {
         let input = <Current as WinitPlatform>::Input::attach(&window, &driver, &self.waker);
         self.windows.push(WindowState {
             window,
+            text_scale,
             driver,
             tracked: Tracked::default(),
             input,
@@ -386,6 +391,18 @@ impl ApplicationHandler<UserEvent> for Runner {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.windows
             .retain(|state| !state.driver.borrow().finished());
+        if self.platform.poll_settings() {
+            for state in &mut self.windows {
+                state.text_scale = self.platform.text_scale(&state.window);
+                state.resize(
+                    Current::surface_size(&state.window),
+                    state.window.scale_factor(),
+                );
+                if let Some(appearance) = self.platform.system_appearance() {
+                    state.driver.borrow_mut().ui().set_appearance(appearance);
+                }
+            }
+        }
         for state in &mut self.windows {
             state.sync_environment();
         }
@@ -497,6 +514,7 @@ impl ApplicationHandler<UserEvent> for Runner {
 
 struct WindowState {
     window: Arc<Window>,
+    text_scale: f64,
     driver: Rc<RefCell<Driver>>,
     tracked: Tracked,
     input: <Current as WinitPlatform>::Input,
@@ -632,6 +650,7 @@ impl WindowState {
     }
 
     fn resize(&mut self, physical: PhysicalSize<u32>, scale: f64) {
+        let scale = scale * self.text_scale;
         let (width, height) = (physical.width, physical.height);
         trace!(target: "rouge::resize", width, height, scale, "resized");
         self.driver

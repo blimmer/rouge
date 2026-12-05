@@ -60,6 +60,9 @@ open = { version = "5", optional = true }
 arboard.workspace = true
 image.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 accesskit_android = { version = "0.9.1", features = ["embedded-dex"] }
 android-activity = { version = "0.6.1", features = ["game-activity"] }
