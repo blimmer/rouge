@@ -97,10 +97,19 @@ impl From<Signal<String>> for EditBinding {
     }
 }
 
-pub struct EditableDocument {
+pub type Editable = EditView<Field>;
+
+pub type EditableDocument = EditView<(Signal<Editor>, ViewId)>;
+
+pub struct Field {
+    binding: EditBinding,
+    rows: (usize, usize),
+    wrap: Option<TextWrap>,
+}
+
+pub struct EditView<T> {
     div: Div,
-    editor: Signal<Editor>,
-    view: ViewId,
+    content: T,
     scope: EditScope,
     select_all_on_focus: bool,
     on_submit: Option<TextHandler>,
@@ -108,24 +117,32 @@ pub struct EditableDocument {
 }
 
 #[component]
-pub fn editable_document(binding: (Signal<Editor>, ViewId)) -> EditableDocument {
-    let mut scope = EditScope::default();
-    (scope.multiline, scope.blocks) = (true, true);
-    EditableDocument {
-        div: div(),
-        editor: binding.0,
-        view: binding.1,
-        scope,
-        select_all_on_focus: false,
-        on_submit: None,
-        submit_on_enter: false,
-    }
+pub fn editable(value: impl Into<EditBinding>) -> Editable {
+    let field = Field {
+        binding: value.into(),
+        rows: (1, usize::MAX),
+        wrap: None,
+    };
+    EditView::new(Text::empty().0, field)
 }
 
-impl EditableDocument {
-    pub fn child(mut self, child: impl View) -> Self {
-        self.div = self.div.child(child);
-        self
+#[component]
+pub fn editable_document(binding: (Signal<Editor>, ViewId)) -> EditableDocument {
+    let mut document = EditView::new(div(), binding);
+    (document.scope.multiline, document.scope.blocks) = (true, true);
+    document
+}
+
+impl<T> EditView<T> {
+    fn new(div: Div, content: T) -> Self {
+        Self {
+            div,
+            content,
+            scope: EditScope::default(),
+            select_all_on_focus: false,
+            on_submit: None,
+            submit_on_enter: false,
+        }
     }
 
     pub fn submit_on_enter(mut self, submit: bool) -> Self {
@@ -142,131 +159,6 @@ impl EditableDocument {
         self
     }
 
-    pub fn blocks<T: View>(self, block: impl Fn(BlockId) -> T + 'static) -> Self {
-        let editor = self.editor;
-        let ids = memo(move || {
-            editor.with(|model| {
-                let blocks = model.document().blocks();
-                blocks.map(|block| block.id()).collect::<Vec<_>>()
-            })
-        });
-        self.child(each(ids, |id| *id, move |id| block(id.get_untracked())))
-    }
-}
-
-pub struct Editable {
-    text: Text,
-    binding: EditBinding,
-    scope: EditScope,
-    rows: (usize, usize),
-    wrap: Option<TextWrap>,
-    on_submit: Option<TextHandler>,
-    submit_on_enter: bool,
-    select_all_on_focus: bool,
-}
-
-#[component]
-pub fn editable(value: impl Into<EditBinding>) -> Editable {
-    Editable {
-        text: Text::empty(),
-        binding: value.into(),
-        scope: EditScope::default(),
-        rows: (1, usize::MAX),
-        wrap: None,
-        on_submit: None,
-        submit_on_enter: false,
-        select_all_on_focus: false,
-    }
-}
-
-impl Editable {
-    pub fn test_id(mut self, name: impl Into<String>) -> Self {
-        self.text.0 = self.text.0.test_id(name.into());
-        self
-    }
-
-    pub fn autofocus(mut self) -> Self {
-        self.text.0 = self.text.0.autofocus();
-        self
-    }
-
-    pub fn access_label<U>(mut self, label: impl IntoProp<String, U>) -> Self {
-        self.text.0 = self.text.0.access_label(label);
-        self
-    }
-
-    pub fn track_focus(mut self, handle: FocusHandle) -> Self {
-        self.text.0 = self.text.0.track_focus(handle);
-        self
-    }
-
-    pub fn on_key_down(mut self, f: impl Fn(&KeyEvent) + 'static) -> Self {
-        self.text.0 = self.text.0.on_key_down(f);
-        self
-    }
-
-    pub fn on_focus(mut self, f: impl Fn(&FocusEvent) + 'static) -> Self {
-        self.text.0 = self.text.0.on_focus(f);
-        self
-    }
-
-    pub fn on_blur(mut self, f: impl Fn(&FocusEvent) + 'static) -> Self {
-        self.text.0 = self.text.0.on_blur(f);
-        self
-    }
-
-    pub fn selection(mut self, selection: Signal<Range<usize>>) -> Self {
-        self.scope.selection_signal = Some(selection);
-        self
-    }
-
-    pub fn select_all_on_focus(mut self) -> Self {
-        self.select_all_on_focus = true;
-        self
-    }
-
-    pub fn input_hints(mut self, hints: Hints) -> Self {
-        self.scope.hints = hints;
-        self
-    }
-
-    pub fn mark_style(
-        mut self,
-        f: impl Fn(&MarkSpec, &Attrs) -> Option<SpanStyle> + 'static,
-    ) -> Self {
-        self.scope.mark_style = Some(Rc::new(f));
-        self
-    }
-
-    pub fn atom_style(
-        mut self,
-        f: impl Fn(&AtomSpec, &Attrs) -> Option<SpanStyle> + 'static,
-    ) -> Self {
-        self.scope.atom_style = Some(Rc::new(f));
-        self
-    }
-
-    #[track_caller]
-    pub fn on_paste(mut self, f: impl Fn(ClipboardMedia) + 'static) -> Self {
-        let owner = Scope::current();
-        self.scope.on_paste = Some(Rc::new(move |media| {
-            run_in(owner, || f(media));
-        }));
-        self
-    }
-
-    pub fn selection_color(mut self, color: Color) -> Self {
-        self.scope.selection_color = Some(color);
-        self
-    }
-
-    pub fn caret_color(mut self, color: Color) -> Self {
-        self.scope.caret_color = Some(color);
-        self
-    }
-}
-
-impl EditableDocument {
     pub fn test_id(mut self, name: impl Into<String>) -> Self {
         self.div = self.div.test_id(name.into());
         self
@@ -353,19 +245,32 @@ impl EditableDocument {
     }
 }
 
+impl EditableDocument {
+    pub fn child(mut self, child: impl View) -> Self {
+        self.div = self.div.child(child);
+        self
+    }
+
+    pub fn blocks<T: View>(self, block: impl Fn(BlockId) -> T + 'static) -> Self {
+        let (editor, _) = self.content;
+        let ids = memo(move || {
+            editor.with(|model| {
+                let blocks = model.document().blocks();
+                blocks.map(|block| block.id()).collect::<Vec<_>>()
+            })
+        });
+        self.child(each(ids, |id| *id, move |id| block(id.get_untracked())))
+    }
+}
+
 impl Editable {
     pub fn min_rows(mut self, rows: usize) -> Self {
-        self.rows.0 = rows.max(1);
+        self.content.rows.0 = rows.max(1);
         self
     }
 
     pub fn max_rows(mut self, rows: usize) -> Self {
-        self.rows.1 = rows.max(1);
-        self
-    }
-
-    pub fn submit_on_enter(mut self, submit: bool) -> Self {
-        self.submit_on_enter = submit;
+        self.content.rows.1 = rows.max(1);
         self
     }
 
@@ -375,21 +280,12 @@ impl Editable {
     }
 
     pub fn no_wrap(mut self) -> Self {
-        self.wrap = Some(TextWrap::NoWrap);
+        self.content.wrap = Some(TextWrap::NoWrap);
         self
     }
 
     pub fn tab_size(mut self, columns: u8) -> Self {
-        self.text = self.text.tab_size(columns);
-        self
-    }
-
-    #[track_caller]
-    pub fn on_submit(mut self, f: impl Fn(&str) + 'static) -> Self {
-        let owner = Scope::current();
-        self.on_submit = Some(Rc::new(move |text| {
-            run_in(owner, || f(text));
-        }));
+        self.div = Text(self.div).tab_size(columns).0;
         self
     }
 
@@ -398,46 +294,36 @@ impl Editable {
         placeholder: impl IntoProp<String, U>,
         color: impl IntoProp<Fill, V>,
     ) -> Self {
-        self.text = self
-            .text
+        self.div = Text(self.div)
             .text_prop(placeholder, TextOp::Placeholder)
-            .text_prop(color, TextOp::PlaceholderColor);
+            .text_prop(color, TextOp::PlaceholderColor)
+            .0;
         self
     }
 
     pub fn spans<U>(mut self, spans: impl IntoProp<Vec<(Range<usize>, SpanStyle)>, U>) -> Self {
-        self.text = self.text.spans(spans);
+        self.div = Text(self.div).spans(spans).0;
         self
     }
 
-    pub fn text_size<U>(mut self, size: impl IntoProp<f32, U>) -> Self {
-        self.text = self.text.text_size(size);
-        self
+    pub fn text_size<U>(self, size: impl IntoProp<f32, U>) -> Self {
+        Styled::text_size(self, size)
     }
 
-    pub fn color<U>(mut self, color: impl IntoProp<Fill, U>) -> Self {
-        self.text = self.text.color(color);
-        self
+    pub fn color<U>(self, color: impl IntoProp<Fill, U>) -> Self {
+        Styled::text_color(self, color)
     }
 
-    pub fn font<U>(mut self, family: impl IntoProp<Cow<'static, str>, U>) -> Self {
-        self.text = self.text.font(family);
-        self
+    pub fn font<U>(self, family: impl IntoProp<Cow<'static, str>, U>) -> Self {
+        Styled::font(self, family)
     }
 
-    pub fn line_height(mut self, multiple: f32) -> Self {
-        self.text = self.text.line_height(multiple);
-        self
+    pub fn line_height(self, multiple: f32) -> Self {
+        Styled::line_height(self, multiple)
     }
 }
 
-impl DelegateStyle for Editable {
-    fn style_target(&mut self) -> &mut (impl Styled + Default) {
-        &mut self.text.0
-    }
-}
-
-impl DelegateStyle for EditableDocument {
+impl<T> DelegateStyle for EditView<T> {
     fn style_target(&mut self) -> &mut (impl Styled + Default) {
         &mut self.div
     }
@@ -645,7 +531,7 @@ fn mount_scope(
 
 impl View for EditableDocument {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (editor, view) = (self.editor, self.view);
+        let (editor, view) = self.content;
         if !editor.is_alive() {
             self.div.mount(cx);
             return;
@@ -663,15 +549,20 @@ impl View for EditableDocument {
 
 impl View for Editable {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let Text(mut div) = self.text;
+        let mut div = self.div;
+        let Field {
+            binding,
+            rows,
+            wrap,
+        } = self.content;
         let scope = self.scope;
         let shared = |editor: Signal<Editor>, link| Bound {
             store: Store::Shared(editor),
             link,
         };
-        let bound = match self.binding {
+        let bound = match binding {
             EditBinding::Block { block, live } => {
-                let wrap = self.wrap.unwrap_or(TextWrap::Wrap);
+                let wrap = wrap.unwrap_or(TextWrap::Wrap);
                 return mount_leaf(div, block, live, wrap, cx);
             }
             EditBinding::Editor(editor) => attach(editor, None),
@@ -704,9 +595,9 @@ impl View for Editable {
         };
         let (multiline, leaf) = (
             scope.multiline,
-            Leaf::new(None, bound.link.block, Some(self.rows)),
+            Leaf::new(None, bound.link.block, Some(rows)),
         );
-        let wrap = self.wrap.unwrap_or(if multiline {
+        let wrap = wrap.unwrap_or(if multiline {
             TextWrap::Wrap
         } else {
             TextWrap::NoWrap

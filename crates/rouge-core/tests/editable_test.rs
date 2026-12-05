@@ -17,16 +17,15 @@ use rouge_core::{
     Point, PointerButton, SpanStyle, Styled, div, editable, editable_document, scroll,
     virtual_list,
 };
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Scope, Signal, signal};
 use rouge_render::headless::Image;
 use std::cell::RefCell;
 use std::error::Error;
 use std::ops::Range;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn editing_keeps_reactive_glyph_spans_and_selection() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("MM".to_owned());
     let selection = signal(2..2);
     let color = signal(Color::RED);
@@ -58,9 +57,8 @@ fn editing_keeps_reactive_glyph_spans_and_selection() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn clipboard_shortcuts_copy_cut_and_paste() {
-    let _rt = Runtime::new().enter();
     let value = signal("copy me".to_owned());
     let clipboard = MemoryClipboard::new();
     let mut ui = field(value);
@@ -84,9 +82,8 @@ fn clipboard_shortcuts_copy_cut_and_paste() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn caret_and_selection_are_painted_only_while_focused() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let mut ui = TestUiBuilder::default().clear(Color::WHITE).build(move || {
         let field = editable(value)
@@ -125,9 +122,8 @@ fn caret_and_selection_are_painted_only_while_focused() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn history_groups_typing_restores_selection_and_invalidates_redo_on_new_edits() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let selection = signal(0..0);
     let mut ui = TestUiBuilder::default().build(|| editable(value).selection(selection).w_full());
@@ -157,9 +153,8 @@ fn history_groups_typing_restores_selection_and_invalidates_redo_on_new_edits() 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn ime_commit_is_one_undo_transaction_and_selection_clamps_to_utf8_boundaries() {
-    let _rt = Runtime::new().enter();
     let value = signal("a".to_owned());
     let selection = signal(1..1);
     let mut ui = TestUiBuilder::default()
@@ -183,25 +178,27 @@ fn ime_commit_is_one_undo_transaction_and_selection_clamps_to_utf8_boundaries() 
     assert_eq!(selection.get(), 1..4);
 }
 
-#[test]
+#[rouge_core::test]
 fn a_typed_newline_submits_a_single_line_field_without_inserting_it() {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let submitted = signal(String::new());
     let mut ui = TestUiBuilder::default().build(|| {
-        editable(value)
-            .on_submit(move |value| submitted.set(value.to_owned()))
-            .autofocus()
+        let owner = Scope::new();
+        owner.run(|| {
+            editable(value).autofocus().on_submit(move |value| {
+                assert_eq!(Scope::current(), Some(owner));
+                submitted.set(value.to_owned());
+            })
+        })
     });
     ui.type_text("buy milk\n");
     assert_eq!(submitted.get_untracked(), "buy milk");
     assert_eq!(value.get_untracked(), "buy milk");
 }
 
-#[test]
+#[rouge_core::test]
 fn multiline_grows_to_row_limit_scrolls_caret_and_supports_submit_with_shift_newline() -> TestResult
 {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let submitted = signal(String::new());
     let selection = signal(0..0);
@@ -242,9 +239,8 @@ fn multiline_grows_to_row_limit_scrolls_caret_and_supports_submit_with_shift_new
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn caret_blinks_without_layout_resets_on_activity_and_stops_after_idle_timeout() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().clear(Color::WHITE).build(|| {
         editable(signal(String::new()))
             .caret_color(Color::RED)
@@ -267,9 +263,8 @@ fn caret_blinks_without_layout_resets_on_activity_and_stops_after_idle_timeout()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_blinking_caret_wakes_at_its_next_flip_instead_of_every_frame() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = TestUiBuilder::default().build(|| editable(signal(String::new())).autofocus());
     ui.press("a");
     ui.advance(0.1);
@@ -294,9 +289,8 @@ fn a_blinking_caret_wakes_at_its_next_flip_instead_of_every_frame() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_key_handler_that_stops_a_key_keeps_the_editor_from_handling_it() {
-    let _rt = Runtime::new().enter();
     let value = signal("ab".to_owned());
     let intercepted = signal(0);
     let mut ui = TestUiBuilder::default().size(200.0, 40.0).build(move || {
@@ -321,17 +315,22 @@ fn a_key_handler_that_stops_a_key_keeps_the_editor_from_handling_it() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn pasting_media_goes_to_the_paste_handler_instead_of_the_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let pasted = signal(None);
     let clipboard = MemoryClipboard::new();
     let mut ui = TestUi::new(move || {
-        let field = editable(value)
-            .test_id("field")
-            .w(150.0)
-            .on_paste(move |media| pasted.set(Some(media)));
+        let owner = Scope::new();
+        let field = owner.run(|| {
+            editable(value)
+                .test_id("field")
+                .w(150.0)
+                .on_paste(move |media| {
+                    assert_eq!(Scope::current(), Some(owner));
+                    pasted.set(Some(media));
+                })
+        });
         div().size_full().child(field)
     });
     ui.set_clipboard(clipboard.clone());
@@ -346,9 +345,8 @@ fn pasting_media_goes_to_the_paste_handler_instead_of_the_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_placeholder_wraps_only_within_the_rows_the_editor_has() -> TestResult {
-    let _rt = Runtime::new().enter();
     for (rows, wraps) in [(1, false), (3, true)] {
         let value = signal(String::new());
         let mut ui = TestUi::canvas(|| {
@@ -379,9 +377,8 @@ fn a_placeholder_wraps_only_within_the_rows_the_editor_has() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_placeholder_paints_only_while_the_editor_is_empty() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal(String::new());
     let mut ui = TestUiBuilder::default().clear(Color::WHITE).build(move || {
         let field = editable(value)
@@ -401,9 +398,8 @@ fn a_placeholder_paints_only_while_the_editor_is_empty() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_editor_binding_turns_typing_into_transactions_observers_can_catch_up_on() -> TestResult {
-    let _rt = Runtime::new().enter();
     let editor = signal(Editor::new(Document::source(ReplicaId::new(1), "let x")));
     let before = editor.with(|model| model.document().clone());
     let mut ui = bound(editor);
@@ -429,9 +425,8 @@ fn an_editor_binding_turns_typing_into_transactions_observers_can_catch_up_on() 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn transactions_from_outside_reach_the_field_and_carry_its_caret() -> TestResult {
-    let _rt = Runtime::new().enter();
     let editor = signal(Editor::new(Document::source(ReplicaId::new(1), "let x")));
     let mut ui = bound(editor);
     ui.press("end");
@@ -470,9 +465,8 @@ fn transactions_from_outside_reach_the_field_and_carry_its_caret() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn fields_bound_to_one_editor_stay_in_step_and_share_history() -> TestResult {
-    let _rt = Runtime::new().enter();
     let editor = signal(Editor::new(Document::source(ReplicaId::new(1), "")));
     let mut ui = TestUiBuilder::default().build(move || {
         div()
@@ -496,9 +490,8 @@ fn fields_bound_to_one_editor_stay_in_step_and_share_history() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_composition_on_an_editor_binding_commits_as_one_entry_and_cancels_without_one() -> TestResult {
-    let _rt = Runtime::new().enter();
     let editor = signal(Editor::new(Document::source(ReplicaId::new(1), "ab")));
     let mut ui = bound(editor);
     let check_view = editor
@@ -541,9 +534,8 @@ fn a_composition_on_an_editor_binding_commits_as_one_entry_and_cancels_without_o
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn block_bindings_edit_distinct_blocks_independently_and_share_history() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut schema = Schema::builder();
     let paragraph = schema.kind(KindSpec::new("paragraph", TextModel::Text));
     let schema = schema.build()?;
@@ -595,9 +587,8 @@ fn block_bindings_edit_distinct_blocks_independently_and_share_history() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_peers_caret_and_selection_paint_in_its_color_without_focus() -> TestResult {
-    let _rt = Runtime::new().enter();
     let editor = signal(Editor::new(Document::source(ReplicaId::new(1), "MM      ")));
     let mut ui = TestUiBuilder::default().clear(Color::WHITE).build(move || {
         div()
@@ -629,9 +620,8 @@ fn a_peers_caret_and_selection_paint_in_its_color_without_focus() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn marks_on_a_bound_block_style_its_text_through_the_mark_style() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut schema = Schema::builder();
     let paragraph = schema.kind(KindSpec::new("paragraph", TextModel::Text));
     let bold = schema.mark(MarkSpec::new("bold"));
@@ -669,9 +659,8 @@ fn marks_on_a_bound_block_style_its_text_through_the_mark_style() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn fields_sharing_a_view_leave_its_selection_with_the_field_being_edited() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut schema = Schema::builder();
     let paragraph = schema.kind(KindSpec::new("paragraph", TextModel::Text));
     let doc = Document::new(
@@ -717,9 +706,8 @@ fn fields_sharing_a_view_leave_its_selection_with_the_field_being_edited() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_end_of_a_wrapped_line_holds_the_caret_on_that_line() -> TestResult {
-    let _rt = Runtime::new().enter();
     let value = signal("aaaa bbbb cccc dddd".to_owned());
     let mut ui = TestUi::new(move || editable(value).multiline().w(60.0).text_size(16.0));
     assert!(ui.focus_next(false));
@@ -737,9 +725,8 @@ fn the_end_of_a_wrapped_line_holds_the_caret_on_that_line() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dragging_across_blocks_selects_paints_copies_cuts_replaces_and_undoes() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["alpha", "", "gamma"])?;
     let mut ui = doc.build();
     let clipboard = MemoryClipboard::new();
@@ -775,9 +762,8 @@ fn dragging_across_blocks_selects_paints_copies_cuts_replaces_and_undoes() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_document_that_submits_on_enter_still_splits_blocks_on_shift_enter() -> TestResult {
-    let _rt = Runtime::new().enter();
     let submitted = Rc::new(RefCell::new(Vec::new()));
     let record = submitted.clone();
     let doc = BlockDoc::new(&["hello", "world"])?;
@@ -797,9 +783,8 @@ fn a_document_that_submits_on_enter_still_splits_blocks_on_shift_enter() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn copying_and_pasting_within_a_document_keeps_the_marks() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["bold plain"])?;
     let bold = doc.bold;
     let doc = doc.marked(0..4, bold)?;
@@ -822,9 +807,8 @@ fn copying_and_pasting_within_a_document_keeps_the_marks() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_atom_shows_its_replacement_as_one_unit_and_copies_as_that_text() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["hi  there"])?.with_atom(3, "@Maya Okafor")?;
     let mut ui = doc.build();
     let clipboard = MemoryClipboard::new();
@@ -846,9 +830,8 @@ fn an_atom_shows_its_replacement_as_one_unit_and_copies_as_that_text() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn keyboard_navigation_and_selection_cross_block_boundaries() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["alpha", "beta", "gamma"])?;
     let mut ui = doc.build();
     ui.click_on("block-0")?;
@@ -882,9 +865,8 @@ fn keyboard_navigation_and_selection_cross_block_boundaries() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_vertical_goal_lives_on_the_views_selection_across_short_lines() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["alpha beta", "x", "alpha beta"])?;
     let mut ui = doc.build();
     ui.click_on("block-0")?;
@@ -899,9 +881,8 @@ fn the_vertical_goal_lives_on_the_views_selection_across_short_lines() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn enter_splits_and_backspace_or_delete_joins_blocks_without_losing_focus() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["alpha", "beta"])?;
     let mut ui = doc.build();
     ui.click_on("block-0")?;
@@ -925,9 +906,8 @@ fn enter_splits_and_backspace_or_delete_joins_blocks_without_losing_focus() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn clicks_in_gaps_shift_clicks_and_word_drags_select_across_blocks() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["one two", "three four"])?;
     let mut ui = doc.build();
     let (first, second) = (ui.rect_of("block-0")?, ui.rect_of("block-1")?);
@@ -958,9 +938,8 @@ fn clicks_in_gaps_shift_clicks_and_word_drags_select_across_blocks() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_interactive_child_of_a_document_keeps_its_clicks() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["task"])?;
     let (clicks, clicked) = counter();
     let mut ui = TestUiBuilder::default().build(move || {
@@ -980,9 +959,8 @@ fn an_interactive_child_of_a_document_keeps_its_clicks() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_cancelled_composition_over_a_cross_block_selection_restores_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["alpha", "beta"])?;
     let mut ui = doc.build();
     ui.click_on("block-0")?;
@@ -1001,9 +979,8 @@ fn a_cancelled_composition_over_a_cross_block_selection_restores_it() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dragging_past_a_scrolled_document_autoscrolls_and_extends_the_selection() -> TestResult {
-    let _rt = Runtime::new().enter();
     let lines: Vec<String> = (0..20).map(|line| format!("line {line:02}")).collect();
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let doc = BlockDoc::new(&lines)?.size(240.0, 100.0);
@@ -1023,9 +1000,8 @@ fn dragging_past_a_scrolled_document_autoscrolls_and_extends_the_selection() -> 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_no_wrap_document_line_reveals_its_caret_by_scrolling_the_container() -> TestResult {
-    let _rt = Runtime::new().enter();
     let long = "word ".repeat(80);
     let doc = BlockDoc::new(&["short", long.trim_end()])?
         .size(240.0, 100.0)
@@ -1049,10 +1025,9 @@ fn a_no_wrap_document_line_reveals_its_caret_by_scrolling_the_container() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_empty_preedit_outside_a_composition_leaves_the_container_where_it_was_scrolled() -> TestResult
 {
-    let _rt = Runtime::new().enter();
     let lines: Vec<String> = (0..30).map(|line| format!("line {line:02}")).collect();
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let doc = BlockDoc::new(&lines)?;
@@ -1076,9 +1051,8 @@ fn an_empty_preedit_outside_a_composition_leaves_the_container_where_it_was_scro
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_leaf_bound_to_a_block_signal_rebinds_in_place_when_it_changes() -> TestResult {
-    let _rt = Runtime::new().enter();
     let doc = BlockDoc::new(&["alpha", "beta"])?;
     let ids = doc.editor.with_untracked(|model| {
         let blocks = model.document().blocks();
@@ -1104,9 +1078,8 @@ fn a_leaf_bound_to_a_block_signal_rebinds_in_place_when_it_changes() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn page_keys_move_a_document_caret_a_viewport_at_a_time_onto_unmounted_lines() -> TestResult {
-    let _rt = Runtime::new().enter();
     let lines: Vec<String> = (0..200).map(|line| format!("line {line:03}")).collect();
     let mut model = Editor::new(Document::source(ReplicaId::new(1), &lines.join("\n")));
     let view = model.attach(Selection::caret(0))?;
