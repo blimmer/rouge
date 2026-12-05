@@ -43,6 +43,26 @@ impl Canvas {
         })
     }
 
+    #[track_caller]
+    pub(crate) fn check_frames<T: Copy, U: AsRef<[LayerDraw]>, V: Fn(T) -> U, const N: usize>(
+        size: u32,
+        scale: f32,
+        clear: Color,
+        frames: [T; N],
+        scene: impl Fn(&mut Canvas) -> V,
+    ) -> Result<[RenderStats; N], GpuError> {
+        const { assert!(N > 0) };
+        let canvas = || Canvas::new(size, scale, clear);
+        let mut retained = canvas()?;
+        let frame = scene(&mut retained);
+        let stats = frames.map(|state| retained.frame(frame(state).as_ref()));
+        let mut fresh = canvas()?;
+        let final_frame = scene(&mut fresh)(frames[N - 1]);
+        fresh.frame(final_frame.as_ref());
+        assert_eq!(retained.image()?, fresh.image()?);
+        Ok(stats)
+    }
+
     pub(crate) fn atlas(&mut self) -> &mut Atlas {
         &mut self.atlas
     }
@@ -89,11 +109,22 @@ impl Canvas {
         self.headless.advance(seconds);
     }
 
-    pub(crate) fn allocated(&self) -> Result<u64, &'static str> {
-        let report = self.headless.gpu().device.generate_allocator_report();
-        Ok(report
-            .ok_or("the backend reports no allocations")?
-            .total_allocated_bytes)
+    pub(crate) fn live_textures(&self) -> isize {
+        self.headless
+            .gpu()
+            .device
+            .get_internal_counters()
+            .hal
+            .textures
+            .read()
+    }
+
+    pub(crate) fn allocated_bytes(&self) -> Option<u64> {
+        self.headless
+            .gpu()
+            .device
+            .generate_allocator_report()
+            .map(|report| report.total_allocated_bytes)
     }
 
     pub(crate) fn next_expiry(&self) -> Option<f64> {

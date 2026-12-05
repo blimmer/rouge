@@ -1027,13 +1027,24 @@ fn a_low_memory_trim_returns_the_memory_to_the_driver() -> Result<(), Box<dyn Er
     let mut canvas = Canvas::new(512, 1.0, Color::WHITE)?;
     let scene = canvas.add(split_scene());
     canvas.frame(&[LayerDraw::new(scene)]);
-    let (before, retained) = (canvas.allocated()?, canvas.memory().scene);
+    let retained = canvas.memory().scene;
+    assert!(retained > 0, "the frame retained a scene texture");
+    let (textures, bytes) = (canvas.live_textures(), canvas.allocated_bytes());
     canvas.trim(Trim::LowMemory);
-    let freed = before.saturating_sub(canvas.allocated()?);
     assert!(
-        freed >= retained,
-        "freed {freed} bytes of the {retained} byte scene"
+        canvas.live_textures() < textures,
+        "the GPU backend released the scene texture"
     );
+    if let Some(before) = bytes {
+        let after = canvas
+            .allocated_bytes()
+            .ok_or("allocator report disappeared after trim")?;
+        let freed = before.saturating_sub(after);
+        assert!(
+            freed >= retained,
+            "freed {freed} bytes of the {retained} byte scene"
+        );
+    }
     Ok(())
 }
 
@@ -1187,112 +1198,75 @@ fn an_opaque_quad_covering_the_window_becomes_the_clear_color() -> Result<(), Bo
 
 #[test]
 fn a_frame_redraws_only_what_changed_and_matches_a_full_redraw() -> Result<(), GpuError> {
-    let mut canvas = Canvas::new(64, 1.0, Color::WHITE)?;
-    let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-    let frame = |x: f32| [LayerDraw::new(scene), moved(mark, x, 0.0)];
+    let [first, moved_once, unchanged] =
+        Canvas::check_frames(64, 1.0, Color::WHITE, [0.0, 4.0, 4.0], |canvas| {
+            let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
+            move |x| [LayerDraw::new(scene), moved(mark, x, 0.0)]
+        })?;
 
-    assert_eq!(
-        canvas.frame(&frame(0.0)).damaged,
-        64 * 64,
-        "the first frame is drawn whole"
-    );
-    let moved_once = canvas.frame(&frame(4.0));
+    assert_eq!(first.damaged, 64 * 64, "the first frame is drawn whole");
     assert!(
         moved_once.damaged > 0 && moved_once.damaged < 64 * 64 / 4,
         "only around the mark: {}",
         moved_once.damaged
     );
-    assert_eq!(
-        canvas.frame(&frame(4.0)).damaged,
-        0,
-        "an unchanged frame redraws nothing"
-    );
-
-    let fresh = render_layers_on(64, Color::WHITE, |canvas| {
-        let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-        vec![LayerDraw::new(scene), moved(mark, 4.0, 0.0)]
-    })?;
-    assert_eq!(canvas.image()?.pixels, fresh.pixels);
+    assert_eq!(unchanged.damaged, 0, "an unchanged frame redraws nothing");
     Ok(())
 }
 
 #[test]
 fn a_small_change_encodes_only_the_layers_it_touches() -> Result<(), GpuError> {
-    let mut canvas = Canvas::new(256, 1.0, Color::WHITE)?;
-    let marks: Vec<_> = (0..8).map(|_| canvas.add(square(Color::BLUE))).collect();
-    let moving = canvas.add(square(Color::RED));
-    let frame = |x: f32| {
-        let row = marks.iter().enumerate();
-        let mut layers: Vec<_> = row
-            .map(|(i, mark)| moved(*mark, i as f32 * 30.0, 0.0))
-            .collect();
-        layers.push(moved(moving, x, 200.0));
-        layers
-    };
-    let first = canvas.frame(&frame(0.0));
-    assert_eq!(first.draw_calls, 9, "the first frame draws every layer");
-    let nudged = canvas.frame(&frame(4.0));
-    assert_eq!(nudged.draw_calls, 1, "only the moved layer is encoded");
-
-    let fresh = render_layers_on(256, Color::WHITE, |canvas| {
+    let [first, nudged] = Canvas::check_frames(256, 1.0, Color::WHITE, [0.0, 4.0], |canvas| {
         let marks: Vec<_> = (0..8).map(|_| canvas.add(square(Color::BLUE))).collect();
         let moving = canvas.add(square(Color::RED));
-        let row = marks.iter().enumerate();
-        let mut layers: Vec<_> = row
-            .map(|(i, mark)| moved(*mark, i as f32 * 30.0, 0.0))
-            .collect();
-        layers.push(moved(moving, 4.0, 200.0));
-        layers
+        move |x| {
+            let row = marks.iter().enumerate();
+            let mut layers: Vec<_> = row
+                .map(|(i, mark)| moved(*mark, i as f32 * 30.0, 0.0))
+                .collect();
+            layers.push(moved(moving, x, 200.0));
+            layers
+        }
     })?;
-    assert_eq!(canvas.image()?.pixels, fresh.pixels);
+    assert_eq!(first.draw_calls, 9, "the first frame draws every layer");
+    assert_eq!(nudged.draw_calls, 1, "only the moved layer is encoded");
     Ok(())
 }
 
 #[test]
 fn swapping_the_order_of_unchanged_layers_matches_a_full_redraw() -> Result<(), GpuError> {
-    let mut canvas = Canvas::new(64, 1.0, Color::WHITE)?;
-    let (red, blue) = (
-        canvas.add(square(Color::RED)),
-        canvas.add(square(Color::BLUE)),
-    );
-    canvas.frame(&[LayerDraw::new(red), moved(blue, 5.0, 5.0)]);
-    canvas.frame(&[moved(blue, 5.0, 5.0), LayerDraw::new(red)]);
-
-    let fresh = render_layers_on(64, Color::WHITE, |canvas| {
+    Canvas::check_frames(64, 1.0, Color::WHITE, [false, true], |canvas| {
         let (red, blue) = (
             canvas.add(square(Color::RED)),
             canvas.add(square(Color::BLUE)),
         );
-        vec![moved(blue, 5.0, 5.0), LayerDraw::new(red)]
+        move |swapped| {
+            let mut layers = [LayerDraw::new(red), moved(blue, 5.0, 5.0)];
+            if swapped {
+                layers.swap(0, 1);
+            }
+            layers
+        }
     })?;
-    assert_eq!(canvas.image()?.pixels, fresh.pixels);
     Ok(())
 }
 
 #[test]
 fn a_change_under_glass_redraws_what_it_blurs_and_matches_a_full_redraw() -> Result<(), GpuError> {
-    let mut canvas = Canvas::new(128, 1.0, Color::WHITE)?;
-    let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-    let glass = LayerDraw {
-        backdrop: Some(backdrop(Rect::new(88.0, 88.0, 32.0, 32.0), 4.0)),
-        ..LayerDraw::default()
-    };
-    let frame = |x: f32, y: f32| [LayerDraw::new(scene), moved(mark, x, y), glass];
-
-    canvas.frame(&frame(0.0, 0.0));
-    let under = canvas.frame(&frame(70.0, 70.0));
+    let [_, under] = Canvas::check_frames(128, 1.0, Color::WHITE, [0.0, 70.0], |canvas| {
+        let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
+        let glass = LayerDraw {
+            backdrop: Some(backdrop(Rect::new(88.0, 88.0, 32.0, 32.0), 4.0)),
+            ..LayerDraw::default()
+        };
+        move |xy| [LayerDraw::new(scene), moved(mark, xy, xy), glass]
+    })?;
     assert_eq!(under.backdrop_blurs, 1);
     assert!(
         under.damaged < 128 * 128,
         "still not the whole frame: {}",
         under.damaged
     );
-
-    let fresh = render_layers_on(128, Color::WHITE, |canvas| {
-        let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-        vec![LayerDraw::new(scene), moved(mark, 70.0, 70.0), glass]
-    })?;
-    assert_eq!(canvas.image()?.pixels, fresh.pixels);
     Ok(())
 }
 
@@ -1309,16 +1283,14 @@ fn a_small_change_under_wide_glass_redraws_only_the_glass_it_can_reach() -> Resu
     ];
     for (case, (scale, effect, from, to)) in cases.into_iter().enumerate() {
         let size = (256.0 * scale) as u32;
-        let mut canvas = Canvas::new(size, scale, Color::WHITE)?;
-        let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-        let glass = LayerDraw {
-            backdrop: Some(effect),
-            ..LayerDraw::default()
-        };
-        let frame = |x: f32| [LayerDraw::new(scene), moved(mark, x, 100.0), glass];
-
-        canvas.frame(&frame(from));
-        let nudged = canvas.frame(&frame(to));
+        let [_, nudged] = Canvas::check_frames(size, scale, Color::WHITE, [from, to], |canvas| {
+            let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
+            let glass = LayerDraw {
+                backdrop: Some(effect),
+                ..LayerDraw::default()
+            };
+            move |x| [LayerDraw::new(scene), moved(mark, x, 100.0), glass]
+        })?;
         let glass_pixels = (224.0 * scale) as u64 * (224.0 * scale) as u64;
         assert_eq!(
             nudged.backdrop_blurs, 1,
@@ -1329,77 +1301,56 @@ fn a_small_change_under_wide_glass_redraws_only_the_glass_it_can_reach() -> Resu
             "but only glass within reach of the mark is redrawn in case {case}: {}",
             nudged.damaged
         );
-
-        let fresh = Canvas::new(size, scale, Color::WHITE).map(|mut fresh| {
-            let (scene, mark) = (fresh.add(split_scene()), fresh.add(square(Color::RED)));
-            fresh.frame(&[LayerDraw::new(scene), moved(mark, to, 100.0), glass]);
-            fresh.image()
-        })??;
-        assert_eq!(canvas.image()?.pixels, fresh.pixels, "case {case}");
     }
     Ok(())
 }
 
 #[test]
 fn removing_a_layer_over_a_transparent_clear_matches_a_full_redraw() -> Result<(), GpuError> {
-    let mut canvas = Canvas::new(64, 1.0, Color::TRANSPARENT)?;
-    let (red, blue) = (
-        canvas.add(square(Color::RED)),
-        canvas.add(square(Color::BLUE)),
-    );
-    canvas.frame(&[LayerDraw::new(red), moved(blue, 20.0, 20.0)]);
-    let removed = canvas.frame(&[LayerDraw::new(red)]);
+    let [_, removed] =
+        Canvas::check_frames(64, 1.0, Color::TRANSPARENT, [true, false], |canvas| {
+            let (red, blue) = (
+                canvas.add(square(Color::RED)),
+                canvas.add(square(Color::BLUE)),
+            );
+            move |show_blue| {
+                let mut layers = vec![LayerDraw::new(red)];
+                if show_blue {
+                    layers.push(moved(blue, 20.0, 20.0));
+                }
+                layers
+            }
+        })?;
     assert!(removed.damaged < 64 * 64, "only where blue was");
-
-    let fresh = render_layers(64, |canvas| {
-        vec![LayerDraw::new(canvas.add(square(Color::RED)))]
-    })?;
-    assert_eq!(canvas.image()?.pixels, fresh.pixels);
     Ok(())
 }
 
 #[test]
 fn a_change_beside_a_clipped_backdrop_matches_a_full_redraw() -> Result<(), GpuError> {
-    let mut canvas = Canvas::new(128, 1.0, Color::WHITE)?;
-    let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-    let glass = LayerDraw {
-        backdrop: Some(backdrop(Rect::new(60.0, 60.0, 40.0, 40.0), 6.0)),
-        scissor: Some(Rect::new(60.0, 60.0, 20.0, 40.0)),
-        ..LayerDraw::default()
-    };
-    let frame = |x: f32| [LayerDraw::new(scene), moved(mark, x, 50.0), glass];
-
-    canvas.frame(&frame(0.0));
-    canvas.frame(&frame(62.0));
-
-    let fresh = render_layers_on(128, Color::WHITE, |canvas| {
+    Canvas::check_frames(128, 1.0, Color::WHITE, [0.0, 62.0], |canvas| {
         let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-        vec![LayerDraw::new(scene), moved(mark, 62.0, 50.0), glass]
+        let glass = LayerDraw {
+            backdrop: Some(backdrop(Rect::new(60.0, 60.0, 40.0, 40.0), 6.0)),
+            scissor: Some(Rect::new(60.0, 60.0, 20.0, 40.0)),
+            ..LayerDraw::default()
+        };
+        move |x| [LayerDraw::new(scene), moved(mark, x, 50.0), glass]
     })?;
-    assert_eq!(canvas.image()?.pixels, fresh.pixels);
     Ok(())
 }
 
 #[test]
 fn a_change_under_overlapping_backdrops_matches_a_full_redraw() -> Result<(), GpuError> {
-    let mut canvas = Canvas::new(128, 1.0, Color::WHITE)?;
-    let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-    let glass = |x: f32, y: f32| LayerDraw {
-        backdrop: Some(backdrop(Rect::new(x, y, 40.0, 40.0), 4.0)),
-        ..LayerDraw::default()
-    };
-    let (lower, upper) = (glass(30.0, 30.0), glass(55.0, 55.0));
-    let frame = |x: f32| [LayerDraw::new(scene), moved(mark, x, 15.0), lower, upper];
-
-    canvas.frame(&frame(0.0));
-    let under = canvas.frame(&frame(20.0));
-    assert_eq!(under.backdrop_blurs, 2, "both glasses see the change");
-
-    let fresh = render_layers_on(128, Color::WHITE, |canvas| {
+    let [_, under] = Canvas::check_frames(128, 1.0, Color::WHITE, [0.0, 20.0], |canvas| {
         let (scene, mark) = (canvas.add(split_scene()), canvas.add(square(Color::RED)));
-        vec![LayerDraw::new(scene), moved(mark, 20.0, 15.0), lower, upper]
+        let glass = |x: f32, y: f32| LayerDraw {
+            backdrop: Some(backdrop(Rect::new(x, y, 40.0, 40.0), 4.0)),
+            ..LayerDraw::default()
+        };
+        let (lower, upper) = (glass(30.0, 30.0), glass(55.0, 55.0));
+        move |x| [LayerDraw::new(scene), moved(mark, x, 15.0), lower, upper]
     })?;
-    assert_eq!(canvas.image()?.pixels, fresh.pixels);
+    assert_eq!(under.backdrop_blurs, 2, "both glasses see the change");
     Ok(())
 }
 
