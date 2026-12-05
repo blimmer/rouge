@@ -64,6 +64,28 @@ fn hover_card_floats_below_its_anchor_without_blocking_the_page() -> TestResult 
 }
 
 #[rouge_core::test]
+fn a_labelled_popover_is_a_named_button_that_reports_whether_it_is_open() -> TestResult {
+    let open = signal(false);
+    let mut ui = builder().build(move || {
+        viewport().p(10.0).child(
+            popover(open, trigger(), || div().test_id("panel").size(80.0)).access_label("Emoji"),
+        )
+    });
+    assert_eq!(
+        ui.access_node(access::Role::Button, "Emoji")?.expanded,
+        Some(false)
+    );
+    ui.perform(access::Role::Button, "Emoji", access::Action::Click)?;
+    ui.run(0.6);
+    assert!(open.get());
+    assert_eq!(
+        ui.access_node(access::Role::Button, "Emoji")?.expanded,
+        Some(true)
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
 fn popover_opens_below_its_trigger_and_closes_on_outside_click_or_escape() -> TestResult {
     let open = signal(false);
     let (inside, hit_inside) = counter();

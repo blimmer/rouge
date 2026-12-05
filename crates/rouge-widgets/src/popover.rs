@@ -3,11 +3,12 @@ use crate::material::{Material, MaterialExt};
 use crate::sheet::Presenter;
 use crate::tokens::{POP_SCALE, Pace, Radius, Space};
 use crate::typography::UiStyles;
+use crate::util::{Name, labelled};
 use rouge_core::Role;
 use rouge_core::component;
 use rouge_core::view;
 use rouge_core::{
-    AnyView, BuildCx, Chord, Container, DelegateStyle, Div, IntoChord, IntoProp, Key, Point,
+    AnyView, Apply, BuildCx, Chord, Container, DelegateStyle, Div, IntoChord, IntoProp, Key, Point,
     PointerEvent, Pose, Prop, Rect, Size, Styled, View, div, dynamic, occlusions, overlay, scroll,
     show, text,
 };
@@ -269,6 +270,7 @@ pub struct Popover {
     content: Box<dyn Fn() -> AnyView>,
     placement: Placement,
     material: Material,
+    name: Name,
 }
 
 #[component]
@@ -285,8 +287,11 @@ pub fn popover<T: View, U: View>(
         content: Box::new(move || children().into_any()),
         placement: Placement::default(),
         material: Material::default(),
+        name: None,
     }
 }
+
+labelled!(Popover);
 
 impl Popover {
     pub fn placement(mut self, placement: Placement) -> Self {
@@ -312,8 +317,11 @@ impl View for Popover {
             (self.anchor, self.placement, self.content, self.material);
         let body = move |panel: Div| panel.focus_scope().autofocus().child(content());
         let place = move |body: Div| placement.place(body.material(material), anchor);
+        let open = self.open;
         self.root
-            .child(popup(self.open, |layer| layer, place, body))
+            .when_some(self.name, Div::access_label)
+            .expanded(move || open.get())
+            .child(popup(open, |layer| layer, place, body))
             .build(cx);
     }
 }
