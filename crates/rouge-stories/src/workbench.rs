@@ -3,20 +3,26 @@ use crate::frame::Frame;
 use crate::stories::{Stories, Story, Wrap, slug};
 use rouge::core::{
     AnyView, Appearance, BuildCx, Div, InputKind, Role, Size, Styled, Theme, View, appearance, div,
-    dynamic, input, pct, px, route, scroll, text, view, window_handle,
+    dynamic, input, is_compact, pct, px, route, scroll, text, view, window_handle,
 };
 use rouge::persist::{persisted, provide_storage};
 use rouge::reactive::{ReadSignal, Signal, batch, effect, memo, run_once, signal, untrack};
 use rouge::widgets::tokens::{BAR_HEIGHT, Space};
 use rouge::widgets::{
-    ButtonVariant, CODE_FONT, SelectionState, UiStyles, button, fuzzy_filter, muted_text,
-    scroll_view, search_field, tabs, tree_row,
+    ButtonVariant, CODE_FONT, IconName, Pane, SegmentedControl, SelectionState, Side, UiStyles,
+    button, fuzzy_filter, muted_text, pane, pane_nav, panel_toggle, popover, resizable_panel,
+    scroll_view, search_field, split_view, tabs, tree_row,
 };
 use std::rc::Rc;
 
 const SIDEBAR: f32 = 264.0;
+const SIDEBAR_MIN: f32 = 160.0;
+const SIDEBAR_MAX: f32 = 640.0;
 const PANEL: f32 = 240.0;
+const PANEL_MIN: f32 = 96.0;
+const PANEL_MAX: f32 = 960.0;
 const LABEL: f32 = 160.0;
+const TOOLBAR_WIDE: f32 = 760.0;
 
 pub struct Workbench {
     stories: Stories,
@@ -34,6 +40,25 @@ struct Environment {
     frame: Signal<Frame>,
     touch: Signal<bool>,
     dark: Signal<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct Layout {
+    sidebar: Signal<bool>,
+    sidebar_width: Signal<f32>,
+    panel: Signal<bool>,
+    panel_height: Signal<f32>,
+}
+
+impl Layout {
+    fn persisted() -> Layout {
+        Layout {
+            sidebar: persisted("sidebar", signal(true)),
+            sidebar_width: persisted("sidebar-width", signal(SIDEBAR)),
+            panel: persisted("panel", signal(true)),
+            panel_height: persisted("panel-height", signal(PANEL)),
+        }
+    }
 }
 
 impl View for Workbench {
@@ -83,15 +108,19 @@ impl View for Workbench {
         if !chrome {
             return stage.size_full().build(cx);
         }
-        view! {
-            <div size_full flex bg=Role::Canvas>
-                {sidebar(stories.title, list, selected)}
-                <div flex_1 min_w=0.0 flex col>
-                    {toolbar(title, environment)}
+        let layout = Layout::persisted();
+        let main = move || {
+            view! {
+                <div size_full flex col>
+                    {toolbar(title, environment, layout)}
                     {stage}
-                    {panel(store)}
+                    {panel(store, layout)}
                 </div>
-            </div>
+            }
+        };
+        view! {
+            <split_view children=main leading={sidebar(stories.title, list, selected, layout)}
+                        bg=Role::Canvas test_id="workbench"/>
         }
         .build(cx);
     }
@@ -182,8 +211,16 @@ fn stage<T: View>(
     view! { <div flex_1 min_h=0.0 min_w=0.0 bg=Role::Chrome>{area}</div> }
 }
 
-fn sidebar(title: String, list: Rc<[Story]>, selected: Signal<String>) -> Div {
-    let (query, closed) = (signal(String::new()), signal(Vec::<String>::new()));
+fn sidebar(title: String, list: Rc<[Story]>, selected: Signal<String>, layout: Layout) -> Pane {
+    let (query, closed, presented) = (
+        signal(String::new()),
+        signal(Vec::<String>::new()),
+        signal(false),
+    );
+    let pick = move |slug: String| {
+        selected.set(slug);
+        presented.set(false);
+    };
     let rows = dynamic(move || {
         let (wanted, shut) = (query.get(), closed.get());
         let mut found = Vec::new();
@@ -203,7 +240,8 @@ fn sidebar(title: String, list: Rc<[Story]>, selected: Signal<String>) -> Div {
             }
             let members = found.iter().map(|index| &list[*index]);
             let members = members.filter(|story| open && story.path().0 == group);
-            rows.extend(members.map(|story| row(story, usize::from(!group.is_empty()), selected)));
+            let depth = usize::from(!group.is_empty());
+            rows.extend(members.map(|story| row(story, depth, selected, pick)));
         }
         if rows.is_empty() {
             let none = muted_text("No story matches.".into()).p(Space::X3);
@@ -211,15 +249,23 @@ fn sidebar(title: String, list: Rc<[Story]>, selected: Signal<String>) -> Div {
         }
         view! { <div flex col>{..rows}</div> }
     });
-    view! {
-        <div w=SIDEBAR flex_none flex col bg=Role::Chrome border_r=1.0 border_color=Role::BorderSubtle
-             test_id="sidebar">
-            <div flex col gap=Space::X3 p=Space::X3>
-                <text title primary no_wrap>{title}</text>
-                <search_field value=query placeholder="Find a story" test_id="search"/>
+    let content = move || {
+        view! {
+            <div size_full flex col bg=Role::Chrome>
+                <div flex col gap=Space::X3 p=Space::X3>
+                    <div flex items_center justify_between gap=Space::X2 min_w=0.0>
+                        <text title primary truncate>{title}</text>
+                        {pane_nav(Some("hide-sidebar".into()))}
+                    </div>
+                    <search_field value=query placeholder="Find a story" test_id="search"/>
+                </div>
+                <scroll_view flex_1 min_h=0.0><scroll>{rows}</scroll></scroll_view>
             </div>
-            <scroll_view flex_1 min_h=0.0><scroll>{rows}</scroll></scroll_view>
-        </div>
+        }
+    };
+    view! {
+        <pane width=layout.sidebar_width children=content min_size=SIDEBAR_MIN max_size=SIDEBAR_MAX
+              open=layout.sidebar presented=presented home test_id="sidebar"/>
     }
 }
 
@@ -239,7 +285,12 @@ fn heading(group: String, open: bool, closed: Signal<Vec<String>>) -> AnyView {
     row.into_any()
 }
 
-fn row(story: &Story, depth: usize, selected: Signal<String>) -> AnyView {
+fn row(
+    story: &Story,
+    depth: usize,
+    selected: Signal<String>,
+    pick: impl Fn(String) + Copy + 'static,
+) -> AnyView {
     let (slug, picked, id) = (
         story.slug.clone(),
         story.slug.clone(),
@@ -254,33 +305,66 @@ fn row(story: &Story, depth: usize, selected: Signal<String>) -> AnyView {
     };
     let row = view! {
         <tree_row label={story.path().1} depth=depth test_id=id selection=selection
-                  on_click={move || selected.set(picked.clone())}/>
+                  on_click={move || pick(picked.clone())}/>
     };
     row.into_any()
 }
 
-fn toolbar(title: impl Fn() -> String + 'static, environment: Environment) -> Div {
-    let frames = Frame::PRESETS.map(|frame| (frame, format!("{frame:?}")));
-    let inputs = [(false, "Pointer".to_owned()), (true, "Touch".to_owned())];
-    let appearances = [(false, "Light".to_owned()), (true, "Dark".to_owned())];
+fn toolbar(title: impl Fn() -> String + 'static, environment: Environment, layout: Layout) -> Div {
+    let display = dynamic(move || -> AnyView {
+        if is_compact().get() {
+            display_menu(environment).into_any()
+        } else {
+            view! { <div flex items_center gap=Space::X3>{..display_settings(environment)}</div> }
+                .into_any()
+        }
+    });
     view! {
-        <div flex flex_none items_center justify_between gap=Space::X3 px=Space::X4 h=BAR_HEIGHT
-             bg=Role::Chrome border_b=1.0 border_color=Role::BorderSubtle>
-            <text body_strong primary no_wrap test_id="title">{title}</text>
-            <div flex items_center gap=Space::X3>
-                {segments("frame", environment.frame, frames)}
-                {segments("input", environment.touch, inputs)}
-                {segments("appearance", environment.dark, appearances)}
+        <div flex flex_none items_center justify_between gap=Space::X3 px=Space::X4 min_h=BAR_HEIGHT
+             bg=Role::Chrome border_b=1.0 border_color=Role::BorderSubtle compact_below=TOOLBAR_WIDE
+             test_id="toolbar">
+            <div flex items_center gap=Space::X2 min_w=0.0>
+                {pane_nav(Some("show-sidebar".into()))}
+                <text body_strong primary truncate test_id="title">{title}</text>
+            </div>
+            <div flex flex_none items_center gap=Space::X3>
+                {display}
+                {panel_toggle(Side::Bottom, layout.panel, "panel").test_id("toggle-panel")}
             </div>
         </div>
     }
 }
 
-fn panel(store: Store) -> impl View {
+fn display_settings(environment: Environment) -> [SegmentedControl; 3] {
+    let frames = Frame::PRESETS.map(|frame| (frame, format!("{frame:?}")));
+    let inputs = [(false, "Pointer".to_owned()), (true, "Touch".to_owned())];
+    let appearances = [(false, "Light".to_owned()), (true, "Dark".to_owned())];
+    [
+        segments("frame", environment.frame, frames),
+        segments("input", environment.touch, inputs),
+        segments("appearance", environment.dark, appearances),
+    ]
+}
+
+fn display_menu(environment: Environment) -> impl View {
+    let open = signal(false);
+    let trigger = button("Display")
+        .icon(IconName::Settings)
+        .variant(ButtonVariant::Ghost)
+        .test_id("display");
+    popover(open, trigger, move || {
+        view! { <div flex col items_start gap=Space::X3 p=Space::X3>{..display_settings(environment)}</div> }
+    })
+}
+
+fn panel(store: Store, layout: Layout) -> impl View {
     view! {
-        <tabs selected={signal(0)} tab=("Controls", move || controls(store.shown))
-              tab=("Events", move || log(store.events)) test_id="panel" h=PANEL flex_none border_t=1.0
-              border_color=Role::BorderSubtle bg=Role::Chrome/>
+        <resizable_panel edge=Side::Bottom size=layout.panel_height open=layout.panel
+                         min_size=PANEL_MIN max_size=PANEL_MAX reset_size=PANEL
+                         divider_color=Role::BorderSubtle bg=Role::Chrome test_id="panel">
+            <tabs selected={signal(0)} tab=("Controls", move || controls(store.shown))
+                  tab=("Events", move || log(store.events)) test_id="panel-tabs" size_full/>
+        </resizable_panel>
     }
 }
 

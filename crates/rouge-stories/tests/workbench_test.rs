@@ -1,6 +1,6 @@
 use crate::common::{open, plays, sample, show};
 use rouge::core::testing::TestResult;
-use rouge::core::{InputKind, Styled, div};
+use rouge::core::{InputKind, Point, Styled, div};
 use rouge::persist::MemoryStorage;
 use rouge::widgets::testing::component_test;
 use rouge_stories::Frame;
@@ -129,6 +129,114 @@ fn a_saved_story_that_no_longer_exists_falls_back_to_the_first() -> TestResult {
     storage.insert("story", "\"removed\"");
     let mut ui = open(sample().storage(Rc::new(storage)));
     plays(&mut ui, "expect text title \"Buttons/Counter\"")
+}
+
+#[rouge::test]
+fn the_sidebar_and_the_panel_fold_away_and_give_the_stage_their_room() -> TestResult {
+    let mut ui = open(sample());
+    let before = ui.rect_of("stage")?;
+    plays(&mut ui, "click hide-sidebar\nclick toggle-panel\nrun 1")?;
+    let after = ui.rect_of("stage")?;
+    assert_eq!(ui.bounds_of("sidebar"), None);
+    assert_eq!(ui.rect_of("panel")?.size.height, 0.0);
+    let grown = (
+        after.size.width - before.size.width,
+        after.size.height - before.size.height,
+    );
+    assert_eq!(grown, (264.0, 240.0));
+    plays(&mut ui, "click show-sidebar\nclick toggle-panel\nrun 1")?;
+    assert_eq!(ui.rect_of("stage")?, before);
+    Ok(())
+}
+
+#[rouge::test]
+fn dragging_a_divider_resizes_the_sidebar_and_the_panel_within_their_limits() -> TestResult {
+    let mut ui = open(sample());
+    let (sidebar, panel) = (ui.rect_of("sidebar")?, ui.rect_of("panel")?);
+    let edge = Point::new(sidebar.max().x - 2.0, sidebar.center().y);
+    ui.drag(edge, Point::new(edge.x + 100.0, edge.y));
+    assert_eq!(ui.rect_of("sidebar")?.size.width, 364.0);
+    let top = Point::new(panel.center().x, panel.origin.y + 2.0);
+    ui.drag(top, Point::new(top.x, top.y - 160.0));
+    let taller = ui.rect_of("panel")?;
+    assert_eq!(taller.size.height, 400.0);
+    let top = Point::new(taller.center().x, taller.origin.y + 2.0);
+    ui.drag(top, Point::new(top.x, taller.max().y));
+    assert_eq!(ui.rect_of("panel")?.size.height, 96.0);
+    Ok(())
+}
+
+#[rouge::test]
+fn the_layout_of_the_workbench_is_saved_and_restored() -> TestResult {
+    let storage = MemoryStorage::default();
+    storage.insert("sidebar", "false");
+    storage.insert("panel-height", "320.0");
+    let mut ui = open(sample().storage(Rc::new(storage.clone())));
+    assert_eq!(ui.bounds_of("sidebar"), None);
+    assert_eq!(ui.rect_of("panel")?.size.height, 320.0);
+    plays(&mut ui, "click show-sidebar\nclick toggle-panel\nrun 1")?;
+    drop(ui);
+    assert_eq!(storage.get("sidebar").as_deref(), Some("true"));
+    assert_eq!(storage.get("panel").as_deref(), Some("false"));
+    Ok(())
+}
+
+#[rouge::test]
+fn in_a_narrow_window_the_sidebar_is_a_drawer_that_closes_on_a_choice() -> TestResult {
+    let mut ui = show(sample().workbench(), (610.0, 800.0));
+    assert_eq!(ui.bounds_of("sidebar"), None);
+    let stage = ui.rect_of("stage")?;
+    let script = r#"
+        click show-sidebar
+        run 1
+        expect exists story-canvas
+        click story-buttons-plain
+        run 1
+        expect text title "Buttons/Plain"
+        expect missing story-canvas
+        expect fit
+    "#;
+    plays(&mut ui, script)?;
+    assert_eq!(ui.rect_of("stage")?.size.width, stage.size.width);
+    Ok(())
+}
+
+#[rouge::test]
+fn on_a_phone_the_stories_are_the_first_page_and_back_returns_to_them() -> TestResult {
+    let mut ui = component_test()
+        .size(390.0, 844.0)
+        .input(InputKind::Touch)
+        .build(move || sample().workbench());
+    ui.run(1.0);
+    let script = r#"
+        expect exists search
+        expect fit
+        click story-layout-presentation
+        run 1
+        expect missing search
+        expect text title "Layout/Presentation"
+        expect fit
+        click show-sidebar
+        run 1
+        expect exists search
+    "#;
+    plays(&mut ui, script)
+}
+
+#[rouge::test]
+fn a_narrow_toolbar_keeps_the_display_settings_behind_a_button() -> TestResult {
+    let script = r"
+        expect missing frame-phone
+        click display
+        run 1
+        click frame-phone
+        run 1
+        expect exists frame-phone
+    ";
+    let mut ui = show(sample().workbench(), (700.0, 800.0));
+    plays(&mut ui, script)?;
+    assert_eq!(ui.rect_of("stage")?.size.width, 390.0);
+    Ok(())
 }
 
 #[rouge::test]

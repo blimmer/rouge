@@ -40,12 +40,14 @@ Run it with `cargo run --example stories`. To try the workbench in this reposito
 
 | Part | Contents |
 |---|---|
-| Sidebar | The stories. A `/` in a name puts the story in a group. The search field finds a story by a part of its name. |
-| Toolbar | The frame (Fit, Phone, Tablet or Desktop), the input (Pointer or Touch) and the appearance (Light or Dark). |
+| Sidebar | The stories. A `/` in a name puts the story in a group. The search field finds a story by a part of its name. The button beside the title hides the sidebar. |
+| Toolbar | The frame (Fit, Phone, Tablet or Desktop), the input (Pointer or Touch) and the appearance (Light or Dark). In a narrow window these settings are behind the Display button. The button at the left shows the sidebar again, and the button at the right hides and shows the panel. |
 | Stage | The story. The stage is a frame: it is the story's container and hosts its overlays. In a Phone frame with Touch input, `is_compact()` is true and `input()` is `Touch` inside the story, so the widgets adapt as they do on a phone. |
 | Panel | The controls of the story, and the events that the story reports. |
 
-The workbench saves the chosen story, the toolbar settings and the control values, and restores them on the next run. In a browser the address contains the story, so you can link to it.
+Drag the edge of the sidebar or the top of the panel to resize it, and double-click the edge to return it to its first size. When the stage and the sidebar do not fit side by side, the sidebar opens over the stage and closes when you choose a story. On a phone the stories are the first page, and Back returns to them.
+
+The workbench saves the chosen story, the toolbar settings, the size and visibility of the sidebar and the panel, and the control values, and restores them on the next run, in a browser too. In a browser the address also contains the story, so you can link to it.
 
 ## Controls
 
