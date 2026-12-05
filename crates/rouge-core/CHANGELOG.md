@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.16.0...rouge-core-v0.17.0) - 2026-12-05
+
+### Fixed
+
+- *(render)* Pace web frames with the browser
+
 ## [0.16.0](https://github.com/jcarver989/rouge/compare/rouge-core-v0.15.0...rouge-core-v0.16.0) - 2026-12-05
 
 ### Other

@@ -4741,7 +4741,7 @@ dependencies = [
 
 [[package]]
 name = "rouge"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "accesskit_android",
  "accesskit_winit",
@@ -4821,7 +4821,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-core"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -4861,7 +4861,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-framer"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "base64",
  "cargo_metadata",
@@ -4953,7 +4953,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-stories"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rouge",
  "serde",
@@ -5065,7 +5065,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-webview"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "android-activity",
  "block2 0.6.2",
@@ -5092,7 +5092,7 @@ dependencies = [
 
 [[package]]
 name = "rouge-widgets"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "emojis",
  "kurbo",

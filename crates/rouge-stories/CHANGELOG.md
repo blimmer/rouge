@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/jcarver989/rouge/compare/rouge-stories-v0.1.4...rouge-stories-v0.1.5) - 2026-12-05
+
+### Added
+
+- *(stories)* Make workbench panes responsive and resizable
+
+### Fixed
+
+- *(stories)* Enable default persistence in the browser
+
 ## [0.1.4](https://github.com/jcarver989/rouge/compare/rouge-stories-v0.1.3...rouge-stories-v0.1.4) - 2026-12-05
 
 ### Other
