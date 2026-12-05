@@ -29,6 +29,7 @@ description = "Type-check the browser target"
 run = [
     "cargo check --locked --target wasm32-unknown-unknown -p rouge --tests --all-features",
     "cargo check --locked --target wasm32-unknown-unknown -p rouge --example component_gallery",
+    "cargo check --locked --target wasm32-unknown-unknown -p rouge-stories --example widgets",
 ]
 
 [tasks."platform:web:lint"]
@@ -37,6 +38,7 @@ run = [
     "cargo clippy --locked --target wasm32-unknown-unknown --workspace --lib --all-features -- -D warnings",
     "cargo clippy --locked --target wasm32-unknown-unknown -p rouge --tests --all-features -- -D warnings",
     "cargo clippy --locked --target wasm32-unknown-unknown -p rouge --example component_gallery -- -D warnings",
+    "cargo clippy --locked --target wasm32-unknown-unknown -p rouge-stories --example widgets -- -D warnings",
 ]
 
 [tasks."platform:web:test"]
@@ -70,6 +72,7 @@ run = [
     "cargo check --locked --target aarch64-apple-ios -p rouge --all-features",
     "cargo check --locked --target aarch64-apple-ios-sim -p rouge --tests --all-features",
     "cargo check --locked --target aarch64-apple-ios-sim -p rouge --example component_gallery",
+    "cargo check --locked --target aarch64-apple-ios-sim -p rouge-stories --example widgets",
 ]
 
 [tasks."platform:ios:build"]
