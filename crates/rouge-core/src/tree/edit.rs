@@ -19,7 +19,6 @@ use rouge_editor::{
 };
 use rouge_reactive::{Signal, batch};
 use rouge_render::{Color, Point, Rect};
-use std::cmp::Ordering;
 use std::mem::take;
 use std::ops::Range;
 use std::rc::Rc;
@@ -614,17 +613,9 @@ impl Tree {
         target: Option<ElementId>,
         system: &mut TextSystem,
     ) -> Option<Hit> {
-        let gap = |value: f32, low: f32, high: f32| (low - value).max(value - high).max(0.0);
         let leaves = self.edit_leaves(scope).into_iter();
-        let (_, leaf) = leaves
-            .filter(|(_, visible)| *visible)
-            .map(|(leaf, _)| {
-                let rect = self.window_bounds(leaf);
-                let vertical = gap(position.y, rect.origin.y, rect.max().y);
-                let horizontal = gap(position.x, rect.origin.x, rect.max().x);
-                ((target != Some(leaf), vertical, horizontal), leaf)
-            })
-            .min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(Ordering::Equal))?;
+        let visible = leaves.filter(|(_, visible)| *visible);
+        let leaf = self.nearest(visible.map(|(leaf, _)| (leaf, leaf)), position, target)?;
         let span = self.leaf_span(leaf, doc)?;
         let local = self.to_local(leaf, position);
         let text = self.laid_out(leaf, system)?;
@@ -1031,8 +1022,7 @@ impl Tree {
                     } else {
                         hit.span(unit)
                     };
-                    let mut chain = self.chain(hit.leaf).into_iter().rev();
-                    let scroller = chain.find(|id| self.elements[*id].scroll().is_some());
+                    let scroller = self.scroll_ancestor(hit.leaf);
                     let drag =
                         SelectionDrag::new(id, scroller, position, unit, Origin::Edit(origin));
                     self.selection_drag = Some(drag);

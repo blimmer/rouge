@@ -9,7 +9,6 @@ use crate::ui::Wake;
 use crate::window::EditAction;
 use rouge_reactive::untrack;
 use rouge_render::Point;
-use std::cmp::Ordering;
 use std::iter::from_fn;
 use std::mem::take;
 use std::ops::Range;
@@ -329,12 +328,7 @@ impl Tree {
             .and_then(|state| state.range)
             .map(|range| range.anchor);
         let unit = Unit::of(clicks, anchor.is_some());
-        let scroller = list.or_else(|| {
-            self.chain(hit.leaf.id)
-                .into_iter()
-                .rev()
-                .find(|id| self.elements[*id].scroll().is_some())
-        });
+        let scroller = list.or_else(|| self.scroll_ancestor(hit.leaf.id));
         let origin = anchor.map_or_else(|| hit.span(unit), |anchor| (anchor, anchor));
         let (anchor, focus) = drag_range(origin, hit.point, hit.span(unit));
         self.set_range(scope, list, TextRange { anchor, focus }, &leaves);
@@ -673,25 +667,12 @@ impl Tree {
         position: Point,
         target: Option<ElementId>,
     ) -> Option<Hit<'a>> {
-        let gap = |value: f32, low: f32, high: f32| (low - value).max(value - high).max(0.0);
-        let (_, leaf) = leaves
-            .filter(|leaf| leaf.visible)
-            .filter_map(|leaf| {
-                let text = self.elements[leaf.id].kind.text()?;
-                if text.content.is_empty() || text.layout.is_none() {
-                    return None;
-                }
-                let rect = self.window_bounds(leaf.id);
-                Some((
-                    (
-                        target != Some(leaf.id),
-                        gap(position.y, rect.origin.y, rect.max().y),
-                        gap(position.x, rect.origin.x, rect.max().x),
-                    ),
-                    leaf,
-                ))
-            })
-            .min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(Ordering::Equal))?;
+        let laid_out = leaves.filter(|leaf| {
+            let text = self.elements[leaf.id].kind.text();
+            leaf.visible
+                && text.is_some_and(|text| !text.content.is_empty() && text.layout.is_some())
+        });
+        let leaf = self.nearest(laid_out.map(|leaf| (leaf.id, leaf)), position, target)?;
         let text = self.elements[leaf.id].kind.text()?;
         let layout = text.layout.as_ref()?;
         let local = self.to_local(leaf.id, position) - text.inset;
