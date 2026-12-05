@@ -184,7 +184,7 @@ fn a_presented_frame_is_sampled_in_place_and_costs_no_upload() -> TestResult {
 
     surface.present(Pattern::Solid(BLUE))?;
     let second = stage.draw();
-    assert_near(stage.image()?.pixel(25, 25), BLUE, "the next frame");
+    assert_near(stage.pixel(25, 25)?, BLUE, "the next frame");
     assert_eq!(
         (second.instance_bytes_uploaded, second.image_bytes_uploaded),
         (0, 0),
@@ -210,15 +210,11 @@ fn alpha_modes_blend_premultiplied_pixels_or_ignore_alpha() -> TestResult {
     let (mut surface, mut stage) = scene(TestSurface::builder().size(100, 100))?;
     surface.present(Pattern::Solid(half))?;
     stage.draw();
-    assert_near(
-        stage.image()?.pixel(50, 50),
-        [127, 127, 255, 255],
-        "over white",
-    );
+    assert_near(stage.pixel(50, 50)?, [127, 127, 255, 255], "over white");
 
     surface.present_frame(Pattern::Solid(half), |frame| frame.alpha(AlphaMode::Opaque))?;
     stage.draw();
-    assert_near(stage.image()?.pixel(50, 50), [0, 0, 128, 255], "opaque");
+    assert_near(stage.pixel(50, 50)?, [0, 0, 128, 255], "opaque");
     Ok(())
 }
 
@@ -263,14 +259,10 @@ fn a_content_effect_over_a_surface_refreshes_on_every_frame() -> TestResult {
     );
     surface.present(Pattern::Solid(RED))?;
     stage.draw();
-    assert_near(stage.image()?.pixel(50, 50), RED, "first frame");
+    assert_near(stage.pixel(50, 50)?, RED, "first frame");
     surface.present(Pattern::Solid(BLUE))?;
     let stats = stage.draw();
-    assert_near(
-        stage.image()?.pixel(50, 50),
-        BLUE,
-        "the cached group re-rendered",
-    );
+    assert_near(stage.pixel(50, 50)?, BLUE, "the cached group re-rendered");
     assert_eq!(stats.group_passes, 1);
     Ok(())
 }
@@ -296,11 +288,11 @@ fn glass_over_a_surface_does_not_reuse_a_stale_backdrop() -> TestResult {
     );
     surface.present(Pattern::Solid(RED))?;
     stage.draw();
-    let before = stage.image()?.pixel(50, 50);
+    let before = stage.pixel(50, 50)?;
     stage.draw();
     surface.present(Pattern::Solid(BLUE))?;
     let stats = stage.draw();
-    let after = stage.image()?.pixel(50, 50);
+    let after = stage.pixel(50, 50)?;
     assert!(
         before[0] > after[0] && after[2] > before[2],
         "{before:?} -> {after:?}"
@@ -315,7 +307,7 @@ fn the_mailbox_keeps_the_newest_frame_and_returns_the_rest() -> TestResult {
     surface.present(Pattern::Solid(RED))?;
     surface.present(Pattern::Solid(BLUE))?;
     stage.draw();
-    assert_near(stage.image()?.pixel(50, 50), BLUE, "the newest frame");
+    assert_near(stage.pixel(50, 50)?, BLUE, "the newest frame");
     surface.pump()?;
     assert_eq!(
         surface.free_buffers(),
@@ -399,7 +391,7 @@ fn a_detached_surface_keeps_its_last_frame_until_its_layer_is_gone() -> TestResu
     stage.draw();
     surface.pump()?;
     assert!(surface.is_detached());
-    assert_near(stage.image()?.pixel(50, 50), RED, "the last frame stays");
+    assert_near(stage.pixel(50, 50)?, RED, "the last frame stays");
     assert_eq!(stage.surfaces().stats().surfaces, 1);
 
     stage.layers.remove_layer(stage.child);
@@ -472,11 +464,7 @@ fn a_producer_can_drive_the_protocol_directly() -> TestResult {
     assert!(producer.acquire().is_none(), "the only buffer is in use");
     producer.submit(Frame::new(buffer));
     stage.draw();
-    assert_near(
-        stage.image()?.pixel(50, 50),
-        RED,
-        "BGRA bytes from the producer",
-    );
+    assert_near(stage.pixel(50, 50)?, RED, "BGRA bytes from the producer");
     Ok(())
 }
 
@@ -515,11 +503,7 @@ fn an_io_surface_written_by_the_producer_is_shown_as_is() -> TestResult {
     })?;
     producer.submit(Frame::new(buffer));
     let stats = stage.draw();
-    assert_near(
-        stage.image()?.pixel(50, 50),
-        BLUE,
-        "the producer's BGRA pixels",
-    );
+    assert_near(stage.pixel(50, 50)?, BLUE, "the producer's BGRA pixels");
     assert_eq!(stats.image_bytes_uploaded, 0);
     Ok(())
 }

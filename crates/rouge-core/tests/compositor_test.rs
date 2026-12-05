@@ -11,7 +11,8 @@ use std::error::Error;
 #[test]
 fn translucent_layers_with_overlapping_content_fade_as_a_group() -> TestResult {
     let mut stage = StageBuilder::default().child(overlapping()).build()?;
-    stage.set(stage.child, LayerProp::Opacity, 0.5);
+    let child = stage.child;
+    stage.set(child, LayerProp::Opacity, 0.5);
     let stats = stage.draw();
     assert_eq!(
         (stats.groups, stats.group_passes),
@@ -36,20 +37,16 @@ fn translucent_layers_with_overlapping_content_fade_as_a_group() -> TestResult {
         0,
         "an unchanged group reuses its texture"
     );
-    stage.set(stage.child, LayerProp::Opacity, 0.25);
+    stage.set(child, LayerProp::Opacity, 0.25);
     assert_eq!(
         stage.draw().group_passes,
         0,
         "opacity alone does not re-rasterize"
     );
-    assert_near(
-        stage.image()?.pixel(30, 10),
-        [191, 191, 255, 255],
-        "faded further",
-    );
+    assert_near(stage.pixel(30, 10)?, [191, 191, 255, 255], "faded further");
 
     stage.content(
-        stage.child,
+        child,
         vec![quads([Quad::new(
             Rect::new(0.0, 0.0, 40.0, 40.0),
             Color::RED,
@@ -64,11 +61,12 @@ fn translucent_layers_with_overlapping_content_fade_as_a_group() -> TestResult {
 #[test]
 fn opaque_layers_are_replayed_directly_unless_asked_to_rasterize() -> TestResult {
     let mut stage = StageBuilder::default().child(overlapping()).build()?;
+    let child = stage.child;
     assert_eq!(stage.draw().groups, 0);
     let direct = stage.image()?;
 
-    stage.layers.set_rasterize(stage.child, true);
-    stage.set(stage.child, LayerProp::TranslateX, 20.0);
+    stage.layers.set_rasterize(child, true);
+    stage.set(child, LayerProp::TranslateX, 20.0);
     assert_eq!(stage.draw().groups, 1);
     let rasterized = stage.image()?;
     assert_eq!(direct.pixel(30, 10), BLUE);
@@ -122,16 +120,15 @@ fn scroll_offset_moves_content_and_is_clamped() -> TestResult {
             Quad::new(Rect::new(0.0, 100.0, 100.0, 100.0), Color::BLUE),
         ]))
         .build()?;
+    let child = stage.child;
     stage.scroll_extent(200.0);
-    stage.layers.scroll_by(stage.child, Point::new(0.0, 60.0));
+    stage.layers.scroll_by(child, Point::new(0.0, 60.0));
     stage.draw();
-    assert_eq!(stage.image()?.pixel(50, 30), RED);
-    assert_eq!(stage.image()?.pixel(50, 50), BLUE);
+    assert_eq!(stage.pixel(50, 30)?, RED);
+    assert_eq!(stage.pixel(50, 50)?, BLUE);
     assert_eq!(stage.offset(), Point::new(0.0, 60.0));
 
-    stage
-        .layers
-        .scroll_by(stage.child, Point::new(-500.0, 500.0));
+    stage.layers.scroll_by(child, Point::new(-500.0, 500.0));
     assert_eq!(stage.offset(), Point::new(0.0, 100.0));
     stage.scroll_extent(130.0);
     assert_eq!(stage.offset(), Point::new(0.0, 30.0));
@@ -145,19 +142,16 @@ fn scroll_offset_moves_content_and_is_clamped() -> TestResult {
 #[test]
 fn layout_transition_animates_from_the_old_frame() -> TestResult {
     let mut stage = StageBuilder::default().child(square()).build()?;
+    let child = stage.child;
     stage
         .layers
-        .set_layout_transition(stage.child, Some(LINEAR.into()));
+        .set_layout_transition(child, Some(LINEAR.into()));
     stage
         .layers
-        .set_frame(stage.child, Rect::new(60.0, 0.0, 20.0, 20.0));
+        .set_frame(child, Rect::new(60.0, 0.0, 20.0, 20.0));
     assert!(stage.layers.is_animating());
     stage.draw();
-    assert_eq!(
-        stage.image()?.pixel(10, 10),
-        RED,
-        "still drawn at the old position"
-    );
+    assert_eq!(stage.pixel(10, 10)?, RED, "still drawn at the old position");
 
     stage.run(0.5);
     stage.draw();
@@ -170,16 +164,16 @@ fn layout_transition_animates_from_the_old_frame() -> TestResult {
 
     stage
         .layers
-        .set_frame(stage.child, Rect::new(0.0, 0.0, 20.0, 20.0));
+        .set_frame(child, Rect::new(0.0, 0.0, 20.0, 20.0));
     stage.draw();
     assert_eq!(
-        stage.image()?.pixel(40, 10),
+        stage.pixel(40, 10)?,
         RED,
         "retargeting starts from the on-screen position"
     );
     stage.run(1.1);
     stage.draw();
-    assert_eq!(stage.image()?.pixel(10, 10), RED);
+    assert_eq!(stage.pixel(10, 10)?, RED);
     assert!(!stage.layers.is_animating());
     Ok(())
 }
@@ -191,19 +185,20 @@ fn one_shot_keyframes_hold_their_final_pose_and_looping_ones_repeat() -> TestRes
         .at(1.0, |pose| pose.translate_x(60.0))
         .duration(1.0);
     let mut stage = StageBuilder::default().child(square()).build()?;
-    stage.layers.animate(stage.child, slide.clone());
+    let child = stage.child;
+    stage.layers.animate(child, slide.clone());
     stage.run(0.5);
-    assert_eq!(stage.x(stage.child), 30.0);
+    assert_eq!(stage.x(child), 30.0);
     stage.run(0.6);
-    assert_eq!(stage.x(stage.child), 60.0, "fills forwards");
+    assert_eq!(stage.x(child), 60.0, "fills forwards");
     assert!(!stage.layers.is_animating());
 
-    stage.layers.animate(stage.child, slide.repeat());
+    stage.layers.animate(child, slide.repeat());
     stage.run(1.4);
     assert!(
-        (stage.x(stage.child) - 30.0).abs() < 0.01,
+        (stage.x(child) - 30.0).abs() < 0.01,
         "wrapped around, on the clock's phase rather than its start's: {}",
-        stage.x(stage.child)
+        stage.x(child)
     );
     assert!(stage.layers.is_animating(), "a loop never settles");
     Ok(())
@@ -233,13 +228,14 @@ fn loops_started_at_different_times_stay_in_phase() -> TestResult {
 #[test]
 fn enter_starts_from_a_pose_and_exit_keeps_the_layer_until_it_arrives() -> TestResult {
     let mut stage = StageBuilder::default().child(square()).build()?;
+    let child = stage.child;
     let from = Pose::new().opacity(0.0).translate_x(40.0);
-    stage.layers.enter(stage.child, from, LINEAR.into());
-    assert_eq!(stage.x(stage.child), 40.0);
+    stage.layers.enter(child, from, LINEAR.into());
+    assert_eq!(stage.x(child), 40.0);
     stage.run(0.5);
-    assert_eq!(stage.x(stage.child), 20.0);
+    assert_eq!(stage.x(child), 20.0);
     stage.run(0.6);
-    assert_eq!(stage.x(stage.child), 0.0, "settles on the declared values");
+    assert_eq!(stage.x(child), 0.0, "settles on the declared values");
 
     stage.exit(Pose::new().translate_x(60.0));
     stage.content(stage.root, vec![background()], vec![]);
@@ -251,14 +247,14 @@ fn enter_starts_from_a_pose_and_exit_keeps_the_layer_until_it_arrives() -> TestR
     stage.run(0.5);
     stage.draw();
     assert_eq!(
-        stage.image()?.pixel(40, 10),
+        stage.pixel(40, 10)?,
         RED,
         "still composited while it leaves"
     );
     stage.run(0.6);
     assert_eq!(stage.layers.layer_count(), 1, "then it is released");
     stage.draw();
-    assert_eq!(stage.image()?.pixel(70, 10), WHITE);
+    assert_eq!(stage.pixel(70, 10)?, WHITE);
     assert!(!stage.layers.is_animating());
     Ok(())
 }
@@ -277,8 +273,9 @@ fn removing_a_parent_releases_its_exiting_children() -> TestResult {
 fn motions_drive_bound_props_and_report_completion() -> TestResult {
     let motion = MotionId(7);
     let mut stage = StageBuilder::default().child(square()).build()?;
+    let child = stage.child;
     stage.bind(motion, 10.0);
-    assert_eq!(stage.x(stage.child), 10.0);
+    assert_eq!(stage.x(child), 10.0);
 
     let mut sliding = stage.animate(motion, 50.0, LINEAR.into());
     assert_eq!(stage.layers.completion_deadline(), Some(1.0));
@@ -289,7 +286,7 @@ fn motions_drive_bound_props_and_report_completion() -> TestResult {
             .motion(motion)
             .is_some_and(|value| (value - 30.0).abs() < 0.01)
     );
-    assert_eq!(stage.x(stage.child), 30.0);
+    assert_eq!(stage.x(child), 30.0);
     assert_eq!(settled(&mut sliding), None, "still running");
     stage.run(0.6);
     assert_eq!(settled(&mut sliding), Some(true));
@@ -304,7 +301,7 @@ fn motions_drive_bound_props_and_report_completion() -> TestResult {
         Some(false),
         "a set interrupts the animation"
     );
-    assert_eq!(stage.x(stage.child), 5.0);
+    assert_eq!(stage.x(child), 5.0);
     stage.run(0.1);
     assert!(!stage.layers.is_animating());
 
@@ -316,12 +313,13 @@ fn motions_drive_bound_props_and_report_completion() -> TestResult {
 #[test]
 fn layout_transitions_can_animate_size_by_stretching_the_layer() -> TestResult {
     let mut stage = StageBuilder::default().child(square()).build()?;
+    let child = stage.child;
     stage
         .layers
-        .set_layout_transition(stage.child, Some(LayoutTransition::new(LINEAR).size()));
+        .set_layout_transition(child, Some(LayoutTransition::new(LINEAR).size()));
     stage
         .layers
-        .set_frame(stage.child, Rect::new(0.0, 0.0, 40.0, 20.0));
+        .set_frame(child, Rect::new(0.0, 0.0, 40.0, 20.0));
     let edge = |stage: &mut Stage, inside: u32| {
         stage.draw();
         let img = stage.image()?;
@@ -353,21 +351,17 @@ fn fill_and_corner_radius_animate_without_uploading_instances() -> TestResult {
     let mut backing = DrawList::new();
     backing.push_quad(Quad::backing(Rect::new(0.0, 0.0, 40.0, 40.0)));
     let mut stage = StageBuilder::default().child(backing).build()?;
+    let child = stage.child;
     stage
         .layers
-        .set_frame(stage.child, Rect::new(0.0, 0.0, 40.0, 40.0));
-    stage.pose(stage.child, Pose::new().background(Color::RED), false);
+        .set_frame(child, Rect::new(0.0, 0.0, 40.0, 40.0));
+    stage.pose(child, Pose::new().background(Color::RED), false);
     stage.draw();
-    assert_eq!(
-        (stage.image()?.pixel(20, 20), stage.image()?.pixel(1, 1)),
-        (RED, RED)
-    );
+    assert_eq!((stage.pixel(20, 20)?, stage.pixel(1, 1)?), (RED, RED));
 
-    stage
-        .layers
-        .set_transition(stage.child, Some(LINEAR.into()));
+    stage.layers.set_transition(child, Some(LINEAR.into()));
     stage.pose(
-        stage.child,
+        child,
         Pose::new()
             .background(Color::BLUE)
             .rounded(Corners::all(20.0)),
@@ -380,19 +374,15 @@ fn fill_and_corner_radius_animate_without_uploading_instances() -> TestResult {
         "the draw list is untouched"
     );
     assert_near(
-        stage.image()?.pixel(20, 20),
+        stage.pixel(20, 20)?,
         [128, 0, 128, 255],
         "halfway between red and blue",
     );
-    assert_eq!(
-        stage.image()?.pixel(1, 1),
-        WHITE,
-        "the corner is already cut"
-    );
+    assert_eq!(stage.pixel(1, 1)?, WHITE, "the corner is already cut");
     stage.run(0.6);
     stage.draw();
-    assert_eq!(stage.image()?.pixel(20, 20), BLUE);
-    assert_eq!(stage.image()?.pixel(5, 5), WHITE, "a full circle");
+    assert_eq!(stage.pixel(20, 20)?, BLUE);
+    assert_eq!(stage.pixel(5, 5)?, WHITE, "a full circle");
     assert!(!stage.layers.is_animating());
     Ok(())
 }
@@ -401,13 +391,14 @@ fn fill_and_corner_radius_animate_without_uploading_instances() -> TestResult {
 fn decay_coasts_to_rest_from_a_velocity() -> TestResult {
     let motion = MotionId(1);
     let mut stage = StageBuilder::default().child(square()).build()?;
+    let child = stage.child;
     stage.bind(motion, 0.0);
     let (done, mut coasting) = Animation::pending();
     let decay = Decay::new().rate(2.0).rest(1.0);
     assert_eq!(decay.distance(100.0), 50.0);
     stage.layers.decay_motion(motion, 100.0, decay, done);
     stage.run(0.1);
-    let early = stage.x(stage.child);
+    let early = stage.x(child);
     assert!(
         early > 8.0 && early < 10.0,
         "starts at the given velocity: {early}"
@@ -415,9 +406,9 @@ fn decay_coasts_to_rest_from_a_velocity() -> TestResult {
     assert_eq!(settled(&mut coasting), None);
     stage.run(5.0);
     assert!(
-        (stage.x(stage.child) - 49.5).abs() < 0.1,
+        (stage.x(child) - 49.5).abs() < 0.1,
         "stops just short of its projection: {}",
-        stage.x(stage.child)
+        stage.x(child)
     );
     assert_eq!(settled(&mut coasting), Some(true));
     assert!(!stage.layers.is_animating());
@@ -427,16 +418,13 @@ fn decay_coasts_to_rest_from_a_velocity() -> TestResult {
 #[test]
 fn dragging_past_the_limit_rubber_bands_and_release_springs_back() -> TestResult {
     let mut stage = StageBuilder::default().child(square()).build()?;
+    let child = stage.child;
     let offset = |stage: &Stage| stage.offset().y;
     stage.scroll_extent(200.0);
-    stage
-        .layers
-        .scroll_drag(stage.child, Point::new(-30.0, -40.0));
+    stage.layers.scroll_drag(child, Point::new(-30.0, -40.0));
     assert_eq!(stage.offset().x, 0.0, "nothing to scroll sideways");
     assert_eq!(offset(&stage), -40.0);
-    stage
-        .layers
-        .scroll_drag(stage.child, Point::new(0.0, -40.0));
+    stage.layers.scroll_drag(child, Point::new(0.0, -40.0));
     let pulled = offset(&stage);
     assert!(
         pulled < -40.0 && pulled > -50.0,
@@ -444,7 +432,7 @@ fn dragging_past_the_limit_rubber_bands_and_release_springs_back() -> TestResult
     );
     assert!(!stage.layers.is_animating(), "held in place while dragging");
 
-    stage.layers.scroll_release(stage.child, Point::ZERO);
+    stage.layers.scroll_release(child, Point::ZERO);
     assert!(stage.layers.is_animating());
     stage.run(0.1);
     assert!(
@@ -455,9 +443,7 @@ fn dragging_past_the_limit_rubber_bands_and_release_springs_back() -> TestResult
     assert!(offset(&stage).abs() < 0.01);
     assert!(!stage.layers.is_animating());
 
-    stage
-        .layers
-        .scroll_release(stage.child, Point::new(0.0, 100.0));
+    stage.layers.scroll_release(child, Point::new(0.0, 100.0));
     stage.run(0.1);
     let coasting = offset(&stage);
     assert!(
@@ -467,9 +453,7 @@ fn dragging_past_the_limit_rubber_bands_and_release_springs_back() -> TestResult
     stage.run(5.0);
     assert!((offset(&stage) - 49.5).abs() < 0.1, "and decays to rest");
 
-    stage
-        .layers
-        .scroll_release(stage.child, Point::new(0.0, 3000.0));
+    stage.layers.scroll_release(child, Point::new(0.0, 3000.0));
     let mut peak = 0.0f32;
     for _ in 0..300 {
         stage.run(0.01);
@@ -527,46 +511,33 @@ fn effect_parameters_animate_with_the_layer_transition() -> TestResult {
         .child(square())
         .at(40.0, 40.0)
         .build()?;
+    let child = stage.child;
     stage.effect(
-        stage.child,
+        child,
         EffectSlot::Content(0),
         &ColorMatrix::saturate(1.0),
         false,
     );
-    stage
-        .layers
-        .set_transition(stage.child, Some(LINEAR.into()));
+    stage.layers.set_transition(child, Some(LINEAR.into()));
     stage.effect(
-        stage.child,
+        child,
         EffectSlot::Content(0),
         &ColorMatrix::grayscale(),
         true,
     );
     assert!(stage.layers.is_animating());
     stage.draw();
-    assert_eq!(
-        stage.image()?.pixel(50, 50),
-        RED,
-        "starts from the old parameters"
-    );
+    assert_eq!(stage.pixel(50, 50)?, RED, "starts from the old parameters");
     stage.run(0.5);
     let stats = stage.draw();
     assert_eq!(
         stats.group_passes, 0,
         "only the effect is re-run, the content is not re-rendered"
     );
-    assert_near(
-        stage.image()?.pixel(50, 50),
-        [155, 27, 27, 255],
-        "half desaturated",
-    );
+    assert_near(stage.pixel(50, 50)?, [155, 27, 27, 255], "half desaturated");
     stage.run(0.6);
     stage.draw();
-    assert_near(
-        stage.image()?.pixel(50, 50),
-        [54, 54, 54, 255],
-        "red at its luma",
-    );
+    assert_near(stage.pixel(50, 50)?, [54, 54, 54, 255], "red at its luma");
     assert!(!stage.layers.is_animating());
     Ok(())
 }
@@ -598,13 +569,14 @@ fn a_clocked_effect_runs_on_compositor_time_until_it_is_removed() -> TestResult 
         .child(square())
         .at(40.0, 40.0)
         .build()?;
-    stage.effect(stage.child, EffectSlot::Content(0), &Sweep, false);
+    let child = stage.child;
+    stage.effect(child, EffectSlot::Content(0), &Sweep, false);
     assert!(stage.layers.is_animating(), "a clock never settles");
     stage.draw();
-    assert_eq!(stage.image()?.pixel(42, 50), RED, "nothing swept yet");
+    assert_eq!(stage.pixel(42, 50)?, RED, "nothing swept yet");
 
     stage.run(0.5);
-    stage.effect(stage.child, EffectSlot::Content(0), &Sweep, false);
+    stage.effect(child, EffectSlot::Content(0), &Sweep, false);
     stage.draw();
     let img = stage.image()?;
     assert_eq!(
@@ -613,7 +585,7 @@ fn a_clocked_effect_runs_on_compositor_time_until_it_is_removed() -> TestResult 
         "half swept, and applying it again keeps its time"
     );
 
-    stage.effect_off(stage.child, EffectSlot::Content(0));
+    stage.effect_off(child, EffectSlot::Content(0));
     stage.run(0.1);
     assert!(!stage.layers.is_animating());
     Ok(())
@@ -625,20 +597,16 @@ fn effects_chain_in_order_before_the_mask() -> TestResult {
         .child(square())
         .at(40.0, 40.0)
         .build()?;
+    let child = stage.child;
     stage.effect(
-        stage.child,
+        child,
         EffectSlot::Content(0),
         &ColorMatrix::grayscale(),
         false,
     );
-    stage.effect(
-        stage.child,
-        EffectSlot::Content(1),
-        &ColorMatrix::invert(),
-        false,
-    );
+    stage.effect(child, EffectSlot::Content(1), &ColorMatrix::invert(), false);
     let fade = Mask::linear_gradient(Point::new(0.0, 0.0), Point::new(1.0, 0.0));
-    stage.effect(stage.child, EffectSlot::Mask, &fade, false);
+    stage.effect(child, EffectSlot::Mask, &fade, false);
     let stats = stage.draw();
     assert_eq!(
         (stats.groups, stats.group_passes),
@@ -657,11 +625,11 @@ fn effects_chain_in_order_before_the_mask() -> TestResult {
         "faded out on the right",
     );
 
-    stage.effect_off(stage.child, EffectSlot::Content(1));
-    stage.effect_off(stage.child, EffectSlot::Mask);
+    stage.effect_off(child, EffectSlot::Content(1));
+    stage.effect_off(child, EffectSlot::Mask);
     stage.draw();
     assert_near(
-        stage.image()?.pixel(59, 50),
+        stage.pixel(59, 50)?,
         [54, 54, 54, 255],
         "removing a stage restores the rest",
     );
@@ -674,24 +642,20 @@ fn a_fresh_outer_stage_keeps_its_inner_stage_cached() -> TestResult {
         .child(square())
         .at(40.0, 40.0)
         .build()?;
+    let child = stage.child;
     stage.effect(
-        stage.child,
+        child,
         EffectSlot::Content(0),
         &ColorMatrix::saturate(1.0),
         false,
     );
-    stage.effect(
-        stage.child,
-        EffectSlot::Content(1),
-        &ColorMatrix::invert(),
-        false,
-    );
+    stage.effect(child, EffectSlot::Content(1), &ColorMatrix::invert(), false);
     assert_eq!(stage.draw().group_passes, 2);
     for _ in 0..3 {
         assert_eq!(stage.draw().group_passes, 0, "nothing changed");
     }
     stage.effect(
-        stage.child,
+        child,
         EffectSlot::Content(0),
         &ColorMatrix::saturate(0.5),
         false,
@@ -711,17 +675,14 @@ fn a_translucent_group_slides_and_fades_without_rasterizing_again() -> TestResul
         .at(10.0, 10.0)
         .sized(60.0, 40.0)
         .build()?;
-    stage.set(stage.child, LayerProp::Opacity, 0.5);
+    let child = stage.child;
+    stage.set(child, LayerProp::Opacity, 0.5);
     assert_eq!(stage.draw().group_passes, 1);
+    stage.layers.set_transition(child, Some(LINEAR.into()));
     stage
         .layers
-        .set_transition(stage.child, Some(LINEAR.into()));
-    stage
-        .layers
-        .set_prop(stage.child, LayerProp::TranslateX, 20.0, true);
-    stage
-        .layers
-        .set_prop(stage.child, LayerProp::Opacity, 0.8, true);
+        .set_prop(child, LayerProp::TranslateX, 20.0, true);
+    stage.layers.set_prop(child, LayerProp::Opacity, 0.8, true);
     for _ in 0..11 {
         stage.run(0.1);
         assert_eq!(stage.draw().group_passes, 0, "moved, not re-rendered");
@@ -737,11 +698,12 @@ fn a_translucent_group_slides_and_fades_without_rasterizing_again() -> TestResul
 #[test]
 fn a_group_faded_out_and_back_reuses_its_texture() -> TestResult {
     let mut stage = StageBuilder::default().child(overlapping()).build()?;
-    stage.set(stage.child, LayerProp::Opacity, 0.5);
+    let child = stage.child;
+    stage.set(child, LayerProp::Opacity, 0.5);
     assert_eq!(stage.draw().group_passes, 1);
-    stage.set(stage.child, LayerProp::Opacity, 0.0);
+    stage.set(child, LayerProp::Opacity, 0.0);
     assert_eq!(stage.draw().groups, 0, "hidden");
-    stage.set(stage.child, LayerProp::Opacity, 0.5);
+    stage.set(child, LayerProp::Opacity, 0.5);
     let stats = stage.draw();
     assert_eq!(
         (stats.groups, stats.group_passes),
@@ -757,21 +719,19 @@ fn masks_can_clip_to_the_rounded_shape_or_fade_radially() -> TestResult {
         .child(square())
         .at(40.0, 40.0)
         .build()?;
-    stage.pose(stage.child, Pose::new().rounded(Corners::all(10.0)), false);
-    stage.effect(stage.child, EffectSlot::Mask, &Mask::shape(), false);
+    let child = stage.child;
+    stage.pose(child, Pose::new().rounded(Corners::all(10.0)), false);
+    stage.effect(child, EffectSlot::Mask, &Mask::shape(), false);
     stage.draw();
-    assert_eq!(
-        (stage.image()?.pixel(50, 50), stage.image()?.pixel(41, 41)),
-        (RED, WHITE)
-    );
+    assert_eq!((stage.pixel(50, 50)?, stage.pixel(41, 41)?), (RED, WHITE));
 
     let spot = Mask::radial_gradient(Point::new(0.5, 0.5), 0.5)
         .stops(0.5, 1.0)
         .invert();
-    stage.effect(stage.child, EffectSlot::Mask, &spot, false);
+    stage.effect(child, EffectSlot::Mask, &spot, false);
     stage.draw();
     assert_eq!(
-        (stage.image()?.pixel(50, 50), stage.image()?.pixel(41, 41)),
+        (stage.pixel(50, 50)?, stage.pixel(41, 41)?),
         (WHITE, RED),
         "inverted"
     );
@@ -841,8 +801,9 @@ fn custom_effects_supply_their_own_shader_and_uniforms() -> TestResult {
         .child(square())
         .at(40.0, 40.0)
         .build()?;
+    let child = stage.child;
     stage.effect(
-        stage.child,
+        child,
         EffectSlot::Content(0),
         &Stripes {
             period: 10.0,
@@ -861,10 +822,10 @@ fn custom_effects_supply_their_own_shader_and_uniforms() -> TestResult {
     assert_eq!(img.pixel(52, 50), RED);
     assert_eq!(img.pixel(47, 30), WHITE, "nothing outside the content");
 
-    stage.set(stage.child, LayerProp::TranslateX, 5.0);
+    stage.set(child, LayerProp::TranslateX, 5.0);
     stage.draw();
     assert_eq!(
-        stage.image()?.pixel(47, 50),
+        stage.pixel(47, 50)?,
         RED,
         "local coordinates follow the layer"
     );

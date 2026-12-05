@@ -246,11 +246,7 @@ fn an_attached_target_shows_what_was_committed_while_detached() -> TestResult {
         "the new target is still to be drawn"
     );
     stage.frame(0.1);
-    assert_near(
-        stage.image()?.pixel(60, 10),
-        [255, 0, 0, 255],
-        "moved square",
-    );
+    assert_near(stage.pixel(60, 10)?, [255, 0, 0, 255], "moved square");
     assert_eq!(stage.actor.next_wake(0.2), None, "and then it idles");
     Ok(())
 }
