@@ -2,13 +2,12 @@ use rouge_core::access::{Action, Role};
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{InputKind, Point, Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::wheel;
 
-#[test]
+#[rouge_core::test]
 fn a_wheel_is_a_list_box_that_names_its_choice() -> TestResult {
-    let _entered = Runtime::new().enter();
     let hour = signal(1usize);
     let mut ui = component_test()
         .size(200.0, 240.0)
@@ -29,9 +28,8 @@ fn a_wheel_is_a_list_box_that_names_its_choice() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_wheel_holds_its_choice_in_the_middle_row_and_turns_by_drag_tap_and_arrows() -> TestResult {
-    let _entered = Runtime::new().enter();
     let hour = signal(3usize);
     let mut ui = component_test()
         .size(200.0, 240.0)

@@ -1,13 +1,12 @@
 use rouge_core::testing::{TestResult, TestUi, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, Point, Styled, UiPalette, div, text};
-use rouge_reactive::{KeyedList, Runtime, Signal, keyed_list, signal};
+use rouge_reactive::{KeyedList, Signal, keyed_list, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{Sort, column, data_table, table_rows};
 
-#[test]
+#[rouge_core::test]
 fn rows_select_by_pointer_and_keyboard_and_open_on_enter() -> TestResult {
-    let _entered = Runtime::new().enter();
     let Tracks {
         mut ui,
         selection,
@@ -41,9 +40,8 @@ fn rows_select_by_pointer_and_keyboard_and_open_on_enter() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_sortable_header_writes_the_sort_signal_and_a_keyed_list_reorders_in_place() -> TestResult {
-    let _entered = Runtime::new().enter();
     let Tracks {
         mut ui,
         sort,
@@ -77,9 +75,8 @@ fn a_sortable_header_writes_the_sort_signal_and_a_keyed_list_reorders_in_place()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_column_width_is_a_signal_that_its_grip_drags() -> TestResult {
-    let _entered = Runtime::new().enter();
     let width = signal(120.0f32);
     let mut ui = component_test().size(400.0, 200.0).build(move || {
         let rows = table_rows(|| 3, |index| index);
@@ -116,9 +113,8 @@ fn a_column_width_is_a_signal_that_its_grip_drags() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_hundred_thousand_rows_mount_only_what_is_visible_while_scrolling() -> TestResult {
-    let _entered = Runtime::new().enter();
     let selection = signal(None::<usize>);
     let mut ui = component_test().size(600.0, 400.0).build(move || {
         let rows = table_rows(|| 100_000, |index| index);

@@ -1,6 +1,6 @@
 use rouge_core::testing::TestResult;
 use rouge_core::{Styled, div, text, view};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{
     ButtonVariant, CheckState, ControlSize, IconName, PickerItem, SelectionState, button, checkbox,
@@ -8,9 +8,8 @@ use rouge_widgets::{
     separator, slider, tabs, text_input, toggle, tree_row,
 };
 
-#[test]
+#[rouge_core::test]
 fn widgets_take_their_required_value_as_an_attribute_and_the_rest_as_methods() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (on, size, volume, choice) = (signal(true), signal(1usize), signal(0.5f32), signal(0));
     let check = signal(CheckState::Indeterminate);
     let ui = component_test().size(900.0, 600.0).build(move || {

@@ -2,7 +2,7 @@ use rouge_core::testing::{TestError, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{
     Corners, FocusHandle, InputKind, Rect, Styled, View, div, focus_handle, occlusions, text, view,
 };
-use rouge_reactive::{Runtime, memo, signal};
+use rouge_reactive::{memo, signal};
 use rouge_webview::testing::FakeEngine;
 use rouge_webview::{PageCommand, WebContent, WebPage, WebViewError, WebViewEvent, web_page};
 use rouge_widgets::testing::component_test;
@@ -11,9 +11,8 @@ use rouge_widgets::web_card;
 
 const PRICING_HTML: &str = "<h1>Pricing</h1>";
 
-#[test]
+#[rouge_core::test]
 fn the_page_fills_the_card_below_its_header_scaled_to_the_card_width() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let mut ui = stage(&engine, || {
         view! {
@@ -48,9 +47,8 @@ fn the_page_fills_the_card_below_its_header_scaled_to_the_card_width() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_card_sleeps_until_it_is_clicked_and_sleeps_again_on_a_click_outside() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (mut ui, focus) = card(&engine)?;
     assert!(!engine.placement(0).ok_or("asleep")?.interactive);
@@ -67,9 +65,8 @@ fn a_card_sleeps_until_it_is_clicked_and_sleeps_again_on_a_click_outside() -> Te
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_awake_card_takes_pointer_input_while_focus_stays_elsewhere() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let annotating = signal(false);
     let (mut ui, (focus, composer)) = host(&engine).build_with(move || {
@@ -100,9 +97,8 @@ fn an_awake_card_takes_pointer_input_while_focus_stays_elsewhere() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn escape_and_the_owner_can_both_put_an_awake_card_to_sleep() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (mut ui, focus) = card(&engine)?;
     focus.focus();
@@ -120,9 +116,8 @@ fn escape_and_the_owner_can_both_put_an_awake_card_to_sleep() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_header_reloads_the_page_and_opens_it_elsewhere() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let opened = signal(0);
     let mut ui = stage(&engine, move || {
@@ -139,9 +134,8 @@ fn the_header_reloads_the_page_and_opens_it_elsewhere() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_expandable_card_opens_when_pressed_instead_of_waking() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let expanded = signal(0);
     let mut ui = stage(&engine, move || {
@@ -164,9 +158,8 @@ fn an_expandable_card_opens_when_pressed_instead_of_waking() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_expandable_card_given_a_focus_handle_still_expands() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let expanded = signal(0);
     let (mut ui, focus) = host(&engine).build_with(|| {
@@ -187,9 +180,8 @@ fn an_expandable_card_given_a_focus_handle_still_expands() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_card_with_nowhere_to_open_has_no_open_button() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (ui, _focus) = card(&engine)?;
     assert!(ui.bounds_of("card-reload").is_some());
@@ -198,9 +190,8 @@ fn a_card_with_nowhere_to_open_has_no_open_button() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_card_opens_its_page_full_screen_and_brings_it_back() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let mut ui = stage(&engine, || {
         view! {
@@ -241,10 +232,9 @@ fn a_card_opens_its_page_full_screen_and_brings_it_back() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_page_fades_out_of_the_card_rides_a_growing_container_and_fades_in_full_screen() -> TestResult
 {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (mut ui, blocked) = host(&engine).build_with(|| {
         let view = view! {
@@ -314,9 +304,8 @@ fn the_page_fades_out_of_the_card_rides_a_growing_container_and_fades_in_full_sc
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn leaving_full_screen_part_of_the_way_there_returns_from_where_the_container_is() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (mut ui, _focus) = card(&engine)?;
     let inline = engine.placement(0).ok_or("in the card")?;
@@ -366,9 +355,8 @@ fn leaving_full_screen_part_of_the_way_there_returns_from_where_the_container_is
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn with_motion_off_the_page_is_full_screen_at_once() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let mut ui = stage(&engine, || {
         MotionScale::None.provide();
@@ -386,9 +374,8 @@ fn with_motion_off_the_page_is_full_screen_at_once() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_cards_actions_follow_its_page_full_screen() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (built, noted) = (signal(0), signal(0));
     let mut ui = stage(&engine, move || {
@@ -413,9 +400,8 @@ fn a_cards_actions_follow_its_page_full_screen() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_footer_sits_below_the_page_in_the_card_and_full_screen() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let built = signal(0);
     let mut ui = stage(&engine, move || {
@@ -449,9 +435,8 @@ fn a_footer_sits_below_the_page_in_the_card_and_full_screen() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn full_screen_covers_the_window_but_what_it_leaves_in_reach() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (composed, sidebar) = (signal(0), signal(0));
     let dock = signal(Rect::ZERO);
@@ -514,9 +499,8 @@ fn full_screen_covers_the_window_but_what_it_leaves_in_reach() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_tooltip_beside_a_page_opens_clear_of_it() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let mut ui = stage(&engine, || {
         view! {
@@ -559,9 +543,8 @@ fn a_tooltip_beside_a_page_opens_clear_of_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_header_says_what_the_page_is_doing() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (mut ui, _) = card(&engine)?;
     engine.emit(0, WebViewEvent::Loading(true));
@@ -583,9 +566,8 @@ fn the_header_says_what_the_page_is_doing() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_platform_without_web_views_gets_a_card_that_says_so() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new().failing(WebViewError::Unsupported);
     let (ui, focus) = card(&engine)?;
     assert_eq!(
@@ -601,9 +583,8 @@ fn a_platform_without_web_views_gets_a_card_that_says_so() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_touch_card_asks_for_a_tap() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let mut ui = component_test()
         .size(390.0, 700.0)

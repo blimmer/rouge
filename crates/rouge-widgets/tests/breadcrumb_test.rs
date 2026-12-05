@@ -1,13 +1,12 @@
 use rouge_core::testing::{TestResult, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, Styled, UiPalette, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::breadcrumb;
 use rouge_widgets::testing::component_test;
 
-#[test]
+#[rouge_core::test]
 fn links_activate_by_pointer_and_keyboard_and_the_current_item_does_not() -> TestResult {
-    let _entered = Runtime::new().enter();
     let visited = signal(Vec::new());
     let mut ui = component_test()
         .size(320.0, 60.0)
@@ -46,9 +45,8 @@ fn links_activate_by_pointer_and_keyboard_and_the_current_item_does_not() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_long_current_item_is_clipped_to_the_room_the_breadcrumb_has() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(320.0, 60.0).build(|| {
         view! {
             <div w=160.0 flex>

@@ -2,12 +2,11 @@ use crate::common::handheld_test;
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{Point, Styled, WindowHandle, div, route, window_handle};
-use rouge_reactive::{Runtime, Signal, effect, on_cleanup, signal};
+use rouge_reactive::{Signal, effect, on_cleanup, signal};
 use rouge_widgets::{NavParams, nav_bar, nav_stack};
 
-#[test]
+#[rouge_core::test]
 fn a_path_stacks_the_screen_of_each_matching_prefix_and_passes_its_parameters() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, app) = App::open();
     ui.run(0.5);
     assert_eq!(ui.rect_of("stack-page-/")?.size.width, 390.0);
@@ -40,9 +39,8 @@ fn a_path_stacks_the_screen_of_each_matching_prefix_and_passes_its_parameters() 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_back_button_and_escape_pop_to_the_screen_beneath() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, app) = App::open();
     assert_eq!(
         ui.bounds_of("root-bar-back"),
@@ -68,9 +66,8 @@ fn the_back_button_and_escape_pop_to_the_screen_beneath() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_swipe_from_the_leading_edge_scrubs_the_screen_and_pops_it_past_halfway() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, app) = App::open();
     app.window.navigate("/thread/7");
     ui.run(1.0);

@@ -1,12 +1,10 @@
 use rouge_core::testing::TestResult;
 use rouge_core::{Color, Styled, div};
-use rouge_reactive::Runtime;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::*;
 
-#[test]
+#[rouge_core::test]
 fn bundled_faces_and_lucide_paths_render() -> TestResult {
-    let _entered = Runtime::new().enter();
     assert_eq!(bundled_fonts().count(), 8);
     let mut ui =
         component_test().build(|| div().child(Icon::new(IconName::Plus, Color::WHITE).size(48.0)));
@@ -15,9 +13,8 @@ fn bundled_faces_and_lucide_paths_render() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn every_icon_stays_inside_its_box() -> TestResult {
-    let _entered = Runtime::new().enter();
     for &name in IconName::ALL {
         let mut ui = component_test().size(96.0, 96.0).build(|| {
             div()

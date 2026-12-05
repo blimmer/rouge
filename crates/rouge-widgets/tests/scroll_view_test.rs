@@ -10,9 +10,8 @@ use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::UNIT;
 use rouge_widgets::{Fade, edge_fade, scroll_view, vertical_scrollbar};
 
-#[test]
+#[rouge_core::test]
 fn two_axis_thumbs_capture_drags_and_tracks_jump_without_cross_axis_changes() -> TestResult {
-    let _entered = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = builder().build(|| {
         scroll_view(scroll().child(div().w(400.0).h(400.0)))
@@ -43,9 +42,8 @@ fn two_axis_thumbs_capture_drags_and_tracks_jump_without_cross_axis_changes() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_thumb_scrolled_to_the_end_meets_the_bottom_of_its_track() -> TestResult {
-    let _entered = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = builder().build(|| {
         scroll_view(scroll().child(div().h(700.0)))
@@ -82,9 +80,8 @@ fn a_thumb_is_a_whole_number_of_units_long_whatever_the_content() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scroll_view_shows_a_thumb_that_tracks_the_offset_only_when_content_overflows() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().build(|| {
         div()
             .size_full()
@@ -130,9 +127,8 @@ fn scroll_view_shows_a_thumb_that_tracks_the_offset_only_when_content_overflows(
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scroll_view_wraps_a_virtual_list_and_shares_its_scroll_state() -> TestResult {
-    let _entered = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = builder().build(move || {
         let rows = virtual_list(|| 100, 20.0, |_| div().size_full());
@@ -161,9 +157,8 @@ fn scroll_view_wraps_a_virtual_list_and_shares_its_scroll_state() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn overflow_shows_a_thumb_that_tracks_only_its_own_list() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, (state, other)) = component_test().size(360.0, 200.0).build_with(|| {
         let state = signal(ScrollState::default());
         let other = signal(ScrollState::default());
@@ -198,9 +193,8 @@ fn overflow_shows_a_thumb_that_tracks_only_its_own_list() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn pulling_past_the_top_starts_a_refresh_that_the_caller_ends() -> TestResult {
-    let _entered = Runtime::new().enter();
     let refreshing = signal(false);
     let mut ui = component_test()
         .size(300.0, 400.0)
@@ -232,9 +226,8 @@ fn pulling_past_the_top_starts_a_refresh_that_the_caller_ends() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_edge_fade_veils_its_content_in_the_ground_it_sits_on() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(100.0, 100.0).build(|| {
         view! {
             <edge_fade top={Fade::new(10.0, 30.0)} bottom={Fade::new(0.0, 20.0)} ground=Role::Chrome size_full>

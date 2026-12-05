@@ -1,11 +1,9 @@
 use crate::common::builder;
 use rouge_core::{Styled, div};
-use rouge_reactive::Runtime;
 use rouge_widgets::RovingFocus;
 
-#[test]
+#[rouge_core::test]
 fn arrow_home_and_end_keys_move_focus_between_items_and_wrap() {
-    let _entered = Runtime::new().enter();
     let (mut ui, focus) = builder().build_with(|| {
         let focus = RovingFocus::new(3);
         let rows = (0..3).map(|index| focus.item(index, div().h(10.0).focusable()));

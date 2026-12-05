@@ -2,12 +2,11 @@ use crate::common::handheld_test;
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::{ButtonVariant, action_bar, button, keyboard_bar, text_input};
 
-#[test]
+#[rouge_core::test]
 fn the_bar_rides_on_the_keyboard_steps_between_fields_and_done_takes_focus() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (name, steps, done) = (signal(String::new()), signal(0i32), signal(false));
     let mut ui = handheld_test().build(move || {
         view! {

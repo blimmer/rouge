@@ -7,9 +7,8 @@ use rouge_widgets::{
     ButtonVariant, CODE_FONT, Fonts, Radii, TypeScale, UI_FONT, UiStyle, UiStyles, button,
 };
 
-#[test]
+#[rouge_core::test]
 fn branded_widgets_use_host_corners_and_font_roles() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mount = |style: Option<UiStyle>| {
         component_test().size(240.0, 160.0).build(move || {
             if let Some(style) = style {
@@ -42,9 +41,8 @@ fn branded_widgets_use_host_corners_and_font_roles() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn text_presets_follow_the_host_type_scale() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mount = |scale: Option<TypeScale>| {
         component_test().size(240.0, 160.0).build(move || {
             if let Some(scale) = scale {

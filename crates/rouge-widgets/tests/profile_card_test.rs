@@ -2,14 +2,12 @@ use rouge_core::access::Role as AccessRole;
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{Styled, View, div};
-use rouge_reactive::Runtime;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{ButtonVariant, Presence, button, profile_card};
 
-#[test]
+#[rouge_core::test]
 fn a_profile_card_shows_a_large_avatar_with_presence_and_shares_its_width_between_actions()
 -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(320.0, 200.0).build(|| {
         view! {
             <div p=10.0 flex>

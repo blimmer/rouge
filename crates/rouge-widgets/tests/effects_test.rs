@@ -1,13 +1,11 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{Color, Point, PointerButton, Styled, div};
-use rouge_reactive::Runtime;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{ButtonVariant, button};
 
-#[test]
+#[rouge_core::test]
 fn a_press_ripple_spreads_from_the_pointer_inside_the_button_and_then_is_gone() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test()
         .size(300.0, 100.0)
         .clear(Color::WHITE)

@@ -1,14 +1,13 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{Point, Rect, Styled, view};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_webview::testing::FakeEngine;
 use rouge_webview::{PageCommand, WebContent, web_page};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{Artboard, board};
 
-#[test]
+#[rouge_core::test]
 fn artboards_flow_in_a_row_and_pan_zoom_and_fit() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, engine, _) = stage(&["a", "b", "c"]);
     let a = ui.rect_of(A)?;
     let b = ui.rect_of(B)?;
@@ -34,9 +33,8 @@ fn artboards_flow_in_a_row_and_pan_zoom_and_fit() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn pages_start_noninteractive_and_keep_their_session_when_reordered() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, engine, items) = stage(&["a", "b"]);
     ui.wait_for_idle()?;
     for index in 0..2 {
@@ -71,9 +69,8 @@ fn pages_start_noninteractive_and_keep_their_session_when_reordered() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn renaming_a_keyed_artboard_relabels_it_in_place() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (mut ui, engine, items) = stage(&["a"]);
     items.update(|cards| cards[0].name = "Phone".into());
     ui.wait_for_idle()?;

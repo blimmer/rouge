@@ -2,13 +2,12 @@ use crate::common::{builder, line_widths};
 use rouge_core::Role;
 use rouge_core::testing::{TestResult, assert_near};
 use rouge_core::{Color, Rect, Styled, UiPalette, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::tokens::MotionScale;
 use rouge_widgets::{progress, progress_ring, separator, spinner};
 
-#[test]
+#[rouge_core::test]
 fn progress_fills_in_proportion_and_separators_draw_a_line() -> TestResult {
-    let _entered = Runtime::new().enter();
     let done = signal(0.25f32);
     let mut ui = builder().build(move || {
         div()
@@ -47,9 +46,8 @@ fn progress_fills_in_proportion_and_separators_draw_a_line() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_progress_ring_fills_clockwise_from_the_top_in_the_colour_it_is_given() -> TestResult {
-    let _entered = Runtime::new().enter();
     let done = signal(0.25f32);
     let mut ui = builder().build(move || {
         div()
@@ -79,17 +77,15 @@ fn a_progress_ring_fills_clockwise_from_the_top_in_the_colour_it_is_given() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn vertical_separators_span_the_height_of_a_row() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().build(|| div().size_full().flex().child(separator().vertical()));
     assert_eq!(ui.bounds(0.5, 100.0)?, Rect::new(0.0, 0.0, 1.0, 200.0));
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn separators_are_whole_device_pixels_wherever_they_sit() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().scale(1.875).build(|| {
         div()
             .size_full()
@@ -105,9 +101,8 @@ fn separators_are_whole_device_pixels_wherever_they_sit() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn spinner_animates_in_the_compositor_without_layout_or_paint() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().build(|| div().size_full().p(10.0).child(spinner()));
     ui.run(0.6);
     let before = ui.stats();
@@ -125,9 +120,8 @@ fn spinner_animates_in_the_compositor_without_layout_or_paint() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_spinner_is_a_ring_as_large_as_its_box_in_the_colours_it_is_given() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().scale(2.0).build(|| {
         MotionScale::None.provide();
         div().size_full().p(10.0).child(

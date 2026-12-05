@@ -6,9 +6,8 @@ use rouge::prelude::*;
 use std::fs::read_to_string;
 use std::rc::Rc;
 
-#[test]
+#[rouge::test]
 fn a_persisted_signal_is_saved_when_its_window_closes_and_restored_on_the_next() {
-    let _entered = Runtime::new().enter();
     let storage = MemoryStorage::default();
     let (ui, count) = window(storage.clone(), 1);
     count.set(7);
@@ -18,18 +17,16 @@ fn a_persisted_signal_is_saved_when_its_window_closes_and_restored_on_the_next()
     assert_eq!(restored.get_untracked(), 7);
 }
 
-#[test]
+#[rouge::test]
 fn unreadable_saved_state_is_ignored() {
-    let _entered = Runtime::new().enter();
     let storage = MemoryStorage::default();
     storage.insert("count", "not json");
     let (_ui, count) = window(storage, 3);
     assert_eq!(count.get_untracked(), 3);
 }
 
-#[test]
+#[rouge::test]
 fn file_storage_keeps_each_key_in_its_own_file() -> TestResult {
-    let _entered = Runtime::new().enter();
     let dir = tempfile::tempdir()?;
     let storage = FileStorage::new(dir.path().join("nested"));
     drop(storage.write("count", "7".to_owned()));

@@ -1,13 +1,12 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{Point, PointerButton, ScrollState, Scrollable, Styled, Wake, div, scroll, text};
-use rouge_reactive::{KeyedList, Runtime, Signal, keyed_list, signal};
+use rouge_reactive::{KeyedList, Signal, keyed_list, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{Reorder, sortable, sortable_by};
 
-#[test]
+#[rouge_core::test]
 fn dragging_a_row_past_its_neighbours_reorders_the_list_on_release() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, queue) = queue();
     let order = move || queue.keys().get();
     let (first, third) = (ui.center_of("one")?, ui.rect_of("three")?);
@@ -41,9 +40,8 @@ fn dragging_a_row_past_its_neighbours_reorders_the_list_on_release() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_focused_row_moves_with_alt_and_the_arrow_keys() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, queue) = queue();
     let order = move || queue.keys().get();
     ui.press("tab");
@@ -61,9 +59,8 @@ fn a_focused_row_moves_with_alt_and_the_arrow_keys() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_drop_uses_measured_siblings_and_only_emits_an_intent() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, model) = controlled();
     let tall = ui.rect_of("grip-b")?;
     ui.drag_on("grip-a", tall.origin + Point::new(8.0, 40.0))?;
@@ -88,9 +85,8 @@ fn a_drop_uses_measured_siblings_and_only_emits_an_intent() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn leaving_the_group_cancelling_or_losing_a_target_never_commits() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, model) = controlled();
     let below = ui.rect_of("grip-c")?.max() + Point::new(-5.0, 10.0);
     ui.drag_on("grip-a", below)?;
@@ -111,9 +107,8 @@ fn leaving_the_group_cancelling_or_losing_a_target_never_commits() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn holding_at_a_viewport_edge_retargets_under_a_stationary_pointer() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, model) = controlled();
     model.keys.set(('a'..='z').collect());
     ui.wait_for_idle()?;

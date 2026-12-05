@@ -3,7 +3,7 @@ use rouge_core::{
     Corners, Declaration, Point, Prop, Rect, Size, Styled, View, div, occlusions, scroll, show,
     text, view, zoom,
 };
-use rouge_reactive::{Runtime, Scope, Signal, memo, signal};
+use rouge_reactive::{Scope, Signal, memo, signal};
 use rouge_webview::testing::FakeEngine;
 use rouge_webview::{
     PageCommand, PageState, Placement, WebContent, WebPage, WebViewError, WebViewEvent,
@@ -12,9 +12,8 @@ use rouge_webview::{
 
 const SITE: &str = "https://example.com/";
 
-#[test]
+#[rouge_core::test]
 fn a_web_view_is_placed_where_layout_puts_it_and_shows_its_content() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (engine, mut ui) = stage(|| {
         let page = WebViewOptions {
             inspectable: true,
@@ -43,9 +42,8 @@ fn a_web_view_is_placed_where_layout_puts_it_and_shows_its_content() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_settled_web_view_is_not_placed_or_loaded_again() -> TestResult {
-    let _rt = Runtime::new().enter();
     let label = signal("one".to_owned());
     let (engine, mut ui) = stage(move || {
         view! {
@@ -62,9 +60,8 @@ fn a_settled_web_view_is_not_placed_or_loaded_again() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn new_content_is_loaded_into_the_same_page_once() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (engine, _ui, page) = stage_with(|| {
         let page = web_page(WebContent::html("<h1>v1</h1>"));
         (view! { <web_view page w=300.0 h=200.0/> }, page)
@@ -80,9 +77,8 @@ fn new_content_is_loaded_into_the_same_page_once() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_web_view_follows_its_scroller_and_is_clipped_to_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (engine, mut ui) = stage(|| {
         view! {
             <scroll test_id="scroller" w=300.0 h=200.0>
@@ -111,9 +107,8 @@ fn a_web_view_follows_its_scroller_and_is_clipped_to_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn hiding_a_web_view_hides_its_page() -> TestResult {
-    let _rt = Runtime::new().enter();
     let hidden = signal(false);
     let (engine, mut ui) = stage(move || {
         view! {
@@ -130,9 +125,8 @@ fn hiding_a_web_view_hides_its_page() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_page_made_with_its_web_view_closes_with_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mounted = signal(true);
     let (engine, mut ui) = stage(move || {
         view! {
@@ -152,9 +146,8 @@ fn a_page_made_with_its_web_view_closes_with_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_page_outlives_the_web_views_that_show_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mounted = signal(true);
     let heard = signal(String::new());
     let (engine, mut ui, (owner, page, covered)) = stage_with(move || {
@@ -195,9 +188,8 @@ fn a_page_outlives_the_web_views_that_show_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_newest_web_view_given_a_page_shows_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let inline = signal(true);
     let (engine, mut ui) = stage(move || {
         let page = web_page(WebContent::html("<p>made</p>"));
@@ -226,9 +218,8 @@ fn the_newest_web_view_given_a_page_shows_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_page_returns_to_the_web_view_that_stayed_mounted_beneath_a_newer_one() -> TestResult {
-    let _rt = Runtime::new().enter();
     let expanded = signal(false);
     let wide = signal(false);
     let (engine, mut ui, covered) = stage_with(move || {
@@ -274,9 +265,8 @@ fn a_page_returns_to_the_web_view_that_stayed_mounted_beneath_a_newer_one() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_exclusive_web_view_hides_the_other_pages_in_its_window() -> TestResult {
-    let _rt = Runtime::new().enter();
     let covering = signal(false);
     let nested = signal(false);
     let (other_window, _other_ui) = stage(|| view! { <web_view page={site()} size_full/> })?;
@@ -317,9 +307,8 @@ fn an_exclusive_web_view_hides_the_other_pages_in_its_window() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn window_zoom_scales_the_frame_and_the_page_together() -> TestResult {
-    let _rt = Runtime::new().enter();
     let engine = FakeEngine::new();
     let (mut ui, (window_zoom, covered)) = TestUiBuilder::default()
         .scale(2.0)
@@ -350,9 +339,8 @@ fn window_zoom_scales_the_frame_and_the_page_together() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_page_that_is_not_interactive_is_placed_that_way() -> TestResult {
-    let _rt = Runtime::new().enter();
     let awake = signal(false);
     let (engine, mut ui) = stage(move || {
         view! { <web_view page={site()} interactive={move || awake.get()} w=300.0 h=200.0/> }
@@ -364,9 +352,8 @@ fn a_page_that_is_not_interactive_is_placed_that_way() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_fading_page_takes_no_input_and_a_transparent_one_covers_nothing() -> TestResult {
-    let _rt = Runtime::new().enter();
     let opacity = signal(0.0);
     let (engine, mut ui, covered) = stage_with(move || {
         let view = view! { <web_view page={site()} page_opacity={move || opacity.get()} w=300.0 h=200.0/> };
@@ -388,9 +375,8 @@ fn a_fading_page_takes_no_input_and_a_transparent_one_covers_nothing() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_page_reports_what_it_does() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (engine, mut ui, page) = staged_site()?;
     assert_eq!(page.error(), None);
     engine.emit(0, WebViewEvent::Loading(true));
@@ -429,9 +415,8 @@ fn the_page_reports_what_it_does() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn commands_reach_the_page_in_order_even_before_a_web_view_shows_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (engine, _ui) = stage(|| {
         let page = site();
         page.post_message("early");
@@ -459,9 +444,8 @@ fn commands_reach_the_page_in_order_even_before_a_web_view_shows_it() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn messages_from_the_page_reach_its_listener() -> TestResult {
-    let _rt = Runtime::new().enter();
     let heard: Signal<Vec<String>> = signal(Vec::new());
     let (engine, mut ui, page) = staged_site()?;
     page.on_message(move |message: String| heard.update(|heard| heard.push(message)));
@@ -472,9 +456,8 @@ fn messages_from_the_page_reach_its_listener() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_content_script_hears_its_host_and_reaches_only_its_own_listener() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (page_heard, script_heard): (Signal<Vec<String>>, Signal<Vec<String>>) =
         (signal(Vec::new()), signal(Vec::new()));
     let (engine, mut ui, page) = stage_with(move || {
@@ -505,9 +488,8 @@ fn a_content_script_hears_its_host_and_reaches_only_its_own_listener() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_window_without_a_web_view_shows_the_fallback() -> TestResult {
-    let _rt = Runtime::new().enter();
     let engine = FakeEngine::new().failing(WebViewError::Unsupported);
     let (mut ui, page) = TestUiBuilder::default().setup(engine.install()).build_with(|| {
         let page = site();
@@ -524,9 +506,8 @@ fn a_window_without_a_web_view_shows_the_fallback() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_engine_without_isolated_worlds_shows_the_page_without_its_script() -> TestResult {
-    let _rt = Runtime::new().enter();
     let engine = FakeEngine::new().without_content_scripts();
     let (mut ui, page) = TestUiBuilder::default()
         .setup(engine.install())
@@ -542,9 +523,8 @@ fn an_engine_without_isolated_worlds_shows_the_page_without_its_script() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_headless_window_has_no_system_web_view() -> TestResult {
-    let _rt = Runtime::new().enter();
     let (_ui, page) = TestUiBuilder::default().build_with(|| {
         let page = site();
         (view! { <web_view page/> }, page)

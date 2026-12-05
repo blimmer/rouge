@@ -4,13 +4,12 @@ use rouge_core::testing::{TestResult, assert_near, counter};
 use rouge_core::view;
 use rouge_core::{Color, Point, Styled, UiPalette, div, text};
 use rouge_markdown::MarkdownStream;
-use rouge_reactive::{Runtime, keyed_list, signal};
+use rouge_reactive::{keyed_list, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{Earlier, Message, transcript};
 
-#[test]
+#[rouge_core::test]
 fn a_transcript_draws_bubbles_and_follows_a_growing_reply_to_the_end() -> TestResult {
-    let _entered = Runtime::new().enter();
     let reply = signal(MarkdownStream::new());
     let thread = keyed_list(|(id, _): &(u32, Message)| *id);
     thread.push((0, Message::user("Play something quiet")));
@@ -69,9 +68,8 @@ fn a_transcript_draws_bubbles_and_follows_a_growing_reply_to_the_end() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn prepending_history_keeps_the_visible_message_in_place() -> TestResult {
-    let _entered = Runtime::new().enter();
     let thread = keyed_list(|(id, _): &(usize, Message)| *id);
     thread.extend((0..500).map(|id| (id, Message::user(format!("message {id}")))));
     let following = signal(true);
@@ -103,9 +101,8 @@ fn prepending_history_keeps_the_visible_message_in_place() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn scrolling_away_offers_a_jump_back_that_names_what_arrived() -> TestResult {
-    let _entered = Runtime::new().enter();
     let thread = keyed_list(|(id, _): &(usize, String)| *id);
     thread.extend((0..200).map(|id| (id, format!("message {id}"))));
     let (following, unread) = (signal(true), signal(0usize));
@@ -139,9 +136,8 @@ fn scrolling_away_offers_a_jump_back_that_names_what_arrived() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_top_of_the_feed_offers_earlier_history_and_an_empty_feed_says_so() -> TestResult {
-    let _entered = Runtime::new().enter();
     let thread = keyed_list(|(id, _): &(usize, String)| *id);
     let (earlier, (loads, load)) = (signal(Earlier::None), counter());
     let mut ui = component_test().size(400.0, 300.0).build(move || {
@@ -176,9 +172,8 @@ fn the_top_of_the_feed_offers_earlier_history_and_an_empty_feed_says_so() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn revealing_a_key_scrolls_its_row_into_the_middle_and_reading_follows_the_end() -> TestResult {
-    let _entered = Runtime::new().enter();
     let thread = keyed_list(|(id, _): &(usize, String)| *id);
     thread.extend((0..200).map(|id| (id, format!("message {id}"))));
     let (reveal, (reads, read)) = (signal(None::<usize>), counter());

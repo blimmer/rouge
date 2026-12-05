@@ -3,13 +3,12 @@ use rouge_core::access::{Action, Role};
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{Point, PointerButton, Rect, Styled, div};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_widgets::slider;
 use rouge_widgets::testing::component_test;
 
-#[test]
+#[rouge_core::test]
 fn a_slider_reports_its_value_and_steps_by_accessibility_actions() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, value) = stepped_slider(40.0);
     let node = ui.access_node(Role::Slider, "Volume")?;
     assert_eq!(node.numeric_value, Some(40.0));
@@ -26,9 +25,8 @@ fn a_slider_reports_its_value_and_steps_by_accessibility_actions() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn slider_follows_the_pointer_snaps_to_steps_and_takes_arrow_keys() {
-    let _entered = Runtime::new().enter();
     let (mut ui, value) = stepped_slider(0.0);
     ui.click_at(118.0, 18.0);
     assert_eq!(value.get(), 50.0, "the middle of the track");
@@ -54,9 +52,8 @@ fn slider_follows_the_pointer_snaps_to_steps_and_takes_arrow_keys() {
     assert_eq!(value.get(), 100.0);
 }
 
-#[test]
+#[rouge_core::test]
 fn the_thumb_is_placed_by_layout_alone_on_the_first_frame() -> TestResult {
-    let _entered = Runtime::new().enter();
     let value = signal(50.0f32);
     let mut ui = builder().build(move || {
         div()
@@ -71,9 +68,8 @@ fn the_thumb_is_placed_by_layout_alone_on_the_first_frame() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_formatted_slider_shows_a_value_tip_while_hovered_or_dragged() -> TestResult {
-    let _entered = Runtime::new().enter();
     let value = signal(50.0f32);
     let mut ui = component_test().size(300.0, 120.0).build(move || {
         view! {

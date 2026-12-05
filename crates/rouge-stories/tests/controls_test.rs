@@ -1,10 +1,8 @@
 use crate::common::{open, plays, sample};
 use rouge::core::testing::TestResult;
-use rouge::reactive::Runtime;
 
-#[test]
+#[rouge::test]
 fn a_control_read_in_a_closure_changes_the_story_without_building_it_again() -> TestResult {
-    let _entered = Runtime::new().enter();
     let script = r#"
         click count
         expect text count "Count 1"
@@ -16,9 +14,8 @@ fn a_control_read_in_a_closure_changes_the_story_without_building_it_again() -> 
     plays(&mut open(sample()), script)
 }
 
-#[test]
+#[rouge::test]
 fn a_control_read_in_a_dynamic_view_builds_only_that_view_again() -> TestResult {
-    let _entered = Runtime::new().enter();
     let script = r#"
         click count
         expect text variant "Primary"
@@ -30,9 +27,8 @@ fn a_control_read_in_a_dynamic_view_builds_only_that_view_again() -> TestResult 
     plays(&mut open(sample()), script)
 }
 
-#[test]
+#[rouge::test]
 fn a_control_keeps_its_value_while_another_story_is_shown() -> TestResult {
-    let _entered = Runtime::new().enter();
     let script = r#"
         click control-disabled
         click story-buttons-plain
@@ -47,9 +43,8 @@ fn a_control_keeps_its_value_while_another_story_is_shown() -> TestResult {
     plays(&mut open(sample()), script)
 }
 
-#[test]
+#[rouge::test]
 fn an_action_is_listed_each_time_the_story_reports_it() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = open(sample());
     plays(&mut ui, "click count\nclick count\nclick \"Events\"\nrun 1")?;
     let listed = ui.outline().within("events").to_string();

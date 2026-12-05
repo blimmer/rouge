@@ -1,13 +1,12 @@
 use rouge_core::testing::{TestError, TestResult, TestUi, counter};
 use rouge_core::view;
 use rouge_core::{Point, Styled, div};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{Detent, sheet};
 
-#[test]
+#[rouge_core::test]
 fn a_sheet_rises_to_its_first_detent_and_then_idles() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, open) = queue([Detent::Medium, Detent::Large]);
     assert_eq!(
         ui.bounds_of("queue"),
@@ -23,9 +22,8 @@ fn a_sheet_rises_to_its_first_detent_and_then_idles() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_drag_settles_on_the_nearest_detent_and_a_flick_carries_it_further() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, open) = queue([Detent::Medium, Detent::Large]);
     open.set(true);
     ui.run(2.0);
@@ -53,9 +51,8 @@ fn a_drag_settles_on_the_nearest_detent_and_a_flick_carries_it_further() -> Test
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_scrim_and_escape_dismiss_without_reaching_the_page() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(false);
     let (behind, hit_behind) = counter();
     let mut ui = component_test().size(400.0, 800.0).build(move || {
@@ -80,9 +77,8 @@ fn the_scrim_and_escape_dismiss_without_reaching_the_page() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_sheet_without_detents_hugs_its_content() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(true);
     let mut ui = component_test().size(400.0, 800.0).build(move || {
         view! {
@@ -100,9 +96,8 @@ fn a_sheet_without_detents_hugs_its_content() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_grabber_moves_between_detents_from_the_keyboard() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, open) = queue([Detent::Medium, Detent::Large]);
     open.set(true);
     ui.run(2.0);

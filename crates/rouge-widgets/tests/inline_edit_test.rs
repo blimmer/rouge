@@ -1,12 +1,11 @@
 use rouge_core::testing::TestResult;
 use rouge_core::{Styled, div, view};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::*;
 
-#[test]
+#[rouge_core::test]
 fn shows_the_value_until_double_clicked() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().build(|| {
         let value = signal("original".to_owned());
         view! { <inline_edit value test_id="title"/> }
@@ -19,9 +18,8 @@ fn shows_the_value_until_double_clicked() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn double_click_selects_the_value_and_enter_reports_the_replacement() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, (value, submitted)) = component_test().build_with(|| {
         let value = signal("original".to_owned());
         let submitted = signal(String::new());
@@ -39,9 +37,8 @@ fn double_click_selects_the_value_and_enter_reports_the_replacement() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_edit_begun_by_its_owner_takes_typing_at_once_and_reports_the_replacement() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, submitted) = component_test().build_with(|| {
         let value = signal("original".to_owned());
         let submitted = signal(String::new());
@@ -57,9 +54,8 @@ fn an_edit_begun_by_its_owner_takes_typing_at_once_and_reports_the_replacement()
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn shows_the_bound_value_once_the_commit_writes_it() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().build(|| {
         let value = signal("original".to_owned());
         view! { <inline_edit value test_id="title" on_commit={move |text: String| value.set(text.trim().to_owned())}/> }
@@ -71,9 +67,8 @@ fn shows_the_bound_value_once_the_commit_writes_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn escape_cancels_and_keeps_the_value() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, (value, cancelled)) = component_test().build_with(|| {
         let cancelled = signal(false);
         let value = signal("value".to_owned());
@@ -91,9 +86,8 @@ fn escape_cancels_and_keeps_the_value() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn losing_focus_commits_the_edit_once() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, commits) = component_test().size(240.0, 120.0).build_with(|| {
         let value = signal("draft".to_owned());
         let commits = signal(Vec::new());
@@ -115,9 +109,8 @@ fn losing_focus_commits_the_edit_once() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_cancelled_edit_does_not_commit_when_focus_leaves() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, (commits, cancelled)) = component_test().size(240.0, 120.0).build_with(|| {
         let value = signal("draft".to_owned());
         let (commits, cancelled) = (signal(0), signal(false));
@@ -140,9 +133,8 @@ fn a_cancelled_edit_does_not_commit_when_focus_leaves() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn editing_styles_apply_only_while_editing() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(240.0, 120.0).build(|| {
         let value = signal("draft".to_owned());
         view! {

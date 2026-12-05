@@ -1,13 +1,12 @@
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{InputKind, Point, ScrollState, Scrollable, Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{chip, chip_row};
 
-#[test]
+#[rouge_core::test]
 fn a_chip_toggles_its_filter_counts_and_offers_a_touch_target() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (unread, count) = (signal(false), signal(12usize));
     let mut ui = component_test()
         .size(390.0, 200.0)
@@ -34,9 +33,8 @@ fn a_chip_toggles_its_filter_counts_and_offers_a_touch_target() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_row_of_chips_scrolls_sideways_when_it_overflows() -> TestResult {
-    let _entered = Runtime::new().enter();
     let state = signal(ScrollState::default());
     let mut ui = component_test()
         .size(320.0, 200.0)

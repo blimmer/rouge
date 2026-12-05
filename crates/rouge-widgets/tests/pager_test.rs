@@ -2,14 +2,13 @@ use rouge_core::access::{Action, Role};
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{InputKind, Point, Styled, div};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::Space;
 use rouge_widgets::{page_dots, pager};
 
-#[test]
+#[rouge_core::test]
 fn a_pager_reports_its_page_and_turns_by_accessibility_actions() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, page) = cards();
     ui.run(0.5);
     let node = ui.access_node(Role::Slider, "Pages")?;
@@ -26,9 +25,8 @@ fn a_pager_reports_its_page_and_turns_by_accessibility_actions() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn pages_snap_under_a_swipe_one_at_a_time_and_stop_at_the_ends() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, page) = cards();
     ui.run(0.5);
     let (first, second) = (ui.rect_of("cards-page-0")?, ui.rect_of("cards-page-1")?);
@@ -60,9 +58,8 @@ fn pages_snap_under_a_swipe_one_at_a_time_and_stop_at_the_ends() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_dots_follow_the_page_and_set_it() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, page) = cards();
     ui.run(0.5);
     let dots = ui.rect_of("dots")?;

@@ -1,14 +1,13 @@
 use rouge_core::testing::{TestError, TestResult, TestUi, assert_near};
 use rouge_core::{Color, Length, Point, Styled, UiPalette, View, div, pct, px, text, view};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::*;
 
 use SearchPickerEvent::{Chose, Highlighted, Query};
 
-#[test]
+#[rouge_core::test]
 fn an_item_matches_its_prefix_label_subtitle_details_and_keywords() {
-    let _entered = Runtime::new().enter();
     let (mut ui, handle, _) = SearchPickerTest::new(vec![
         PickerItem::new("match", "Label")
             .prefix("pfx")
@@ -24,9 +23,8 @@ fn an_item_matches_its_prefix_label_subtitle_details_and_keywords() {
     }
 }
 
-#[test]
+#[rouge_core::test]
 fn matches_are_ranked_best_first_and_misses_dropped() {
-    let _entered = Runtime::new().enter();
     let (mut ui, handle, events) = SearchPickerTest::new(vec![
         PickerItem::new("toggle", "Toggle split / unified"),
         PickerItem::new("submit", "Submit review"),
@@ -45,9 +43,8 @@ fn matches_are_ranked_best_first_and_misses_dropped() {
     assert!(!events.with(|events| events.iter().any(|event| matches!(event, Chose(_)))));
 }
 
-#[test]
+#[rouge_core::test]
 fn groups_stay_together_in_first_appearance_order_under_their_headers() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, _, _) = SearchPickerTest::new(vec![
         PickerItem::new("next", "next").group("Navigation"),
         PickerItem::new("theme", "theme").group("View"),
@@ -66,9 +63,8 @@ fn groups_stay_together_in_first_appearance_order_under_their_headers() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_highlight_skips_disabled_items_and_stops_at_either_end() {
-    let _entered = Runtime::new().enter();
     let (_ui, handle, events) = SearchPickerTest::new(vec![
         PickerItem::new("off", "off").disabled(true),
         PickerItem::new("first", "first"),
@@ -88,9 +84,8 @@ fn the_highlight_skips_disabled_items_and_stops_at_either_end() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn an_unfiltered_picker_reports_the_query_and_lists_everything() {
-    let _entered = Runtime::new().enter();
     let (mut ui, handle, events) = SearchPickerTest::new(vec![
         PickerItem::new("alpha", "Alpha"),
         PickerItem::new("beta", "Beta"),
@@ -102,9 +97,8 @@ fn an_unfiltered_picker_reports_the_query_and_lists_everything() {
     assert_eq!(events.get(), [Query("zzz".to_owned())]);
 }
 
-#[test]
+#[rouge_core::test]
 fn a_limited_picker_limits_its_matches_not_its_items() {
-    let _entered = Runtime::new().enter();
     let (mut ui, handle, _) = SearchPickerTest::new(vec![
         PickerItem::new("submit", "Submit review"),
         PickerItem::new("stage", "Stage all"),
@@ -118,9 +112,8 @@ fn a_limited_picker_limits_its_matches_not_its_items() {
     assert_eq!(visible(&mut ui, ids), ["show"]);
 }
 
-#[test]
+#[rouge_core::test]
 fn only_matching_items_can_be_highlighted() {
-    let _entered = Runtime::new().enter();
     let (mut ui, handle, events) = SearchPickerTest::new(vec![
         PickerItem::new("submit", "Submit review"),
         PickerItem::new("stage", "Stage all"),
@@ -137,9 +130,8 @@ fn only_matching_items_can_be_highlighted() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn replacing_items_keeps_the_query_and_regroups() {
-    let _entered = Runtime::new().enter();
     let (mut ui, handle, _) = SearchPickerTest::new(vec![
         PickerItem::new("gate", "gate"),
         PickerItem::new("beta", "beta"),
@@ -160,9 +152,8 @@ fn replacing_items_keeps_the_query_and_regroups() {
     assert_eq!(visible(&mut ui, ids), ["delta", "alpha", "gamma"]);
 }
 
-#[test]
+#[rouge_core::test]
 fn search_filters_details_and_skips_disabled_rows() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, events) = component_test().size(780.0, 360.0).build_with(|| {
         let events = signal(Vec::new());
         let handle = SearchPickerHandle::new(
@@ -201,9 +192,8 @@ fn search_filters_details_and_skips_disabled_rows() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn keyboard_highlight_reveals_the_entire_variable_height_row() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(600.0, 460.0).build(|| {
         let items = (0..24)
             .map(|i| {
@@ -226,9 +216,8 @@ fn keyboard_highlight_reveals_the_entire_variable_height_row() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn grouped_list_aligns_marker_prefix_label_and_check_columns() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, selected) = component_test().size(500.0, 300.0).build_with(|| {
         let selected = signal(None);
         let items = vec![
@@ -257,9 +246,8 @@ fn grouped_list_aligns_marker_prefix_label_and_check_columns() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_long_list_beside_a_preview_scrolls_inside_the_picker() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(1000.0, 800.0).build(|| {
         let items = (0..40).map(|i| PickerItem::new(format!("option-{i}"), format!("Item {i}"))).collect();
         let handle = SearchPickerHandle::new(items, |_| {});
@@ -284,9 +272,8 @@ fn a_long_list_beside_a_preview_scrolls_inside_the_picker() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_footer_of_key_hints_sets_each_key_in_a_kbd_beside_its_action_on_the_unit() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(600.0, 400.0).build(|| {
         let handle = SearchPickerHandle::new(vec![PickerItem::new("only", "Only")], |_| {});
         let hints = key_hints([("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close")]).test_id("hints");
@@ -315,9 +302,8 @@ fn a_footer_of_key_hints_sets_each_key_in_a_kbd_beside_its_action_on_the_unit() 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn one_highlight_layer_slides_between_rows_and_scrolls_with_them() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, handle) = component_test().size(600.0, 460.0).build_with(|| {
         let items = (0..40)
             .map(|i| PickerItem::new(format!("option-{i}"), format!("Item {i}")))
@@ -356,9 +342,8 @@ fn one_highlight_layer_slides_between_rows_and_scrolls_with_them() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_highlight_snaps_to_a_hovered_row_and_slides_for_the_keyboard() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, handle, _) = SearchPickerTest::new(
         (0..8)
             .map(|i| PickerItem::new(format!("option-{i}"), format!("Item {i}")))
@@ -460,9 +445,8 @@ fn visible<const N: usize>(ui: &mut TestUi, ids: [&'static str; N]) -> Vec<&'sta
     shown.into_iter().map(|(_, id)| id).collect()
 }
 
-#[test]
+#[rouge_core::test]
 fn people_lead_with_their_avatar_and_icons_share_its_column() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(400.0, 200.0).build(|| {
         let items = vec![
             PickerItem::new("maya", "Maya Okafor").avatar("maya"),

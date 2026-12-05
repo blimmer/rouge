@@ -1,7 +1,7 @@
 #![cfg(feature = "syntax")]
 
 use rouge_core::editor::{Document, EditError, Editor, ReplicaId, Selection, Transaction, ViewId};
-use rouge_reactive::{ReadSignal, Runtime, Signal, signal};
+use rouge_reactive::{ReadSignal, Signal, signal};
 use rouge_syntax::{DocumentHighlights, HighlightSpan, analyze};
 use rouge_widgets::document_highlights;
 use std::error::Error;
@@ -9,9 +9,8 @@ use std::sync::Arc;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-#[test]
+#[rouge_core::test]
 fn highlights_equal_a_fresh_analysis_after_every_kind_of_change() -> TestResult {
-    let _rt = Runtime::new().enter();
     let base = Document::source(ReplicaId::new(1), "fn a() {}\nfn b() {}\nfn c() {}\n");
     let mut remote = Editor::new(base.fork(ReplicaId::new(2)));
     let view = remote.attach(Selection::caret(0))?;
@@ -56,9 +55,8 @@ fn highlights_equal_a_fresh_analysis_after_every_kind_of_change() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_unknown_language_stays_plain() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut model = Editor::new(Document::source(ReplicaId::new(1), "plain words\n"));
     let view = model.attach(Selection::caret(0))?;
     let editor = signal(model);

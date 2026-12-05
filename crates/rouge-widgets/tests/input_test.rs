@@ -1,14 +1,13 @@
 use crate::common::builder;
 use rouge_core::testing::{TestError, TestResult, TestUi, assert_near};
 use rouge_core::{Color, ContentType, EnterKey, InputHints, Styled, UiPalette, div, view};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::text_input;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn text_input_publishes_its_input_hints_to_the_focused_editor() -> TestResult {
-    let _entered = Runtime::new().enter();
     let hints = InputHints {
         content: ContentType::Url,
         enter: EnterKey::Go,
@@ -22,9 +21,8 @@ fn text_input_publishes_its_input_hints_to_the_focused_editor() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn multiline_text_input_forwards_selection_row_limits_and_shift_enter_submission() -> TestResult {
-    let _entered = Runtime::new().enter();
     let value = signal("first".to_owned());
     let selected = signal(0..0);
     let submitted = signal(String::new());
@@ -46,9 +44,8 @@ fn multiline_text_input_forwards_selection_row_limits_and_shift_enter_submission
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn text_input_edits_its_signal_shows_focus_and_submits() -> TestResult {
-    let _entered = Runtime::new().enter();
     let value = signal(String::new());
     let submitted = Rc::new(RefCell::new(Vec::new()));
     let sink = submitted.clone();
@@ -79,9 +76,8 @@ fn text_input_edits_its_signal_shows_focus_and_submits() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn placeholder_is_shown_only_while_empty_and_multiline_input_takes_newlines() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (name, notes) = (signal(String::new()), signal(String::new()));
     let mut ui = builder().build(move || {
         div()

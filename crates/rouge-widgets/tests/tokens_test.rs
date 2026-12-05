@@ -42,9 +42,8 @@ fn exit_never_overshoots_and_press_springs_slightly_past_its_target() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_pace_drives_a_layout_transition_until_it_settles() -> TestResult {
-    let _entered = Runtime::new().enter();
     assert_eq!(MotionScale::current(), MotionScale::Full);
     let wide = signal(false);
     let mut ui = builder().build(move || {
@@ -62,9 +61,8 @@ fn a_pace_drives_a_layout_transition_until_it_settles() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn without_motion_an_animated_widget_settles_in_one_frame() -> TestResult {
-    let _entered = Runtime::new().enter();
     let checked = signal(false);
     let (mut ui, scale) = component_test().size(120.0, 60.0).build_with(move || {
         let scale = MotionScale::None.provide();
@@ -93,9 +91,8 @@ fn without_motion_an_animated_widget_settles_in_one_frame() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_space_sets_padding_and_gaps_wherever_a_length_does() -> TestResult {
-    let _entered = Runtime::new().enter();
     let ui = builder().build(|| {
         view! {
             <div flex col p=Space::X4 gap=Space::X2>
@@ -111,9 +108,8 @@ fn a_space_sets_padding_and_gaps_wherever_a_length_does() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn every_control_is_a_whole_number_of_units_tall_and_starts_on_the_grid() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(480.0, 1200.0).build(catalogue);
     ui.run(0.5);
     let off_grid: Vec<String> = ui
@@ -135,9 +131,8 @@ fn every_control_is_a_whole_number_of_units_tall_and_starts_on_the_grid() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn on_touch_every_control_stays_on_the_grid_and_offers_a_44_px_target() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test()
         .size(480.0, 1600.0)
         .input(InputKind::Touch)

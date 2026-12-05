@@ -1,12 +1,10 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{Styled, div};
-use rouge_reactive::Runtime;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::*;
 
-#[test]
+#[rouge_core::test]
 fn interface_size_zooms_the_window_through_shortcuts_and_preview_transactions() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, size) = component_test().build_with(|| {
         let size = InterfaceSize::install(18.0);
         (

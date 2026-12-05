@@ -6,9 +6,8 @@ use rouge::core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge::prelude::*;
 use std::fmt::{Error as FormatError, Write};
 
-#[test]
+#[rouge::test]
 fn file_navigation_and_mode_switching_use_live_list_geometry() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = review(&patch()?);
     assert!(ui.bounds_of("diff-sticky-file-0").is_some());
     ui.click_on("diff-file-1")?;
@@ -38,9 +37,8 @@ fn file_navigation_and_mode_switching_use_live_list_geometry() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn sticky_header_is_pushed_by_the_next_file_and_collapse_keeps_navigation_live() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = review(&patch()?);
     ui.hover_on("diff-scroll")?;
     ui.scroll(Point::new(0.0, -1352.0));
@@ -74,9 +72,8 @@ fn sticky_header_is_pushed_by_the_next_file_and_collapse_keeps_navigation_live()
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn group_hover_reveals_comment_control_and_editor_submits_a_local_comment() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = review(&patch()?);
     let clipboard = MemoryClipboard::new();
     ui.set_clipboard(clipboard.clone());
@@ -114,9 +111,8 @@ fn group_hover_reveals_comment_control_and_editor_submits_a_local_comment() -> T
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn sample_rich_text_renders_and_empty_patch_has_no_list() -> TestResult {
-    let _rt = Runtime::new().enter();
     let mut ui = review(SAMPLE);
     let image = ui.render()?;
     assert_eq!((image.width, image.height), (1280, 600));
@@ -129,9 +125,8 @@ fn sample_rich_text_renders_and_empty_patch_has_no_list() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn rich_text_byte_hits_and_inherited_typography_share_one_line_under_zoom() -> TestResult {
-    let _rt = Runtime::new().enter();
     let source = patch()?;
     let (mut ui, zoom) = TestUiBuilder::default()
         .size(1280.0, 600.0)
@@ -154,9 +149,8 @@ fn rich_text_byte_hits_and_inherited_typography_share_one_line_under_zoom() -> T
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn domain_files_render_in_source_order_with_positional_split_pairing() -> TestResult {
-    let _rt = Runtime::new().enter();
     let patch = Patch::parse(concat!(
         "diff --git a/before.rs b/z.rs\n",
         "rename from before.rs\n",
@@ -241,10 +235,9 @@ fn compatibility_parser_preserves_plain_paths_truncated_hunks_and_domain_numberi
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn canonical_syntax_text_preserves_tabs_unicode_and_trailing_whitespace_in_both_modes() -> TestResult
 {
-    let _rt = Runtime::new().enter();
     let line = "    let café = 'é';   ";
     let mut ui = review("--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n \tlet café = 'é';   ");
     let mut width = None;

@@ -174,16 +174,15 @@ Desktop apps replace themselves in place; copies that cannot, such as Flatpak an
 
 ### Test a view
 
-`component_test()` makes a `TestUi` with the bundled fonts. It does not open a window.
+`component_test()` makes a `TestUi` with the bundled fonts. It does not open a window. `#[rouge::test]` runs the test inside a reactive runtime.
 
 ```rust
 use rouge::core::testing::TestResult;
 use rouge::prelude::*;
 use rouge::widgets::testing::component_test;
 
-#[test]
+#[rouge::test]
 fn the_button_adds_one() -> TestResult {
-    let _runtime = Runtime::new().enter();
     let count = signal(0);
     let mut ui = component_test().build(move || {
         button("+ 1")

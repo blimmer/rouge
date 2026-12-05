@@ -17,9 +17,8 @@ fn each_glass_lets_through_more_of_the_page_than_the_one_before() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_lens_bends_the_page_at_its_edge_and_clear_glass_keeps_its_middle_sharp() -> TestResult {
-    let _entered = Runtime::new().enter();
     let striped = |material: Material| {
         let mut ui = builder().build(move || {
             view! {

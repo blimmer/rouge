@@ -1,14 +1,13 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{Div, Styled, View, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::{GRID_COLUMNS, GRID_GUTTER, GRID_MARGIN};
 use rouge_widgets::{column_grid, grid_cell, grid_overlay, reading_cell, reading_span};
 
-#[test]
+#[rouge_core::test]
 fn cells_span_columns_and_their_content_starts_on_a_column_edge() -> TestResult {
-    let _entered = Runtime::new().enter();
     let ui = page(WIDTH, || {
         view! {
             <column_grid w=WIDTH>
@@ -32,9 +31,8 @@ fn cells_span_columns_and_their_content_starts_on_a_column_edge() -> TestResult 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn every_cell_takes_the_full_width_in_a_compact_window() -> TestResult {
-    let _entered = Runtime::new().enter();
     let ui = page(360.0, || {
         view! {
             <column_grid w=360.0>
@@ -49,9 +47,8 @@ fn every_cell_takes_the_full_width_in_a_compact_window() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_cell_starts_on_the_column_it_names_and_follows_a_changing_span() -> TestResult {
-    let _entered = Runtime::new().enter();
     let span = signal(8u16);
     let mut ui = page(WIDTH, move || {
         view! {
@@ -76,9 +73,8 @@ fn a_cell_starts_on_the_column_it_names_and_follows_a_changing_span() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_cell_that_names_its_column_still_takes_the_full_width_in_a_compact_window() -> TestResult {
-    let _entered = Runtime::new().enter();
     let ui = page(360.0, || {
         view! {
             <column_grid w=360.0>
@@ -113,9 +109,8 @@ fn a_reading_column_is_the_widest_centred_span_whose_lines_stay_readable() {
     );
 }
 
-#[test]
+#[rouge_core::test]
 fn a_reading_cell_centres_its_span_in_the_grid() -> TestResult {
-    let _entered = Runtime::new().enter();
     let span = signal(8u16);
     let mut ui = page(WIDTH, move || {
         view! {
@@ -139,9 +134,8 @@ fn a_reading_cell_centres_its_span_in_the_grid() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_overlay_draws_one_stripe_per_column_and_lets_clicks_through() -> TestResult {
-    let _entered = Runtime::new().enter();
     let visible = signal(false);
     let clicks = signal(0);
     let mut ui = page(WIDTH, move || {

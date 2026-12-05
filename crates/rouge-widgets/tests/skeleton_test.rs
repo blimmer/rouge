@@ -1,14 +1,12 @@
 use rouge_core::testing::{TestResult, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, Styled, UiPalette, div};
-use rouge_reactive::Runtime;
 use rouge_widgets::skeleton;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::MotionScale;
 
-#[test]
+#[rouge_core::test]
 fn a_skeleton_is_a_placeholder_block_sized_by_its_caller_and_still_without_motion() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test()
         .size(200.0, 80.0)
         .clear(Color::WHITE)
@@ -47,9 +45,8 @@ fn a_skeleton_is_a_placeholder_block_sized_by_its_caller_and_still_without_motio
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_skeleton_shimmers_while_motion_is_on() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test()
         .size(300.0, 60.0)
         .clear(Color::WHITE)

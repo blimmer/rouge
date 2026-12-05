@@ -3,12 +3,10 @@ use rouge_core::testing::{TestResult, counter};
 use rouge_core::{
     Point, PointerButton, Rect, ResizeEdge, Styled, WindowCommand, div, window_handle,
 };
-use rouge_reactive::Runtime;
 use rouge_widgets::window_chrome;
 
-#[test]
+#[rouge_core::test]
 fn chrome_reserves_content_space_and_routes_controls_to_the_window() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = builder().build(|| window_chrome(window_handle().title(), div().size_full()));
     let content = ui.bounds_of("window-content").ok_or("content")?;
     assert_eq!(content.origin.y, 36.0);
@@ -57,9 +55,8 @@ fn chrome_reserves_content_space_and_routes_controls_to_the_window() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn with_nothing_focused_actions_reach_the_view_inside_the_chrome() {
-    let _entered = Runtime::new().enter();
     let (closed, close) = counter();
     let mut ui = builder().build(move || {
         let root = div().size_full().on_action(move |_: &Close| close());

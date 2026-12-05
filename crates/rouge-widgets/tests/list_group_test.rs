@@ -1,14 +1,13 @@
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{InputKind, Styled, div, text};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::UNIT;
 use rouge_widgets::{IconName, icon_tile, list_group, list_row, muted_text, toggle};
 
-#[test]
+#[rouge_core::test]
 fn a_group_is_a_titled_card_of_touch_rows_that_stays_on_the_grid() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (alerts, opened) = (signal(true), signal(0));
     let mut ui = component_test()
         .size(390.0, 400.0)
@@ -80,9 +79,8 @@ fn a_group_is_a_titled_card_of_touch_rows_that_stays_on_the_grid() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn outside_a_group_a_row_gains_the_same_slots_without_changing_its_height() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(300.0, 200.0).build(|| {
         view! {
             <div flex col size_full>

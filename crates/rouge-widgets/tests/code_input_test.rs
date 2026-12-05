@@ -1,13 +1,12 @@
 use rouge_core::testing::{TestResult, TestUi, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, Styled, UiPalette, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::code_input;
 use rouge_widgets::testing::component_test;
 
-#[test]
+#[rouge_core::test]
 fn a_code_fills_its_cells_from_one_editable_and_reports_completion() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (code, done) = (signal(String::new()), signal(None::<String>));
     let mut ui = component_test()
         .size(320.0, 100.0)

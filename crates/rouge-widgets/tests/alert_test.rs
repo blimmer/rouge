@@ -1,13 +1,12 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
 use rouge_core::{InputKind, Point, Styled, div};
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{alert, row_action};
 
-#[test]
+#[rouge_core::test]
 fn an_alert_is_a_small_centred_panel_on_a_handheld_that_only_its_buttons_answer() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, open, deleted) = confirm(InputKind::Touch);
     assert_eq!(ui.bounds_of("confirm"), None);
     open.set(true);
@@ -35,9 +34,8 @@ fn an_alert_is_a_small_centred_panel_on_a_handheld_that_only_its_buttons_answer(
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn escape_cancels_and_the_page_beneath_hears_nothing_while_an_alert_is_up() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, open, deleted) = confirm(InputKind::Pointer);
     open.set(true);
     ui.run(1.0);
@@ -51,9 +49,8 @@ fn escape_cancels_and_the_page_beneath_hears_nothing_while_an_alert_is_up() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn three_answers_stack_with_cancel_last() -> TestResult {
-    let _entered = Runtime::new().enter();
     let open = signal(true);
     let mut ui = component_test().size(390.0, 700.0).build(move || {
         view! {

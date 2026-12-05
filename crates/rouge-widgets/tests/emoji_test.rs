@@ -2,13 +2,12 @@ use rouge_core::access::{Action, Role as AccessRole};
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::emoji_picker;
 use rouge_widgets::testing::component_test;
 
-#[test]
+#[rouge_core::test]
 fn the_picker_leads_with_frequent_emoji_in_an_eight_column_grid_and_picks_on_click() -> TestResult {
-    let _entered = Runtime::new().enter();
     let picked = signal(Vec::<String>::new());
     let mut ui = component_test().size(400.0, 500.0).build(move || {
         view! {
@@ -61,9 +60,8 @@ fn the_picker_leads_with_frequent_emoji_in_an_eight_column_grid_and_picks_on_cli
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn searching_filters_by_name_and_enter_picks_the_highlighted_emoji() -> TestResult {
-    let _entered = Runtime::new().enter();
     let picked = signal(Vec::<String>::new());
     let mut ui = component_test().size(400.0, 500.0).build(move || {
         view! {
@@ -100,9 +98,8 @@ fn searching_filters_by_name_and_enter_picks_the_highlighted_emoji() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn arrow_keys_walk_the_grid_by_cell_and_by_row() -> TestResult {
-    let _entered = Runtime::new().enter();
     let picked = signal(Vec::<String>::new());
     let mut ui = component_test().size(400.0, 500.0).build(move || {
         view! {
@@ -119,9 +116,8 @@ fn arrow_keys_walk_the_grid_by_cell_and_by_row() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn switching_category_builds_only_the_rows_in_view() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(400.0, 500.0).build(move || {
         view! { <emoji_picker on_pick={|_: String| ()} test_id="emoji"/> }
     });

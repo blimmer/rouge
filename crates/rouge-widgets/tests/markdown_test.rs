@@ -11,10 +11,9 @@ use rouge_widgets::{MarkdownRows, markdown};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn mentions_are_tinted_pills_the_readers_own_in_the_warning_colour_and_clicks_name_them()
 -> TestResult {
-    let _entered = Runtime::new().enter();
     let (links, link) = recorder();
     let document =
         MarkdownDocument::parse("[@You](mention:me) and [@Sana Haddad](mention:sana) ok");
@@ -45,9 +44,8 @@ fn mentions_are_tinted_pills_the_readers_own_in_the_warning_colour_and_clicks_na
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn clicking_explicit_and_bare_links_opens_them() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, actions) = rendered("See [the docs](https://docs.rs) or https://example.com/a.");
     ui.click_text("the docs")?;
     ui.click_text("example.com")?;
@@ -60,9 +58,8 @@ fn clicking_explicit_and_bare_links_opens_them() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn links_show_a_pointer_only_while_hovered() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, _) = rendered("See https://example.com today");
     let link = ui.text_bounds("example.com").ok_or("link text")?.center();
     let plain = ui.text_bounds("today").ok_or("plain text")?.center();
@@ -73,9 +70,8 @@ fn links_show_a_pointer_only_while_hovered() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_copy_button_copies_a_code_block() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, _) = rendered("```rust\nfn main() {}\n```\n");
     let clipboard = MemoryClipboard::new();
     ui.set_clipboard(clipboard.clone());
@@ -84,9 +80,8 @@ fn the_copy_button_copies_a_code_block() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn compact_code_blocks_are_highlighted_without_the_copy_header() -> TestResult {
-    let _entered = Runtime::new().enter();
     let document = MarkdownDocument::parse("Docs\n\n```rust\nfn main() {}\n```\n");
     let ui = component_test()
         .size(600.0, 200.0)
@@ -96,9 +91,8 @@ fn compact_code_blocks_are_highlighted_without_the_copy_header() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn appending_a_block_to_a_stream_builds_only_that_block() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut streamed = Streamed::new("# Title\n\nFirst paragraph.\n\n");
     let appended = streamed.push("Second paragraph.\n\n");
     assert!(streamed.ui.text_bounds("Second paragraph.").is_some());
@@ -108,9 +102,8 @@ fn appending_a_block_to_a_stream_builds_only_that_block() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn streaming_into_a_code_block_rebuilds_a_fixed_number_of_rows() -> TestResult {
-    let _entered = Runtime::new().enter();
     let rebuilt = |lines: usize| {
         let mut streamed = Streamed::new(&format!("```rust\n{}", "let a = 1;\n".repeat(lines)));
         streamed.push("let b = 2;\n").elements_removed
@@ -129,9 +122,8 @@ fn streaming_into_a_code_block_rebuilds_a_fixed_number_of_rows() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn replacing_a_stream_rebuilds_every_row() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut streamed = Streamed::new("Old text.\n\n");
     let replaced = streamed.change(|stream| stream.replace("New text.\n\n"));
     assert!(streamed.ui.text_bounds("Old text.").is_none());
@@ -140,9 +132,8 @@ fn replacing_a_stream_rebuilds_every_row() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn copying_selected_markdown_matches_its_plain_text() -> TestResult {
-    let _entered = Runtime::new().enter();
     let source = "# Title\n\nSome *styled* text.\n\n- one\n- two\n\n  > nested quote\n\n```rust\nfn a() {}\n\nfn b() {}\n```\n\n| Name | Age |\n| --- | --- |\n| Ann | 3 |\n\n> quoted\n";
     let document = MarkdownDocument::parse(source);
     let plain = MarkdownRows::new(document.blocks()).plain_text();
@@ -164,9 +155,8 @@ fn copying_selected_markdown_matches_its_plain_text() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dragging_to_a_markdown_link_selects_without_opening_it() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (links, on_link) = recorder();
     let mut ui = component_test().size(600.0, 200.0).build(move || {
         div().size_full().selectable().child(

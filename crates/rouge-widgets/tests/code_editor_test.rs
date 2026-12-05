@@ -8,16 +8,15 @@ use rouge_core::{
     Align, Apply, Color, ImeEvent, Point, PointerButton, Rect, Styled, UiPalette,
     VirtualListHandle, div, virtual_list_handle,
 };
-use rouge_reactive::{Runtime, Signal, signal};
+use rouge_reactive::{Signal, signal};
 use rouge_syntax::{DocumentHighlights, FontStyle, SyntaxStyle, SyntaxTheme, analyze};
 use rouge_theme::Rgba;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{CodeEditor, code_editor};
 use std::sync::Arc;
 
-#[test]
+#[rouge_core::test]
 fn a_hundred_thousand_lines_mount_only_the_rows_around_the_viewport() -> TestResult {
-    let _rt = Runtime::new().enter();
     let source = Source::lines(100_000)?;
     let (ui, _) = source.build();
     let mounted = rows(&ui, "code-line-");
@@ -34,9 +33,8 @@ fn a_hundred_thousand_lines_mount_only_the_rows_around_the_viewport() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_caret_row_takes_ime_and_typing_while_scrolled_away_and_typing_scrolls_back() -> TestResult {
-    let _rt = Runtime::new().enter();
     let source = Source::lines(10_000)?;
     let (mut ui, editor) = source.build();
     ui.click_on("code-line-2")?;
@@ -75,9 +73,8 @@ fn the_caret_row_takes_ime_and_typing_while_scrolled_away_and_typing_scrolls_bac
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_wheel_scrolls_away_from_the_caret_while_the_ime_sends_empty_preedits() -> TestResult {
-    let _rt = Runtime::new().enter();
     let source = Source::lines(1_000)?;
     let (mut ui, _) = source.build();
     ui.click_on("code-line-10")?;
@@ -94,9 +91,8 @@ fn the_wheel_scrolls_away_from_the_caret_while_the_ime_sends_empty_preedits() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn dragging_a_selection_below_the_editor_keeps_scrolling_and_extending_it() -> TestResult {
-    let _rt = Runtime::new().enter();
     let source = Source::lines(1_000)?;
     let (mut ui, editor) = source.build();
     let from = ui.center_of("code-line-2")?;
@@ -116,9 +112,8 @@ fn dragging_a_selection_below_the_editor_keeps_scrolling_and_extending_it() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tab_inserts_spaces_at_the_selection() -> TestResult {
-    let _rt = Runtime::new().enter();
     let source = Source::lines(10)?.tab_size(2);
     let (mut ui, editor) = source.build();
     ui.click_on("code-line-4")?;
@@ -132,9 +127,8 @@ fn tab_inserts_spaces_at_the_selection() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tab_indents_every_caret_as_one_undo_step() -> TestResult {
-    let _rt = Runtime::new().enter();
     let source = Source::text("one\ntwo\nthree")?.tab_size(2);
     let (mut ui, editor) = source.build();
     ui.click_on("code-line-0")?;
@@ -153,9 +147,8 @@ fn tab_indents_every_caret_as_one_undo_step() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_gutter_numbers_lines_and_stays_put_while_the_code_scrolls_sideways() -> TestResult {
-    let _rt = Runtime::new().enter();
     let source = Source::text(&format!("short\n{}\nend", "x".repeat(400)))?;
     let (mut ui, _) = source.build();
     assert_eq!(ui.text_of("code-gutter-0").as_deref(), Some("1"));
@@ -173,9 +166,8 @@ fn the_gutter_numbers_lines_and_stays_put_while_the_code_scrolls_sideways() -> T
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn remote_members_rebind_rows_without_remounting_and_paint_their_cursor() -> TestResult {
-    let _rt = Runtime::new().enter();
     let document = Document::source(ReplicaId::new(1), &numbered(1_000));
     let room = Room::builder(document)
         .member("Ada", 0x00_00_ff)
@@ -225,9 +217,8 @@ fn remote_members_rebind_rows_without_remounting_and_paint_their_cursor() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn highlights_color_each_line_and_follow_a_new_analysis() -> TestResult {
-    let _rt = Runtime::new().enter();
     let text = "fn main() {}\nlet x = 1;";
     let highlights = signal(analyze("rust", text).highlights);
     let (mut ui, _) = Source::text(text)?.highlights(highlights).build();

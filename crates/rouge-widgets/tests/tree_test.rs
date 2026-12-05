@@ -1,12 +1,11 @@
 use rouge_core::testing::TestResult;
 use rouge_core::{Styled, div, view};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::*;
 
-#[test]
+#[rouge_core::test]
 fn nested_tree_keeps_full_hit_width_and_separates_toggle_from_selection() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, counts) = component_test().build_with(|| {
         let counts = signal((0, 0));
         let root = view! {
@@ -27,9 +26,8 @@ fn nested_tree_keeps_full_hit_width_and_separates_toggle_from_selection() -> Tes
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn trailing_controls_activate_without_selecting_the_row() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, (clicks, checked)) = component_test().build_with(|| {
         let (clicks, checked) = (signal(0), signal(false));
         let root = view! {

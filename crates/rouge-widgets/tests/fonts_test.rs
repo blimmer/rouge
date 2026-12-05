@@ -5,7 +5,6 @@ use rouge_core::testing::{TestResult, TestUiBuilder};
 use rouge_core::text::SpanStyle;
 use rouge_core::text::{TextLayout, TextStyle, TextSystem};
 use rouge_core::{div, text};
-use rouge_reactive::Runtime;
 use rouge_theme::UiPalette;
 #[cfg(feature = "emoji-font")]
 use rouge_widgets::CODE_FONT;
@@ -26,9 +25,8 @@ fn bundled_fonts_make_inter_the_default_family() {
 }
 
 #[cfg(feature = "emoji-font")]
-#[test]
+#[rouge_core::test]
 fn emoji_draw_in_colour_without_system_fonts() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui =
         component_test().build(|| div().child(text("🎉").text_size(32.0).test_id("party")));
     assert!(colourful(&ui.render_of("party")?.pixels));
@@ -36,9 +34,8 @@ fn emoji_draw_in_colour_without_system_fonts() -> TestResult {
 }
 
 #[cfg(feature = "emoji-font")]
-#[test]
+#[rouge_core::test]
 fn emoji_draw_inside_a_span_with_its_own_family() -> TestResult {
-    let _entered = Runtime::new().enter();
     let code = SpanStyle {
         family: Some(CODE_FONT.into()),
         ..SpanStyle::default()
@@ -54,9 +51,8 @@ fn emoji_draw_inside_a_span_with_its_own_family() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn without_an_emoji_font_emoji_draw_no_colour() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = TestUiBuilder::default()
         .system_fonts(false)
         .fonts(bundled_fonts())

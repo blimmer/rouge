@@ -3,15 +3,14 @@ use rouge_core::access::{Action, Role};
 use rouge_core::testing::{TestResult, TestUi, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, InputKind, Size, Styled, UiPalette, div};
-use rouge_reactive::{Runtime, Signal, on_cleanup, signal};
+use rouge_reactive::{Signal, on_cleanup, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{IconName, tabs};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[test]
+#[rouge_core::test]
 fn tab_headers_are_tabs_that_report_and_change_the_selection() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, selected) = three_tabs();
     ui.run(0.5);
     assert_eq!(ui.access_node(Role::Tab, "Tracks")?.selected, Some(true));
@@ -22,9 +21,8 @@ fn tab_headers_are_tabs_that_report_and_change_the_selection() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tabs_mount_only_the_selected_panel_and_switch_by_click_and_arrows() -> TestResult {
-    let _entered = Runtime::new().enter();
     let selected = signal(0usize);
     let log = Rc::new(RefCell::new(Vec::new()));
     let (first, second) = (log.clone(), log.clone());
@@ -61,9 +59,8 @@ fn tabs_mount_only_the_selected_panel_and_switch_by_click_and_arrows() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn one_underline_slides_to_the_selected_tab_and_then_idles() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, selected) = three_tabs();
     ui.run(0.5);
     let created = ui.stats().elements_created;
@@ -92,9 +89,8 @@ fn one_underline_slides_to_the_selected_tab_and_then_idles() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tab_reaches_a_header_and_draws_the_accent_focus_border() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, _) = three_tabs();
     ui.run(0.5);
     ui.press("tab");
@@ -110,9 +106,8 @@ fn tab_reaches_a_header_and_draws_the_accent_focus_border() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tabs_inside_a_page_keep_their_strip_on_a_handheld_test() -> TestResult {
-    let _entered = Runtime::new().enter();
     let selected = signal(0usize);
     let mut ui = handheld_test().build(move || {
         view! {
@@ -126,9 +121,8 @@ fn tabs_inside_a_page_keep_their_strip_on_a_handheld_test() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn tabs_present_a_floating_bar_on_a_handheld_and_a_strip_otherwise() -> TestResult {
-    let _entered = Runtime::new().enter();
     let selected = signal(0usize);
     let mut ui = handheld_test().build(move || {
         view! {
@@ -180,9 +174,8 @@ fn tabs_present_a_floating_bar_on_a_handheld_and_a_strip_otherwise() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_tab_counts_in_a_badge_that_caps_and_hides_at_zero_or_shows_a_bare_dot() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (selected, unread, fresh) = (signal(0usize), signal(3usize), signal(true));
     let mut ui = handheld_test().build(move || {
         view! {
@@ -215,9 +208,8 @@ fn a_tab_counts_in_a_badge_that_caps_and_hides_at_zero_or_shows_a_bare_dot() -> 
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_bar_carries_an_accessory_above_its_tabs_and_hides_under_the_keyboard() -> TestResult {
-    let _entered = Runtime::new().enter();
     let selected = signal(0usize);
     let mut ui = handheld_test().build(move || {
         view! {

@@ -1,13 +1,12 @@
 use rouge_core::testing::{TestResult, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, Styled, Theme, UiPalette, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{NoticeTone, badge, count_badge, unread_dot};
 
-#[test]
+#[rouge_core::test]
 fn a_badge_tints_its_tone_and_follows_the_theme_without_remounting() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, theme) = component_test()
         .size(200.0, 60.0)
         .clear(Color::WHITE)
@@ -45,9 +44,8 @@ fn a_badge_tints_its_tone_and_follows_the_theme_without_remounting() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_unread_dot_is_a_small_accent_disc() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(60.0, 40.0).build(|| {
         view! { <div p=10.0 flex><div test_id="dot"><unread_dot/></div></div> }
     });
@@ -62,9 +60,8 @@ fn an_unread_dot_is_a_small_accent_disc() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_count_badge_grows_with_its_count_caps_at_99_and_hides_at_zero() -> TestResult {
-    let _entered = Runtime::new().enter();
     let count = signal(3usize);
     let mut ui = component_test().size(120.0, 40.0).build(move || {
         view! {

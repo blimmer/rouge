@@ -1,13 +1,12 @@
 use rouge_core::testing::{TestResult, counter};
 use rouge_core::view;
 use rouge_core::{ImageData, ImageSource, Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{IconName, file_card, file_chip, lightbox, thumbnail};
 
-#[test]
+#[rouge_core::test]
 fn a_file_chip_names_its_file_on_one_line_and_can_be_removed() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (removed, remove) = counter();
     let mut ui = component_test().size(300.0, 60.0).build(move || {
         view! {
@@ -25,9 +24,8 @@ fn a_file_chip_names_its_file_on_one_line_and_can_be_removed() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_file_card_shows_its_kind_and_size_and_offers_a_download() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (downloads, download) = counter();
     let mut ui = component_test().size(320.0, 80.0).build(move || {
         view! {
@@ -46,9 +44,8 @@ fn a_file_card_shows_its_kind_and_size_and_offers_a_download() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_thumbnail_counts_what_it_hides_and_opens_a_lightbox_that_escape_closes() -> TestResult {
-    let _entered = Runtime::new().enter();
     let red = ImageSource::Data(ImageData::rgba8(1, 1, vec![255, 0, 0, 255])?);
     let shown = signal(None::<ImageSource>);
     let mut ui = component_test().size(480.0, 320.0).build(move || {

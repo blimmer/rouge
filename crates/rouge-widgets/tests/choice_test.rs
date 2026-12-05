@@ -3,12 +3,11 @@ use rouge_core::access::{Action, Role, Toggled};
 use rouge_core::testing::{TestResult, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, PointerButton, Styled, UiPalette, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::{radio, toggle};
 
-#[test]
+#[rouge_core::test]
 fn a_toggle_is_a_switch_and_radios_report_the_chosen_one() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (on, picked) = (signal(false), signal(1));
     let mut ui = builder().build(move || {
         div()
@@ -39,9 +38,8 @@ fn a_toggle_is_a_switch_and_radios_report_the_chosen_one() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn toggle_flips_its_signal_by_pointer_and_keyboard() -> TestResult {
-    let _entered = Runtime::new().enter();
     let on = signal(false);
     let mut ui = builder().build(move || div().p(10.0).child(toggle(on)));
     let palette = UiPalette::light().map(Color::from);
@@ -64,9 +62,8 @@ fn toggle_flips_its_signal_by_pointer_and_keyboard() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn the_toggle_thumb_stretches_while_pressed_and_flips_on_release() -> TestResult {
-    let _entered = Runtime::new().enter();
     let on = signal(false);
     let mut ui = builder().build(move || {
         view! {
@@ -89,9 +86,8 @@ fn the_toggle_thumb_stretches_while_pressed_and_flips_on_release() -> TestResult
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn radios_share_one_signal() {
-    let _entered = Runtime::new().enter();
     let size = signal("m");
     let mut ui = builder().build(move || {
         div()
@@ -112,9 +108,8 @@ fn radios_share_one_signal() {
     assert_eq!(size.get(), "l");
 }
 
-#[test]
+#[rouge_core::test]
 fn a_radio_dot_grows_in_without_remounting_and_then_idles() -> TestResult {
-    let _entered = Runtime::new().enter();
     let size = signal("m");
     let mut ui = builder().build(move || {
         view! {

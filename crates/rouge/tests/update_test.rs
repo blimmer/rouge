@@ -7,9 +7,8 @@ use rouge::update::UpdateError;
 use rouge_update::testing::{FeedServer, Release};
 use rouge_update::{SecretKey, current_target};
 
-#[test]
+#[rouge::test]
 fn an_app_without_a_feed_cannot_check_for_updates() {
-    let _entered = Runtime::new().enter();
     let (_ui, updater) = app(Updates::new("feedless", "1.0.0"));
     assert!(matches!(
         updater.status().get_untracked(),
@@ -17,9 +16,8 @@ fn an_app_without_a_feed_cannot_check_for_updates() {
     ));
 }
 
-#[test]
+#[rouge::test]
 fn checks_for_updates_when_the_app_starts() -> TestResult {
-    let _entered = Runtime::new().enter();
     let key = SecretKey::generate()?;
     let server = Release::new("1.1.0".parse()?).notes("Faster").serve(&key)?;
     let (mut ui, updater) = app(updates(&server, &key));
@@ -37,9 +35,8 @@ fn checks_for_updates_when_the_app_starts() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn reports_the_outcome_of_a_manual_check() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (key, stranger) = (SecretKey::generate()?, SecretKey::generate()?);
     for (signer, up_to_date) in [(&key, true), (&stranger, false)] {
         let server = Release::new("1.0.0".parse()?).serve(signer)?;
@@ -56,9 +53,8 @@ fn reports_the_outcome_of_a_manual_check() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn will_not_install_or_relaunch_without_a_download_for_its_target() -> TestResult {
-    let _entered = Runtime::new().enter();
     let key = SecretKey::generate()?;
     let server = Release::new("2.0.0".parse()?)
         .download("other-target", "app.tar.gz", b"new app")
@@ -83,9 +79,8 @@ fn will_not_install_or_relaunch_without_a_download_for_its_target() -> TestResul
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn fails_an_install_whose_download_does_not_match_the_manifest() -> TestResult {
-    let _entered = Runtime::new().enter();
     let key = SecretKey::generate()?;
     let server = Release::new("2.0.0".parse()?)
         .advertised(&current_target(), "app.tar.gz", 3, &"0".repeat(64))

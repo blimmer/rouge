@@ -2,12 +2,11 @@ use crate::common::handheld_test;
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{Edges, Point, Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::{IconName, fab, row_action, tabs};
 
-#[test]
+#[rouge_core::test]
 fn the_button_sits_in_the_bottom_trailing_corner_above_the_safe_area() -> TestResult {
-    let _entered = Runtime::new().enter();
     let composed = signal(0);
     let mut ui = handheld_test().build(move || {
         view! {
@@ -34,9 +33,8 @@ fn the_button_sits_in_the_bottom_trailing_corner_above_the_safe_area() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn inside_a_tab_bar_the_button_clears_the_bar() -> TestResult {
-    let _entered = Runtime::new().enter();
     let tab = signal(0usize);
     let mut ui = handheld_test().build(move || {
         let inbox = || {
@@ -65,9 +63,8 @@ fn inside_a_tab_bar_the_button_clears_the_bar() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn with_actions_a_press_opens_a_speed_dial_over_a_scrim() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (picked, pressed) = (signal(""), signal(0));
     let mut ui = handheld_test().build(move || {
         view! {

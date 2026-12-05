@@ -1,7 +1,7 @@
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{InputKind, Styled, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{Date, date_picker};
 
@@ -20,9 +20,8 @@ fn a_date_is_always_a_real_day() {
     assert!(Date::new(2026, 11, 20) < Date::new(2026, 12, 1));
 }
 
-#[test]
+#[rouge_core::test]
 fn three_wheels_show_the_date_follow_it_and_never_leave_an_impossible_day() -> TestResult {
-    let _entered = Runtime::new().enter();
     let due = signal(Date::new(2026, 1, 31));
     let mut ui = component_test()
         .size(390.0, 260.0)

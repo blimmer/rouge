@@ -2,13 +2,12 @@ use crate::common::handheld_test;
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{Styled, div, show};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{ButtonVariant, IconName, action_bar, button, row_action, tabs};
 
-#[test]
+#[rouge_core::test]
 fn with_a_pointer_the_bar_is_a_strip_of_buttons_at_the_trailing_edge() -> TestResult {
-    let _entered = Runtime::new().enter();
     let archived = signal(0);
     let mut ui = component_test().size(600.0, 200.0).build(move || {
         view! {
@@ -39,9 +38,8 @@ fn with_a_pointer_the_bar_is_a_strip_of_buttons_at_the_trailing_edge() -> TestRe
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn on_a_handheld_icon_actions_float_in_the_tab_bars_slot_and_take_its_place() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (tab, selecting, deleted) = (signal(0usize), signal(false), signal(0));
     let mut ui = handheld_test().build(move || {
         let inbox = move || {
@@ -89,9 +87,8 @@ fn on_a_handheld_icon_actions_float_in_the_tab_bars_slot_and_take_its_place() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn on_a_handheld_buttons_share_a_footer_that_rides_above_the_keyboard() -> TestResult {
-    let _entered = Runtime::new().enter();
     let published = signal(false);
     let mut ui = handheld_test().build(move || {
         view! {
@@ -125,9 +122,8 @@ fn on_a_handheld_buttons_share_a_footer_that_rides_above_the_keyboard() -> TestR
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn two_bars_on_one_handheld_window_settle_instead_of_chasing_each_other() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = handheld_test().build(|| {
         let bar = |id: &'static str| {
             view! {

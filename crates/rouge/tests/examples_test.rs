@@ -23,9 +23,8 @@ use std::error::Error;
 use std::rc::Rc;
 use web_thread_view::web_thread;
 
-#[test]
+#[rouge::test]
 fn the_counter_example_counts() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(560.0, 360.0, counter);
     ui.click_on("increment")?;
     ui.click_on("increment")?;
@@ -33,9 +32,8 @@ fn the_counter_example_counts() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_glass_example_lifts_its_card() -> TestResult {
-    let _entered = Runtime::new().enter();
     let lifted = signal(false);
     let mut ui = example(600.0, 380.0, move || glass(lifted));
     ui.click_at(300.0, 190.0);
@@ -45,9 +43,8 @@ fn the_glass_example_lifts_its_card() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_effects_example_toggles_its_effects() -> TestResult {
-    let _entered = Runtime::new().enter();
     let active = signal(false);
     let mut ui = example(860.0, 300.0, move || effects_demo(active));
     let toggle = ui.text_bounds("Toggle effects").ok_or("toggle")?.center();
@@ -58,27 +55,24 @@ fn the_effects_example_toggles_its_effects() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_motion_example_runs_and_settles() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(760.0, 480.0, motion_demo);
     ui.run(1.0);
     ui.render()?;
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_diff_example_renders_the_sample_patch() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(1280.0, 800.0, || diff_view(Patch::parse(SAMPLE)));
     assert!(ui.bounds_of("diff-file-0").is_some());
     ui.render()?;
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_settings_example_switches_tabs_and_checks_for_updates() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(560.0, 520.0, settings);
     let about = ui.text_bounds("About").ok_or("about tab")?.center();
     ui.click_at(about.x, about.y);
@@ -88,9 +82,8 @@ fn the_settings_example_switches_tabs_and_checks_for_updates() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_todomvc_example_adds_completes_filters_and_clears() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(640.0, 760.0, todo::todo_app);
     add(&mut ui, "Buy milk");
     add(&mut ui, "  Walk the dog  ");
@@ -122,9 +115,8 @@ fn the_todomvc_example_adds_completes_filters_and_clears() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_todomvc_rings_follow_the_list_and_not_the_filter() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(640.0, 760.0, todo::todo_app);
     let bare = lower_field(&mut ui)?;
     add(&mut ui, "First proof");
@@ -167,9 +159,8 @@ fn the_todomvc_rings_follow_the_list_and_not_the_filter() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn a_todomvc_change_sends_one_wave_that_leaves_no_trace() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(640.0, 760.0, todo::todo_app);
     assert!(
         ui.bounds_of("wave").is_none(),
@@ -186,9 +177,8 @@ fn a_todomvc_change_sends_one_wave_that_leaves_no_trace() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn reduced_motion_and_saved_todos_land_on_the_final_rings() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(640.0, 760.0, || {
         MotionScale::None.provide();
         todo::todo_app()
@@ -218,9 +208,8 @@ fn reduced_motion_and_saved_todos_land_on_the_final_rings() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_todomvc_filter_follows_the_route() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(640.0, 760.0, todo::todo_app);
     add(&mut ui, "Read");
     add(&mut ui, "Write");
@@ -239,9 +228,8 @@ fn the_todomvc_filter_follows_the_route() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_todomvc_example_edits_with_commit_cancel_and_delete_on_empty() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(640.0, 760.0, todo::todo_app);
     add(&mut ui, "Buy milk");
     add(&mut ui, "Walk the dog");
@@ -270,9 +258,8 @@ fn the_todomvc_example_edits_with_commit_cancel_and_delete_on_empty() -> TestRes
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_todomvc_example_restores_saved_todos() -> TestResult {
-    let _entered = Runtime::new().enter();
     let storage = MemoryStorage::default();
     storage.insert(
         "todos",
@@ -292,9 +279,8 @@ fn the_todomvc_example_restores_saved_todos() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_todomvc_footer_stacks_inside_a_phone_width_card() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(402.0, 874.0, todo::todo_app);
     add(&mut ui, "Buy milk");
     ui.click_on("todo-0-toggle")?;
@@ -318,9 +304,8 @@ fn the_todomvc_footer_stacks_inside_a_phone_width_card() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn the_todomvc_footer_is_one_row_on_a_wide_card() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = example(640.0, 760.0, todo::todo_app);
     add(&mut ui, "Buy milk");
     ui.click_on("todo-0-toggle")?;
@@ -333,9 +318,8 @@ fn the_todomvc_footer_is_one_row_on_a_wide_card() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge::test]
 fn toggling_one_todo_costs_the_same_in_a_long_list() -> TestResult {
-    let _entered = Runtime::new().enter();
     let short = toggle_work(50)?;
     assert!(short[0] > 0, "the toggle ran its effects");
     assert_eq!(short, toggle_work(500)?);
@@ -377,9 +361,8 @@ fn toggle_work(count: u64) -> Result<[u64; 4], Box<dyn Error>> {
     ])
 }
 
-#[test]
+#[rouge::test]
 fn the_web_view_example_exchanges_messages_with_its_artifact() -> TestResult {
-    let _entered = Runtime::new().enter();
     let engine = FakeEngine::new();
     let mut ui = example(880.0, 760.0, || {
         provide_web_engine(engine.clone());

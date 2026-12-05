@@ -1,15 +1,14 @@
 use rouge_core::testing::TestResult;
 use rouge_core::view;
 use rouge_core::{InputKind, Point, Styled, TouchPhase, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::number_field;
 use rouge_widgets::testing::component_test;
 use std::thread::sleep;
 use std::time::Duration;
 
-#[test]
+#[rouge_core::test]
 fn a_number_is_typed_stepped_with_arrows_and_scrubbed_by_its_label() -> TestResult {
-    let _entered = Runtime::new().enter();
     let gain = signal(2.0f64);
     let mut ui = component_test().size(300.0, 80.0).build(move || {
         view! {
@@ -54,9 +53,8 @@ fn a_number_is_typed_stepped_with_arrows_and_scrubbed_by_its_label() -> TestResu
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn on_touch_a_number_is_stepped_by_buttons_that_repeat_while_held() -> TestResult {
-    let _entered = Runtime::new().enter();
     let guests = signal(2.0f64);
     let mut ui = component_test()
         .size(320.0, 80.0)

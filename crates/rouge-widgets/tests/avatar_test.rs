@@ -2,14 +2,13 @@ use rouge_core::access::Role as AccessRole;
 use rouge_core::testing::{TestResult, TestUi, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, ImageData, Role, Styled, Theme, UiPalette, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{AvatarSize, Presence, avatar, avatar_group, identity_color};
 use std::error::Error;
 
-#[test]
+#[rouge_core::test]
 fn an_avatar_shows_initials_or_an_image() -> TestResult {
-    let _entered = Runtime::new().enter();
     let red = ImageData::rgba8(1, 1, vec![255, 0, 0, 255])?;
     let mut ui = component_test().size(200.0, 80.0).build(|| {
         view! {
@@ -38,9 +37,8 @@ fn an_avatar_shows_initials_or_an_image() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn a_group_overlaps_its_avatars_and_counts_the_overflow() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(300.0, 80.0).build(|| {
         let people = [
             "Ines Okafor",
@@ -84,9 +82,8 @@ fn a_group_overlaps_its_avatars_and_counts_the_overflow() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_identity_tints_the_avatar_the_same_for_a_person_and_follows_the_theme() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (mut ui, (theme, priya)) = component_test().size(200.0, 60.0).build_with(|| {
         let root = view! {
             <div p=10.0 flex gap=8.0>
@@ -121,9 +118,8 @@ fn an_identity_tints_the_avatar_the_same_for_a_person_and_follows_the_theme() ->
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn presence_sits_on_the_edge_of_the_circle_in_a_gap_cut_from_the_avatar() -> TestResult {
-    let _entered = Runtime::new().enter();
     let presence = signal(Presence::Active);
     let mut ui = component_test().size(120.0, 80.0).build(move || {
         view! {
@@ -190,9 +186,8 @@ fn every_avatar_size_sits_on_the_grid() {
     assert_eq!(AvatarSize::default(), AvatarSize::Medium);
 }
 
-#[test]
+#[rouge_core::test]
 fn a_small_avatar_shows_one_initial() -> TestResult {
-    let _entered = Runtime::new().enter();
     let mut ui = component_test().size(100.0, 40.0).build(|| {
         view! {
             <div p=10.0 flex>

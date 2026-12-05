@@ -2,13 +2,12 @@ use rouge_core::access::{Action, ActionData, Role};
 use rouge_core::testing::{TestResult, assert_near};
 use rouge_core::view;
 use rouge_core::{Color, Styled, UiPalette, div};
-use rouge_reactive::{Runtime, signal};
+use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{field, text_input};
 
-#[test]
+#[rouge_core::test]
 fn a_field_names_the_control_inside_it() -> TestResult {
-    let _entered = Runtime::new().enter();
     let (name, link) = (signal(String::from("Late night")), signal(String::new()));
     let mut ui = component_test().size(300.0, 200.0).build(move || {
         view! {
@@ -27,9 +26,8 @@ fn a_field_names_the_control_inside_it() -> TestResult {
     Ok(())
 }
 
-#[test]
+#[rouge_core::test]
 fn an_error_replaces_the_hint_and_turns_the_control_border_destructive() -> TestResult {
-    let _entered = Runtime::new().enter();
     let error = signal(None::<String>);
     let mut ui = component_test()
         .size(300.0, 120.0)
