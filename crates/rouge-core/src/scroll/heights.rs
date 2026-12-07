@@ -6,11 +6,18 @@ use std::ops::Range;
 const PAGE: usize = 64;
 const EDGE_SLACK: f32 = 0.5;
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Insets {
+    pub(super) top: f32,
+    pub(super) bottom: f32,
+}
+
 pub(super) struct Heights {
     count: usize,
     base: f32,
     pages: Vec<Option<Box<Page>>>,
     sums: Vec<f64>,
+    insets: Insets,
 }
 
 struct Page([f32; PAGE]);
@@ -24,12 +31,13 @@ impl Page {
 }
 
 impl Heights {
-    pub(super) fn new(count: usize, base: f32) -> Self {
+    pub(super) fn new(count: usize, base: f32, insets: Insets) -> Self {
         Self {
             count,
             base,
             pages: Vec::new(),
             sums: Vec::new(),
+            insets,
         }
     }
 
@@ -74,10 +82,15 @@ impl Heights {
                 top += page.excess(index % PAGE, self.base);
             }
         }
-        top as f32
+        self.insets.top + top as f32
+    }
+
+    pub(super) fn end(&self) -> f32 {
+        self.top(self.count) + self.insets.bottom
     }
 
     pub(super) fn starting_before(&self, y: f32, inclusive: bool) -> usize {
+        let y = y - self.insets.top;
         if y < 0.0 || (!inclusive && y == 0.0) {
             return 0;
         }

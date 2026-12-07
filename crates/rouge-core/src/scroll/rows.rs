@@ -1,5 +1,5 @@
 use super::ScrollHandle;
-use super::heights::Heights;
+use super::heights::{Heights, Insets};
 use super::source::{RowHeight, VirtualSource};
 use crate::prop::Prop;
 use rouge_reactive::{Memo, Signal, batch, effect, memo, signal, untrack};
@@ -13,13 +13,15 @@ use std::rc::Rc;
 pub(super) struct Rows {
     heights: Rc<RefCell<Heights>>,
     pub(super) version: Signal<u64>,
+    insets: Insets,
 }
 
 impl Rows {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(insets: Insets) -> Self {
         Self {
-            heights: Rc::new(RefCell::new(Heights::new(0, 0.0))),
+            heights: Rc::new(RefCell::new(Heights::new(0, 0.0, insets))),
             version: signal(0),
+            insets,
         }
     }
 
@@ -49,7 +51,7 @@ impl Rows {
         }
         let offset = if heights.count() == 0 {
             0.0
-        } else if was_empty || y < 0.0 {
+        } else if was_empty || y < heights.top(0) {
             y
         } else {
             let index = anchor.unwrap_or(index).min(heights.count() - 1);
@@ -248,7 +250,7 @@ impl<T: VirtualSource> Source<T> {
         } else {
             most_common(&estimates)
         };
-        let mut next = Heights::new(count, base);
+        let mut next = Heights::new(count, base, self.rows.insets);
         for (index, height) in estimates.into_iter().enumerate() {
             next.set(index, height);
         }

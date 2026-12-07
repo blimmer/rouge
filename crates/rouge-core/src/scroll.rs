@@ -24,7 +24,7 @@ use std::rc::Rc;
 mod heights;
 mod rows;
 mod source;
-use heights::Heights;
+use heights::{Heights, Insets};
 use rows::{Rows, Source, follow_rows};
 pub use source::{
     Keyed, KeyedBy, Revised, RowHeight, VirtualFn, VirtualItems, VirtualSource, virtual_items,
@@ -340,6 +340,7 @@ pub struct VirtualList<T, U> {
     row_text: Option<Rc<dyn Fn(usize) -> String>>,
     underlay: Option<AnyView>,
     pinned: Option<Box<dyn Fn() -> Vec<usize>>>,
+    insets: Insets,
 }
 
 #[component]
@@ -362,6 +363,7 @@ pub fn virtual_list<T: View, U: VirtualSource, V>(
         row_text: None,
         underlay: None,
         pinned: None,
+        insets: Insets::default(),
     }
 }
 
@@ -405,6 +407,11 @@ impl<T, U> VirtualList<T, U> {
         self.pinned = Some(Box::new(rows));
         self
     }
+
+    pub fn content_insets(mut self, top: f32, bottom: f32) -> Self {
+        self.insets = Insets { top, bottom };
+        self
+    }
 }
 
 impl<T: View, U: VirtualSource> Scrollable for VirtualList<T, U> {
@@ -435,7 +442,7 @@ impl<T: View, U: VirtualSource> View for VirtualList<T, U> {
             .map(|handle| handle.scroll)
             .or(self.scroll)
             .unwrap_or_else(scroll_handle);
-        let rows = Rows::new();
+        let rows = Rows::new(self.insets);
         let range = {
             let (rows, kept) = (rows.clone(), Cell::new((0, 0)));
             scroll.fenced_memo(move |offset| {
@@ -543,7 +550,7 @@ impl<T: View, U: VirtualSource> View for VirtualList<T, U> {
         }
         let content = div()
             .relative()
-            .h(move || rows.with(|heights| heights.top(heights.count())))
+            .h(move || rows.with(Heights::end))
             .child(self.underlay)
             .child(window);
         let identity = shared.clone();
@@ -656,8 +663,14 @@ fn attach<T: VirtualSource>(
             if rows.count() == 0 {
                 return None;
             }
-            let index = index.min(rows.count() - 1);
-            let (top, bottom) = (rows.top(index), rows.top(index + 1));
+            let last = rows.count() - 1;
+            let index = index.min(last);
+            let top = if index == 0 { 0.0 } else { rows.top(index) };
+            let bottom = if index == last {
+                rows.end()
+            } else {
+                rows.top(index + 1)
+            };
             let visible_top = current.y + top_inset.clamp(0.0, (viewport.height - 1.0).max(0.0));
             let y = match align {
                 Align::Top => top,
@@ -670,7 +683,7 @@ fn attach<T: VirtualSource>(
                 Align::Visible if bottom > current.y + viewport.height => bottom - viewport.height,
                 Align::Visible => current.y,
             };
-            let max = (rows.top(rows.count()) - viewport.height).max(0.0);
+            let max = (rows.end() - viewport.height).max(0.0);
             let to_end = matches!(align, Align::Bottom) && index + 1 == rows.count();
             let y = y.clamp(0.0, max);
             Some((index, if to_end { y.max(current.y) } else { y }))

@@ -74,6 +74,7 @@ pub struct Transcript<T: 'static, U: 'static> {
     reveal: Option<Signal<Option<T>>>,
     on_read: Callback,
     empty: Option<Rc<dyn Fn() -> AnyView>>,
+    content_insets: (f32, f32),
     style: StyleDelta,
 }
 
@@ -92,6 +93,7 @@ pub fn transcript<T: Eq + Hash + Clone + 'static, U: 'static, V: View>(
         reveal: None,
         on_read: Callback::default(),
         empty: None,
+        content_insets: (0.0, 0.0),
         style: StyleDelta::default(),
     }
 }
@@ -131,6 +133,11 @@ impl<T, U> Transcript<T, U> {
         self.empty = Some(Rc::new(move || empty().into_any()));
         self
     }
+
+    pub fn content_insets(mut self, top: f32, bottom: f32) -> Self {
+        self.content_insets = (top, bottom);
+        self
+    }
 }
 
 impl<T, U> DelegateStyle for Transcript<T, U> {
@@ -148,9 +155,11 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Transcript<T, U> {
         let keys = messages.order();
         let count = memo(move || keys.with(|keys| keys.len()));
         let row_id = id.clone();
+        let (inset_top, inset_bottom) = self.content_insets;
         let list = view! {
             <virtual_list rows=messages row_height=ROW_HEIGHT let:index handle=handle
-                 measure_rows follow_end=following flex_1 min_h=0.0>
+                 measure_rows follow_end=following content_insets=(inset_top, inset_bottom)
+                 flex_1 min_h=0.0>
                 {
                     let row = untrack(|| messages.with_item(index, |message| read(message)));
                     div().children(row).when_some(row_id.row("message"), Div::test_id)

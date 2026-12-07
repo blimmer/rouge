@@ -636,6 +636,88 @@ fn list_reveal_leaves_space_for_an_overlay_at_the_top() -> TestResult {
 }
 
 #[rouge_core::test]
+fn content_insets_pad_the_rows_inside_the_scrolled_content() -> TestResult {
+    let handle = virtual_list_handle();
+    let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {
+        virtual_list(
+            || 100,
+            20.0,
+            |index| div().test_id(format!("row-{index}")).h(20.0),
+        )
+        .content_insets(16.0, 24.0)
+        .pinned(|| vec![3])
+        .follow_end(signal(true))
+        .handle(handle)
+        .size_full()
+    });
+    ui.advance(0.0);
+    assert_eq!(handle.scroll_handle().extent().content.height, 2040.0);
+    assert_eq!(ui.rect_of("row-99")?.max().y, 76.0);
+    handle.scroll_to_row(20, Align::Top);
+    ui.advance(0.0);
+    assert_eq!(handle.top_row().get(), 20);
+    assert_eq!(handle.row_top(20), 416.0);
+    assert_eq!(handle.row_bounds(20).ok_or("row is mounted")?.origin.y, 0.0);
+    assert_eq!(ui.rect_of("row-3")?.origin.y, -340.0);
+    handle.scroll_to_row(0, Align::Top);
+    ui.advance(0.0);
+    assert_eq!(ui.rect_of("row-0")?.origin.y, 16.0);
+    Ok(())
+}
+
+#[rouge_core::test]
+fn content_insets_keep_the_partial_anchor_when_rows_change_height() -> TestResult {
+    let expanded = signal(Vec::<usize>::new());
+    let handle = virtual_list_handle();
+    let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {
+        virtual_list(
+            || 100,
+            20.0,
+            move |index| {
+                div().h(move || {
+                    if expanded.with(|expanded| expanded.contains(&index)) {
+                        50.0
+                    } else {
+                        20.0
+                    }
+                })
+            },
+        )
+        .measure_rows()
+        .content_insets(16.0, 24.0)
+        .handle(handle)
+        .size_full()
+    });
+    ui.update();
+    assert_eq!(handle.scroll_handle().offset().y, 0.0);
+    handle.scroll_to(Point::new(0.0, 421.0));
+    ui.update();
+    assert_eq!(
+        handle.row_bounds(20).ok_or("anchor is mounted")?.origin.y,
+        -5.0
+    );
+    expanded.set(vec![19]);
+    ui.update();
+    assert_eq!(handle.row_top(20), 446.0);
+    assert_eq!(
+        handle.row_bounds(20).ok_or("anchor is mounted")?.origin.y,
+        -5.0
+    );
+    expanded.set(vec![19, 20]);
+    ui.update();
+    assert_eq!(
+        handle.row_bounds(20).ok_or("anchor is mounted")?.origin.y,
+        -5.0
+    );
+    assert_eq!(
+        handle.row_bounds(21).ok_or("next row is mounted")?.origin.y,
+        45.0
+    );
+    assert!(!ui.update(), "the anchor settles");
+    Ok(())
+}
+
+#[rouge_core::test]
 fn top_row_reports_the_first_fully_visible_row_once_after_wheel_scrolling() {
     let mut list = List::fixed(|| 100, 20.0, |_| div());
     let top = list.handle.top_row();

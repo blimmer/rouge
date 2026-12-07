@@ -235,6 +235,23 @@ fn revealing_a_key_scrolls_its_row_into_the_middle_and_reading_follows_the_end()
     Ok(())
 }
 
+#[rouge_core::test]
+fn content_insets_keep_the_last_message_above_the_bottom_inset() -> TestResult {
+    let thread = keyed_list(|(id, _): &(usize, Message)| *id);
+    thread.extend((0..50).map(|id| (id, Message::user(format!("message {id}")))));
+    let mut ui = component_test().size(400.0, 200.0).build(move || {
+        view! {
+            <div size_full flex col>
+                <transcript messages=thread message={|(_, message)| message.clone()}
+                    content_insets=(16.0, 24.0) test_id="thread" flex_1/>
+            </div>
+        }
+    });
+    ui.run(0.3);
+    assert_eq!(ui.rect_of("thread-message-49")?.max().y, 176.0);
+    Ok(())
+}
+
 fn long_feed(earlier: Earlier) -> (TestUi, Signal<bool>) {
     let thread = keyed_list(|(id, _): &(usize, String)| *id);
     thread.extend((0..500).map(|id| (id, format!("message {id}"))));
