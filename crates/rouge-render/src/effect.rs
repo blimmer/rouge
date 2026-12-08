@@ -5,7 +5,6 @@ const SHADOW_REACH: f32 = 28.0;
 const HEADER: usize = 4;
 /// From the upper left, so the top and left edges catch the light.
 const DIAGONAL_RIM_ANGLE: f32 = -0.643_501_1;
-pub(crate) const PASSTHROUGH_WGSL: &str = include_str!("shaders/passthrough.wgsl");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Inputs(u8);
@@ -146,13 +145,11 @@ pub struct Warmup {
 impl Warmup {
     pub fn builtin() -> Self {
         Warmup::default()
-            .effect::<Passthrough>()
             .effect::<Glass>()
             .effect::<BackdropBlur>()
             .effect::<ColorMatrix>()
             .effect::<Mask>()
             .effect::<BlendMode>()
-            .effect::<SurfaceSample>()
     }
 
     pub fn effect<T: ShaderEffect>(mut self) -> Self {
@@ -182,26 +179,6 @@ impl EffectDraw {
     }
 }
 
-pub(crate) struct Passthrough;
-
-impl ShaderEffect for Passthrough {
-    const WGSL: &'static str = PASSTHROUGH_WGSL;
-    const INPUTS: Inputs = Inputs::CONTENT;
-}
-
-pub(crate) struct SurfaceSample {
-    pub opaque: bool,
-}
-
-impl ShaderEffect for SurfaceSample {
-    const WGSL: &'static str = include_str!("shaders/surface.wgsl");
-    const INPUTS: Inputs = Inputs::CONTENT;
-
-    fn uniforms(&self, uniforms: &mut [f32; EffectInstance::UNIFORMS]) {
-        uniforms[0] = f32::from(u8::from(self.opaque));
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blur {
     pub radius: f32,
@@ -214,7 +191,7 @@ impl Blur {
 }
 
 impl ShaderEffect for Blur {
-    const WGSL: &'static str = PASSTHROUGH_WGSL;
+    const WGSL: &'static str = "";
     const INPUTS: Inputs = Inputs::CONTENT;
 
     fn content_blur(&self) -> f32 {

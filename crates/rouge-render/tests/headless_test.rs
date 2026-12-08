@@ -1,14 +1,14 @@
-use crate::common::{CLEAR, Canvas, RED, TestResult, quads};
+use crate::common::{BLACK, BLUE, CLEAR, Canvas, Draw, GREEN, RED, TestResult, quads};
 use image::load_from_memory;
 use rouge_render::headless::{Image, assert_near};
-use rouge_render::{Color, LayerDraw, Quad, Rect};
+use rouge_render::{Color, Quad, Rect};
 
 #[test]
 fn frames_read_back_at_device_size_and_round_trip_through_png() -> TestResult {
     let list = quads([Quad::new(Rect::new(0.0, 0.0, 3.0, 2.0), Color::RED)]);
     let mut canvas = Canvas::new(5, 2.0, Color::TRANSPARENT)?;
     let key = canvas.add(list);
-    canvas.frame(&[LayerDraw::new(key)]);
+    canvas.frame(&[Draw::new(key)]);
     let img = canvas.image()?;
     assert_eq!((img.width, img.height, img.pixels.len()), (5, 5, 100));
     assert_near(img.pixel(4, 3), RED, "inside the quad at 2x");
@@ -38,14 +38,10 @@ fn an_image_crops_to_a_region_and_clamps_to_its_edges() {
 
 #[test]
 fn a_diff_counts_changed_pixels_and_boxes_each_separate_region() {
-    let before = flat(64, 32, [0, 0, 0, 255]);
+    let before = flat(64, 32, BLACK);
     let mut after = before.clone();
-    paint(&mut after, Rect::new(2.0, 2.0, 4.0, 3.0), [255, 0, 0, 255]);
-    paint(
-        &mut after,
-        Rect::new(40.0, 20.0, 10.0, 10.0),
-        [0, 255, 0, 255],
-    );
+    paint(&mut after, Rect::new(2.0, 2.0, 4.0, 3.0), RED);
+    paint(&mut after, Rect::new(40.0, 20.0, 10.0, 10.0), GREEN);
     let diff = before.diff(&after, 2);
     assert_eq!(diff.changed, 12 + 100);
     assert_eq!(
@@ -76,7 +72,7 @@ fn a_diff_ignores_changes_within_the_tolerance_and_flags_a_new_size() {
 fn a_digest_follows_the_pixels_and_the_size() {
     let image = checker(4, 4);
     assert_eq!(image.digest(), image.clone().digest());
-    assert_ne!(image.digest(), flat(4, 4, [0, 0, 0, 255]).digest());
+    assert_ne!(image.digest(), flat(4, 4, BLACK).digest());
     assert_ne!(
         flat(2, 8, [1, 2, 3, 4]).digest(),
         flat(8, 2, [1, 2, 3, 4]).digest()
@@ -86,7 +82,7 @@ fn a_digest_follows_the_pixels_and_the_size() {
 
 #[test]
 fn a_strip_lays_frames_side_by_side_with_a_gap() {
-    let (red, blue) = (flat(2, 2, [255, 0, 0, 255]), flat(3, 1, [0, 0, 255, 255]));
+    let (red, blue) = (flat(2, 2, RED), flat(3, 1, BLUE));
     let strip = Image::strip(&[red, blue], 1);
     assert_eq!((strip.width, strip.height), (6, 2));
     assert_eq!(strip.pixel(1, 1), [255, 0, 0, 255]);

@@ -1,36 +1,26 @@
 use crate::atlas::AtlasRect;
+use crate::effect::EffectDraw;
 use crate::image::{ImageData, ImageFormat};
-use crate::{Color, Corners, Edges, Point, Rect, Size};
+use crate::surface::SurfaceId;
+use crate::{Affine, Color, Corners, Edges, Point, Rect, Size};
 use bytemuck::{Pod, Zeroable, cast_slice};
 use slotmap::{SlotMap, new_key_type};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use wgpu::{VertexAttribute, vertex_attr_array};
 
-const REMOVED_LOG: usize = 4096;
 static NEXT_LIST: AtomicU64 = AtomicU64::new(1);
 
 new_key_type! {
     pub struct ListKey;
 }
 
+#[derive(Default)]
 pub struct DrawLists {
-    id: u64,
     lists: SlotMap<ListKey, DrawList>,
-    removed: Vec<u64>,
-    forgotten: u64,
-}
-
-impl Default for DrawLists {
-    fn default() -> Self {
-        DrawLists {
-            id: NEXT_LIST.fetch_add(1, Ordering::Relaxed),
-            lists: SlotMap::default(),
-            removed: Vec::new(),
-            forgotten: 0,
-        }
-    }
+    removed: u64,
 }
 
 impl DrawLists {
@@ -51,23 +41,12 @@ impl DrawLists {
     }
 
     pub fn remove(&mut self, key: ListKey) -> Option<DrawList> {
-        let list = self.lists.remove(key)?;
-        if self.removed.len() == REMOVED_LOG {
-            self.forgotten += REMOVED_LOG as u64;
-            self.removed.clear();
-        }
-        self.removed.push(list.id);
-        Some(list)
+        self.removed += 1;
+        self.lists.remove(key)
     }
 
-    pub(crate) fn id(&self) -> u64 {
-        self.id
-    }
-
-    pub(crate) fn removed_since(&self, seen: u64) -> (&[u64], u64) {
-        let known = seen.saturating_sub(self.forgotten) as usize;
-        let removed = self.removed.get(known..).unwrap_or_default();
-        (removed, self.forgotten + self.removed.len() as u64)
+    pub fn removed(&self) -> u64 {
+        self.removed
     }
 }
 
@@ -218,6 +197,7 @@ const IMAGE: u32 = 3;
 const LAYER_FILL: u32 = 4;
 const LAYER_RADII: u32 = 8;
 const ALPHA_MASK: u32 = 16;
+const OPAQUE: u32 = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -243,6 +223,36 @@ impl Instance {
     ];
     pub(crate) const SIZE: u64 = size_of::<Instance>() as u64;
 
+    pub(crate) fn texture(
+        bounds: Rect,
+        clip: Rect,
+        radii: Corners,
+        source: [f32; 4],
+        opaque: bool,
+    ) -> Instance {
+        let flags = if opaque { OPAQUE } else { 0 };
+        Instance::image(bounds, clip, radii, source, Color::WHITE, flags)
+    }
+
+    fn image(
+        bounds: Rect,
+        clip: Rect,
+        radii: Corners,
+        source: [f32; 4],
+        tint: Color,
+        flags: u32,
+    ) -> Instance {
+        Instance {
+            bounds: bounds.to_array(),
+            clip: clip.to_array(),
+            radii: radii.to_array(),
+            params: source,
+            color: unorm(tint),
+            flags: IMAGE | flags,
+            ..Default::default()
+        }
+    }
+
     fn opaque_fill(&self) -> Option<(Rect, [f32; 4])> {
         let plain = self.flags == 0 && self.radii == [0.0; 4] && self.params == [0.0; 4];
         if !plain || self.color[3] != u16::MAX {
@@ -256,6 +266,17 @@ impl Instance {
             .color
             .map(|channel| f32::from(channel) / f32::from(u16::MAX));
         Some((covered, color))
+    }
+
+    fn reach(&self) -> Rect {
+        let [x, y, width, height] = self.bounds;
+        let [clip_x, clip_y, clip_width, clip_height] = self.clip;
+        let reach = match self.flags & IMAGE {
+            SHADOW => Rect::new(x, y, width, height).inflate(self.params[0] * 3.0 + 2.0),
+            SPRITE => Rect::new(x, y, self.params[2], self.params[3]).inflate(1.0),
+            _ => Rect::new(x, y, width, height).inflate(1.0),
+        };
+        reach.intersect(&Rect::new(clip_x, clip_y, clip_width, clip_height))
     }
 }
 
@@ -367,34 +388,36 @@ impl DrawList {
         self.geometry.instances.len()
     }
 
-    pub fn append(&mut self, other: &DrawList, offset: Point) {
-        let Some(extent) = other.extent else {
+    pub fn append(&mut self, other: &DrawList, range: Range<usize>, offset: Point) {
+        if range.is_empty() {
             return;
-        };
+        }
         let everything = Rect::EVERYTHING.to_array();
         let geometry = Arc::make_mut(&mut self.geometry);
         let base = geometry.instances.len() as u32;
-        if offset == Point::ZERO {
-            geometry.instances.extend_from_slice(other.instances());
-        } else {
-            let moved = other.instances().iter().map(|instance| {
-                let mut instance = *instance;
-                instance.bounds[0] += offset.x;
-                instance.bounds[1] += offset.y;
-                if instance.clip != everything {
-                    instance.clip[0] += offset.x;
-                    instance.clip[1] += offset.y;
-                }
-                instance
-            });
-            geometry.instances.extend(moved);
+        for instance in &other.instances()[range.clone()] {
+            let mut instance = *instance;
+            instance.bounds[0] += offset.x;
+            instance.bounds[1] += offset.y;
+            if instance.clip != everything {
+                instance.clip[0] += offset.x;
+                instance.clip[1] += offset.y;
+            }
+            let reach = instance.reach();
+            self.extent = Some(self.extent.map_or(reach, |known| known.union(&reach)));
+            geometry.instances.push(instance);
         }
+        let (start, end) = (range.start as u32, range.end as u32);
         for other in other.batches() {
-            let instances = base + other.instances.start..base + other.instances.end;
-            batch(&mut geometry.batches, other.texture.as_ref(), instances);
+            let (from, to) = (
+                other.instances.start.max(start),
+                other.instances.end.min(end),
+            );
+            if from < to {
+                let instances = base + from - start..base + to - start;
+                batch(&mut geometry.batches, other.texture.as_ref(), instances);
+            }
         }
-        let extent = extent.translate(offset);
-        self.extent = Some(self.extent.map_or(extent, |known| known.union(&extent)));
         self.revision += 1;
     }
 
@@ -409,7 +432,6 @@ impl DrawList {
         };
         self.push(
             None,
-            quad.bounds.inflate(1.0).intersect(&quad.clip),
             Instance {
                 bounds: quad.bounds.to_array(),
                 clip: quad.clip.to_array(),
@@ -426,10 +448,8 @@ impl DrawList {
         if shadow.color.a <= 0.0 {
             return;
         }
-        let reach = shadow.blur_radius.max(0.0) * 1.5 + 2.0;
         self.push(
             None,
-            shadow.bounds.inflate(reach).intersect(&shadow.clip),
             Instance {
                 bounds: shadow.bounds.to_array(),
                 clip: shadow.clip.to_array(),
@@ -464,13 +484,8 @@ impl DrawList {
             }
         };
         let source = source.map(|texel| texel as f32);
-        let reach = Rect {
-            origin,
-            size: Size::new(source[2], source[3]),
-        };
         self.push(
             Some(texture),
-            reach.inflate(1.0).intersect(&clip),
             Instance {
                 bounds: [origin.x, origin.y, 0.0, 0.0],
                 clip: clip.to_array(),
@@ -495,22 +510,12 @@ impl DrawList {
             return;
         }
         let mask = alpha_mask(image.format());
-        self.push(
-            Some(BatchTexture::Image(image)),
-            bounds.inflate(1.0).intersect(&clip),
-            Instance {
-                bounds: bounds.to_array(),
-                clip: clip.to_array(),
-                radii: corner_radii.to_array(),
-                params: source.to_array(),
-                color: unorm(tint),
-                flags: IMAGE | mask,
-                ..Default::default()
-            },
-        );
+        let instance = Instance::image(bounds, clip, corner_radii, source.to_array(), tint, mask);
+        self.push(Some(BatchTexture::Image(image)), instance);
     }
 
-    fn push(&mut self, texture: Option<BatchTexture>, reach: Rect, instance: Instance) {
+    fn push(&mut self, texture: Option<BatchTexture>, instance: Instance) {
+        let reach = instance.reach();
         let geometry = Arc::make_mut(&mut self.geometry);
         let index = geometry.instances.len() as u32;
         batch(&mut geometry.batches, texture.as_ref(), index..index + 1);
@@ -533,5 +538,120 @@ impl DrawList {
             return None;
         }
         self.instances().first()?.opaque_fill()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Node {
+    pub transform: Affine,
+    pub opacity: f32,
+    pub scissor: Option<Rect>,
+    pub offset: Option<(i32, i32)>,
+    pub fill: [f32; 4],
+    pub radii: Corners,
+}
+
+impl Default for Node {
+    fn default() -> Self {
+        Node {
+            transform: Affine::IDENTITY,
+            opacity: 1.0,
+            scissor: None,
+            offset: None,
+            fill: [0.0; 4],
+            radii: Corners::ZERO,
+        }
+    }
+}
+
+impl Node {
+    pub(crate) fn shift(&self) -> Point {
+        let (x, y) = self.offset.unwrap_or_default();
+        Point::new(x as f32, y as f32)
+    }
+
+    pub(crate) fn hash_into<T: Hasher>(&self, hasher: &mut T) {
+        let Affine { a, b, c, d, tx, ty } = self.transform;
+        [a, b, c, d, tx, ty, self.opacity]
+            .map(f32::to_bits)
+            .hash(hasher);
+        self.scissor
+            .map(|rect| rect.to_array().map(f32::to_bits))
+            .hash(hasher);
+        self.offset.hash(hasher);
+        self.fill.map(f32::to_bits).hash(hasher);
+        self.radii.to_array().map(f32::to_bits).hash(hasher);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayerDraw {
+    pub node: u32,
+    pub list: Option<ListKey>,
+    pub backdrop: Option<u32>,
+}
+
+impl LayerDraw {
+    pub fn new(node: u32, list: ListKey) -> Self {
+        LayerDraw {
+            node,
+            list: Some(list),
+            backdrop: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Group {
+    pub node: u32,
+    pub key: u64,
+    pub effect: Option<u32>,
+    pub len: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceDraw {
+    pub node: u32,
+    pub id: SurfaceId,
+    pub bounds: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    Draw(LayerDraw),
+    Group(Group),
+    Surface(SurfaceDraw),
+}
+
+#[derive(Clone, Copy)]
+pub struct Scene<'a> {
+    pub nodes: &'a [Node],
+    pub effects: &'a [EffectDraw],
+    pub commands: &'a [Command],
+    pub lists: &'a DrawLists,
+}
+
+impl<'a> Scene<'a> {
+    pub(crate) fn node(&self, index: u32) -> Option<&'a Node> {
+        self.nodes.get(index as usize)
+    }
+
+    pub(crate) fn effect(&self, index: Option<u32>) -> Option<&'a EffectDraw> {
+        self.effects.get(index? as usize)
+    }
+
+    pub(crate) fn next(&self, index: usize) -> usize {
+        match &self.commands[index] {
+            Command::Group(group) => index + 1 + group.len as usize,
+            Command::Draw(_) | Command::Surface(_) => index + 1,
+        }
+    }
+
+    pub(crate) fn direct(&self, index: usize) -> bool {
+        let Command::Group(group) = &self.commands[index] else {
+            return false;
+        };
+        self.node(group.node)
+            .is_none_or(|node| node.offset.is_none())
     }
 }

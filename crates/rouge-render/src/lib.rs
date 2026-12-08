@@ -23,14 +23,18 @@ pub use effect::{
 pub use geometry::{Affine, Corners, Edges, Point, Rect, Size};
 pub use gpu::{Gpu, GpuError};
 pub use image::{ImageData, ImageError, ImageFormat};
+pub use renderer::blur::blur_reach;
 pub use renderer::{
-    Command, Group, LayerDraw, RenderMemory, RenderStats, Renderer, Scene, SurfaceDraw, Trim,
-    Viewport, device_rect, write_counters,
+    Pipelines, RenderMemory, RenderStats, Renderer, Trim, Viewport, device_rect, write_counters,
 };
-pub use scene::{DrawList, DrawLists, ImageQuad, ListKey, Pixels, Quad, Shadow, Sprite};
+pub use scene::{
+    Command, DrawList, DrawLists, Group, ImageQuad, LayerDraw, ListKey, Node, Pixels, Quad, Scene,
+    Shadow, Sprite, SurfaceDraw,
+};
 pub use surface::{
     AlphaMode, BufferDesc, BufferRef, Frame, Origin, SharedBuffer, Sharing, SurfaceConfig,
     SurfaceCx, SurfaceError, SurfaceEvent, SurfaceId, SurfaceProducer, SurfaceSource, SurfaceStats,
     SurfaceStatus, Surfaces, surface_channel,
 };
 pub use target::{Acquire, Handoff, Presenter, Presenting, Target, TargetFrame};
+pub use wgpu::TextureFormat;

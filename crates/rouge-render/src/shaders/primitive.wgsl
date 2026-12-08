@@ -10,6 +10,7 @@ const IMAGE: u32 = 3u;
 const LAYER_FILL: u32 = 4u;
 const LAYER_RADII: u32 = 8u;
 const ALPHA_MASK: u32 = 16u;
+const OPAQUE: u32 = 32u;
 
 struct Instance {
     @location(0) bounds: vec4<f32>,
@@ -102,7 +103,8 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> VsOu
         out.border_color = instance.params;
     }
     if (kind == SPRITE || kind == IMAGE) {
-        params = vec4<f32>(select(0.0, 1.0, (instance.flags & ALPHA_MASK) != 0u), 0.0, 0.0, 0.0);
+        let mask = select(0.0, 1.0, (instance.flags & ALPHA_MASK) != 0u);
+        params = vec4<f32>(mask, select(0.0, 1.0, (instance.flags & OPAQUE) != 0u), 0.0, 0.0);
     }
     out.radii = radii * scale_factor();
     out.params = params;
@@ -197,9 +199,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     if (in.kind == IMAGE) {
         let source = in.border_color;
+        let end = source.xy + source.zw;
         let half_texel = 0.5 / vec2<f32>(textureDimensions(atlas));
-        let uv = clamp(in.texel, source.xy + half_texel, source.xy + source.zw - half_texel);
-        let color = tinted(textureSampleLevel(atlas, atlas_sampler, uv, 0.0), in);
+        let uv = clamp(in.texel, min(source.xy, end) + half_texel, max(source.xy, end) - half_texel);
+        let texel = textureSampleLevel(atlas, atlas_sampler, uv, 0.0);
+        let color = tinted(select(texel, vec4<f32>(texel.rgb, 1.0), in.params.y > 0.5), in);
         return color * rect_coverage(p, half_size, radius, span) * visible;
     }
     let edge = abs(p) - half_size;

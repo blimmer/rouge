@@ -1,7 +1,7 @@
 use crate::gpu::create_texture;
 use crate::{
-    Atlas, Color, Gpu, GpuError, Rect, RenderMemory, RenderStats, Renderer, Scene, Surfaces, Trim,
-    Viewport,
+    Atlas, Color, Gpu, GpuError, Pipelines, Rect, RenderMemory, RenderStats, Renderer, Scene,
+    Surfaces, Trim, Viewport,
 };
 use half::f16;
 use image::ExtendedColorType::Rgba8;
@@ -11,6 +11,7 @@ use image::{ImageBuffer, ImageEncoder, ImageError, Rgba, RgbaImage};
 use pollster::block_on;
 use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use thiserror::Error;
 use wgpu::{
     BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
@@ -254,21 +255,14 @@ pub struct Headless {
 }
 
 impl Headless {
-    pub fn new(viewport: Viewport) -> Result<Self, GpuError> {
-        Ok(Self::with_gpu(headless_gpu()?, viewport))
+    pub fn with_gpu(gpu: Gpu, viewport: Viewport) -> Self {
+        let pipelines = Rc::new(Pipelines::new(&gpu, TextureFormat::Rgba8Unorm));
+        Self::sharing(gpu, pipelines, viewport)
     }
 
-    pub fn with_gpu(gpu: Gpu, viewport: Viewport) -> Self {
-        let format = TextureFormat::Rgba8Unorm;
-        let texture = create_texture(
-            &gpu.device,
-            "rouge headless target",
-            (viewport.width, viewport.height),
-            format,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        );
-        let view = texture.create_view(&TextureViewDescriptor::default());
-        let mut renderer = Renderer::new(&gpu, format);
+    pub fn sharing(gpu: Gpu, pipelines: Rc<Pipelines>, viewport: Viewport) -> Self {
+        let (texture, view) = target(&gpu, pipelines.format(), viewport);
+        let mut renderer = Renderer::new(&gpu, pipelines);
         while renderer.warm_next() {}
         let surfaces = Surfaces::new(&gpu);
         Headless {
@@ -286,6 +280,10 @@ impl Headless {
         &self.gpu
     }
 
+    pub fn pipelines(&self) -> &Rc<Pipelines> {
+        self.renderer.pipelines()
+    }
+
     pub fn surfaces(&mut self) -> &mut Surfaces {
         &mut self.surfaces
     }
@@ -299,6 +297,13 @@ impl Headless {
         });
         self.surfaces.maintain();
         self.renderer.stats()
+    }
+
+    pub fn resize(&mut self, viewport: Viewport) {
+        if (viewport.width, viewport.height) != (self.viewport.width, self.viewport.height) {
+            (self.texture, self.view) = target(&self.gpu, self.renderer.format(), viewport);
+        }
+        self.viewport = viewport;
     }
 
     pub fn memory(&self) -> RenderMemory {
@@ -317,14 +322,21 @@ impl Headless {
         self.renderer.trim(trim);
     }
 
-    pub fn wait(&self) -> Result<(), GpuError> {
-        self.gpu.device.poll(PollType::wait_indefinitely())?;
-        Ok(())
-    }
-
     pub fn image(&self) -> Result<Image, GpuError> {
         read_texture(&self.gpu, &self.texture)
     }
+}
+
+fn target(gpu: &Gpu, format: TextureFormat, viewport: Viewport) -> (Texture, TextureView) {
+    let texture = create_texture(
+        &gpu.device,
+        "rouge headless target",
+        (viewport.width, viewport.height),
+        format,
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+    );
+    let view = texture.create_view(&TextureViewDescriptor::default());
+    (texture, view)
 }
 
 pub fn read_texture(gpu: &Gpu, texture: &Texture) -> Result<Image, GpuError> {

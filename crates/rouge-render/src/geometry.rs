@@ -116,6 +116,14 @@ impl Rect {
         point.x >= self.origin.x && point.y >= self.origin.y && point.x < max.x && point.y < max.y
     }
 
+    pub fn covers(&self, other: &Rect) -> bool {
+        let (max, other_max) = (self.max(), other.max());
+        self.origin.x <= other.origin.x
+            && self.origin.y <= other.origin.y
+            && max.x >= other_max.x
+            && max.y >= other_max.y
+    }
+
     pub fn intersect(&self, other: &Rect) -> Rect {
         let (a, b) = (self.max(), other.max());
         Rect::from_min_max(
@@ -340,18 +348,13 @@ impl Affine {
     }
 
     pub fn apply_rect(&self, rect: &Rect) -> Rect {
-        let (min, max) = (rect.origin, rect.max());
-        let corners =
-            [min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)].map(|p| self.apply(p));
-        let fold = |f: fn(f32, f32) -> f32, start: f32| {
-            corners.iter().fold(Point::new(start, start), |acc, p| {
-                Point::new(f(acc.x, p.x), f(acc.y, p.y))
-            })
-        };
-        Rect::from_min_max(
-            fold(f32::min, f32::INFINITY),
-            fold(f32::max, f32::NEG_INFINITY),
-        )
+        let x = Point::new(self.a * rect.size.width, self.b * rect.size.width);
+        let y = Point::new(self.c * rect.size.height, self.d * rect.size.height);
+        Rect {
+            origin: self.apply(rect.origin)
+                + Point::new(x.x.min(0.0) + y.x.min(0.0), x.y.min(0.0) + y.y.min(0.0)),
+            size: Size::new(x.x.abs() + y.x.abs(), x.y.abs() + y.y.abs()),
+        }
     }
 
     pub fn inverse(&self) -> Option<Affine> {

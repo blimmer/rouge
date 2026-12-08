@@ -1,6 +1,6 @@
-use crate::common::{RED, WHITE, backdrop, full, over, quads, render_layers, split_scene};
+use crate::common::{Draw, RED, WHITE, backdrop, full, over, quads, render_layers, split_scene};
 use rouge_render::headless::assert_near;
-use rouge_render::{Color, Corners, EffectDraw, Glass, GpuError, LayerDraw, Point, Quad, Rect};
+use rouge_render::{Color, Corners, EffectDraw, Glass, GpuError, Point, Quad, Rect};
 
 #[test]
 fn backdrop_blur_softens_what_is_behind_it_only_inside_its_shape() -> Result<(), GpuError> {
@@ -85,10 +85,10 @@ fn layer_content_draws_sharp_on_top_of_its_backdrop() -> Result<(), GpuError> {
     let glass = backdrop(Rect::new(0.0, 0.0, 100.0, 100.0), 16.0);
     let img = render_layers(100, |canvas| {
         vec![
-            LayerDraw::new(canvas.add(scene)),
-            LayerDraw {
+            Draw::new(canvas.add(scene)),
+            Draw {
                 backdrop: Some(glass),
-                ..LayerDraw::new(canvas.add(content))
+                ..Draw::new(canvas.add(content))
             },
         ]
     })?;
