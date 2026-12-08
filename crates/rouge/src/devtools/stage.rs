@@ -101,7 +101,7 @@ impl LiveStage {
     async fn frame(&mut self, area: Option<Rect>) -> Result<Image, InspectError> {
         let deadline = Instant::now() + FLUSH;
         self.refresh();
-        while !self.driver.borrow().flushed() && Instant::now() < deadline {
+        while !self.driver.borrow().settled() && Instant::now() < deadline {
             self.sleep(POLL).await;
         }
         let (reply, captured) = channel();

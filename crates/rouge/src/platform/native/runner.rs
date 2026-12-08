@@ -4,10 +4,9 @@ use super::{
 };
 use crate::app::{App, AppError, RootFn, WindowOptions};
 use crate::changes::Tracked;
-use crate::compositing::Compositing;
 #[cfg(devtools)]
 use crate::devtools::Devtools;
-use crate::driver::{Driver, Setup, connect};
+use crate::driver::{Compositing, Driver, Setup, connect};
 use crate::platform::{Current, Platform, PrimaryTouch, default_menus, web_engine, window_root};
 use crate::profile::{ProfileSettings, trace};
 use accesskit_winit::{Adapter, WindowEvent as AccessEvent};
@@ -247,10 +246,11 @@ impl Runner {
     }
 
     fn pump(&mut self, in_transaction: bool) -> bool {
-        let events = self.compositor.iter().flat_map(|c| c.events.try_iter());
-        let mut applied = false;
-        for event in events {
-            applied |= deliver(&mut self.windows, &mut self.closing, event, in_transaction);
+        let (windows, closing, mut applied) = (&mut self.windows, &mut self.closing, false);
+        if let Some(compositor) = &self.compositor {
+            compositor.drain(|id, event| {
+                applied |= deliver(windows, closing, (id, event), in_transaction);
+            });
         }
         applied
     }
@@ -267,7 +267,6 @@ impl Runner {
         if state.occluded {
             return state.window.request_redraw();
         }
-        state.driver.borrow().hold();
         state.step();
         let window = state.driver.borrow().window();
         self.settle(window);

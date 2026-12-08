@@ -1,8 +1,6 @@
 mod app;
 #[cfg(not(target_os = "android"))]
 mod changes;
-#[cfg(not(target_arch = "wasm32"))]
-mod compositing;
 #[cfg(devtools)]
 mod devtools;
 mod driver;
@@ -36,20 +34,21 @@ pub mod prelude {
     #[cfg(feature = "updater")]
     pub use crate::updates;
     pub use rouge_core::{
-        Align, AnyView, Appearance, Apply, BackdropBlur, BlendMode, Blur, BoxShadow, Chord,
+        Align, Anchor, AnyView, Appearance, Apply, BackdropBlur, BlendMode, Blur, BoxShadow, Chord,
         ClipboardMedia, Color, ColorMatrix, ContentType, Corners, Cursor, Decay, Decorations, Div,
         DragEvent, DragPhase, Ease, Edges, EditAction, EnterKey, Fill, Fit, FocusEvent,
         FocusHandle, FocusPolicy, Font, Glass, ImageData, ImageSource, ImeEvent, InputHints,
         Inputs, IntoProp, Key, KeyEvent, Keyframes, LayoutTransition, Length, Mask, Menu, MenuItem,
-        Modifiers, Motion, Painter, Palette, Path, Point, PointerButton, PointerEvent, Pose, Rect,
-        ResizeEdge, Rgba, Role, RowKey, Script, ScrollEvent, ScrollState, Scrollable, ShaderEffect,
-        Size, SpanStyle, Spring, StyleDelta, Styled, Surface, SurfaceError, SurfaceSource,
-        SurfaceStatus, Text, TextAlign, TextStyle, Theme, Tween, Typography, UiPalette, Underline,
-        View, VirtualListHandle, VirtualRows, WindowHandle, appearance, auto, canvas, component,
-        div, dynamic, each, editable, editable_document, focus_handle, icon, image, keyboard_inset,
-        motion, overlay, pct, px, rich_text, route, safe_area, scroll, show, surface, switch, text,
-        use_binding, view, virtual_list, virtual_list_handle, virtual_row_index, window_focused,
-        window_handle, window_size, zoom,
+        Modifiers, Motion, Painter, Palette, Path, Placement, Point, PointerButton, PointerEvent,
+        Pose, Rect, RectFence, ResizeEdge, Rgba, Role, Script, ScrollEvent, ScrollExtent,
+        ScrollHandle, Scrollable, ShaderEffect, Size, SpanFence, SpanStyle, Spring, StyleDelta,
+        Styled, Surface, SurfaceError, SurfaceSource, SurfaceStatus, Text, TextAlign, TextStyle,
+        Theme, Tween, Typography, UiPalette, Underline, View, VirtualItems, VirtualListHandle,
+        VirtualSource, WindowHandle, anchor, appearance, auto, canvas, component, div, dynamic,
+        each, editable, editable_document, focus_handle, icon, image, keyboard_inset, motion,
+        overlay, pct, px, rich_text, route, safe_area, scroll, scroll_handle, show, surface,
+        switch, text, use_binding, view, virtual_items, virtual_list, virtual_list_handle,
+        virtual_row_index, window_focused, window_handle, window_size, zoom,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use rouge_reactive::spawn_blocking;
@@ -63,7 +62,7 @@ pub mod prelude {
     pub use rouge_reactive::{set_tokio, spawn_tokio};
     pub use rouge_widgets::{
         ButtonVariant, CheckState, FontRole, Fonts, Hint, Material, MaterialExt, Materials,
-        MenuFocus, ModalSize, Placement, Radii, RovingFocus, Side, UiStyle, button, checkbox,
+        MenuFocus, ModalSize, Radii, RovingFocus, Side, Slotted, UiStyle, button, checkbox,
         context_menu, menu_bar, modal, popover, progress, radio, resizable_panel, scroll_view,
         select, separator, slider, spinner, tabs, text_input, toggle, tooltip, window_chrome,
     };

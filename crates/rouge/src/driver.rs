@@ -9,19 +9,25 @@ use rouge_core::Captured;
 use rouge_core::access::TreeUpdate;
 use rouge_core::text::TextSystem;
 use rouge_core::{
-    AnyView, Appearance, Clipboard, CompositorActor, CompositorEvent, Font, InputKind, Mailbox,
-    Menu, Message, Pacing, Ui, Wake, WindowCommand, WindowConfig, WindowId,
+    AnyView, Appearance, Clipboard, Commit, CompositorActor, CompositorEvent, Credit, Events, Font,
+    InputKind, Mailbox, Menu, Message, Pacing, Ui, Wake, WindowCommand, WindowConfig, WindowId,
+    mailbox,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use rouge_core::{ThreadError, spawn};
 use rouge_reactive::take_stale_reads;
 use rouge_render::{Gpu, Point, Size, Surfaces, Target, Warmup};
 #[cfg(devtools)]
 use std::cell::Cell;
-use std::mem::take;
+#[cfg(not(target_arch = "wasm32"))]
+use std::env::var;
 #[cfg(devtools)]
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 #[cfg(target_os = "android")]
 use std::sync::mpsc::{Receiver, channel};
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread::JoinHandle;
 use std::time::Duration;
 use web_time::Instant;
 use wgpu::{Instance, PresentMode, Surface, SurfaceConfiguration, SurfaceTarget, TextureFormat};
@@ -66,14 +72,14 @@ pub(crate) struct Setup<'a> {
     pub(crate) inspected: bool,
 }
 
-pub(crate) struct Inline {
+struct Inline {
     actor: CompositorActor,
     mailbox: Mailbox,
     epoch: Instant,
 }
 
 impl Inline {
-    pub(crate) fn new(
+    fn new(
         gpu: &Gpu,
         mailbox: Mailbox,
         epoch: Instant,
@@ -87,26 +93,116 @@ impl Inline {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn turn(&mut self) -> Option<Instant> {
-        self.turn_at(Instant::now())
-    }
-
-    pub(crate) fn turn_at(&mut self, at: Instant) -> Option<Instant> {
+    fn turn_at(&mut self, at: Instant) -> Option<Instant> {
         let now = at.saturating_duration_since(self.epoch).as_secs_f64();
         let _ = self.mailbox.turn(&mut self.actor, now);
         self.next_wake()
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn finish_warmup(&mut self) {
+    fn finish_warmup(&mut self) {
         self.actor.finish_warmup();
     }
 
-    pub(crate) fn next_wake(&mut self) -> Option<Instant> {
+    fn next_wake(&mut self) -> Option<Instant> {
         let now = self.epoch.elapsed().as_secs_f64();
         let due = self.actor.next_wake(now)?;
         Some(Instant::now() + Duration::from_secs_f64((due - now).max(0.0)))
+    }
+}
+
+enum CompositorHost {
+    Inline(Box<Inline>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Thread(JoinHandle<Vec<Target>>),
+}
+
+pub(crate) struct Compositing {
+    pub(crate) messages: Sender<Message>,
+    pub(crate) events: Events,
+    pub(crate) epoch: Instant,
+    host: CompositorHost,
+}
+
+impl Compositing {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn inline(gpu: &Gpu, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        let (messages, mailbox, events) = mailbox();
+        let epoch = Instant::now();
+        Compositing {
+            messages,
+            events,
+            epoch,
+            host: CompositorHost::Inline(Box::new(Inline::new(gpu, mailbox, epoch, wake))),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn open(
+        gpu: &Gpu,
+        wake: impl Fn() + Clone + Send + Sync + 'static,
+    ) -> Result<Self, AppError> {
+        let (messages, mailbox, events) = mailbox();
+        let epoch = Instant::now();
+        let host = if var("ROUGE_COMPOSITOR").is_ok_and(|mode| mode == "inline") {
+            CompositorHost::Inline(Box::new(Inline::new(gpu, mailbox, epoch, wake)))
+        } else {
+            CompositorHost::Thread(spawn(gpu.clone(), messages.clone(), mailbox, epoch, wake)?)
+        };
+        Ok(Compositing {
+            messages,
+            events,
+            epoch,
+            host,
+        })
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(crate) fn threaded(&self) -> bool {
+        matches!(self.host, CompositorHost::Thread(_))
+    }
+
+    pub(crate) fn turn_at(&mut self, at: Instant) -> Option<Instant> {
+        match &mut self.host {
+            CompositorHost::Inline(inline) => inline.turn_at(at),
+            #[cfg(not(target_arch = "wasm32"))]
+            CompositorHost::Thread(_) => None,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn turn(&mut self) -> Option<Instant> {
+        self.turn_at(Instant::now())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn next_wake(&mut self) -> Option<Instant> {
+        match &mut self.host {
+            CompositorHost::Inline(inline) => inline.next_wake(),
+            #[cfg(not(target_arch = "wasm32"))]
+            CompositorHost::Thread(_) => None,
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn finish_warmup(&mut self) {
+        let CompositorHost::Inline(inline) = &mut self.host;
+        inline.finish_warmup();
+    }
+
+    pub(crate) fn drain(&self, mut handle: impl FnMut(WindowId, CompositorEvent)) {
+        for (window, event) in self.events.try_iter() {
+            handle(window, event);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn close(self) -> Result<(), AppError> {
+        if let CompositorHost::Thread(thread) = self.host {
+            let _ = self.messages.send(Message::Shutdown);
+            drop(thread.join().map_err(|_| ThreadError::Panicked)?);
+        }
+        Ok(())
     }
 }
 
@@ -115,27 +211,18 @@ pub(crate) struct Driver {
     messages: Sender<Message>,
     config: WindowConfig,
     ui: Ui,
-    token: bool,
+    credit: Credit,
     pixels: (u32, u32),
     scale: f32,
-    unsent: bool,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    shown: (u32, u32),
     max_texture: u32,
     frames: u64,
     exit_after_frames: Option<u64>,
     finished: bool,
     profile: Option<Profile>,
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     swapchain: (Option<PresentMode>, TextureFormat),
     #[cfg(devtools)]
-    inspection: Inspection,
-}
-
-#[cfg(devtools)]
-struct Inspection {
     overlay: Option<Overlay>,
-    uncommitted: bool,
 }
 
 impl Driver {
@@ -222,24 +309,18 @@ impl Driver {
                 pacing,
             },
             ui,
-            token: true,
+            credit: Credit::default(),
             pixels,
             scale,
-            unsent: false,
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            shown: (0, 0),
             max_texture: gpu.device.limits().max_texture_dimension_2d,
             frames: 0,
             exit_after_frames,
             finished: false,
             profile,
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
             swapchain: (present_mode, config.format),
             #[cfg(devtools)]
-            inspection: Inspection {
-                overlay: overlay.take(),
-                uncommitted: false,
-            },
+            overlay: overlay.take(),
         };
         Ok((driver, Target::swapchain(gpu, surface, config)))
     }
@@ -284,7 +365,10 @@ impl Driver {
         if width == 0 || height == 0 {
             return None;
         }
-        self.unsent |= (width, height) != self.pixels || scale != self.scale;
+        if (width, height) != self.pixels || scale != self.scale {
+            self.credit.require();
+            self.send(Message::Resizing(self.window));
+        }
         (self.pixels, self.scale) = ((width, height), scale);
         self.ui.resize(self.pixels, scale);
         Some(self.pixels)
@@ -292,14 +376,10 @@ impl Driver {
 
     pub(crate) fn frame_due(&mut self, now: Instant) -> Option<Instant> {
         self.ui.flush();
-        if !self.token {
+        if !self.credit.available() {
             return None;
         }
-        if self.counts_frames() || self.unsent {
-            return Some(now);
-        }
-        #[cfg(devtools)]
-        if self.inspection.uncommitted {
+        if self.counts_frames() || self.credit.due() {
             return Some(now);
         }
         match self.ui.next_frame() {
@@ -310,19 +390,27 @@ impl Driver {
     }
 
     pub(crate) fn step(&mut self) -> Option<TreeUpdate> {
-        if self.token {
-            self.advance();
+        if self.credit.available() {
+            let commit = self.advance();
+            if self.credit.due()
+                || !commit.is_empty()
+                || self.counts_frames()
+                || self.ui.next_frame() == Wake::Now
+            {
+                let commit = self.credit.send(commit);
+                self.send(Message::Commit(self.window, commit));
+            }
         }
         self.ui.accessibility_update()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn refresh(&mut self) -> Option<TreeUpdate> {
         self.ui.update();
+        self.credit.require();
         self.ui.accessibility_update()
     }
 
-    fn advance(&mut self) {
+    fn advance(&mut self) -> Commit {
         if let Some(profile) = &mut self.profile {
             let ((width, height), scale) = (self.pixels, self.ui.scale());
             let center = Point::new(width as f32 / scale / 2.0, height as f32 / scale / 2.0);
@@ -342,20 +430,7 @@ impl Driver {
                 }
             }
         }
-        let commit = self.ui.commit();
-        #[cfg(devtools)]
-        {
-            self.inspection.uncommitted = false;
-        }
-        let resized = take(&mut self.unsent);
-        if resized
-            || !commit.is_empty()
-            || self.counts_frames()
-            || self.ui.next_frame() == Wake::Now
-        {
-            self.send(Message::Commit(self.window, commit));
-            self.token = false;
-        }
+        self.ui.commit()
     }
 
     fn counts_frames(&self) -> bool {
@@ -364,15 +439,13 @@ impl Driver {
 
     pub(crate) fn handle(&mut self, event: CompositorEvent) {
         let presented = matches!(event, CompositorEvent::Presented(_));
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         if let CompositorEvent::Presented(frame) = &event {
-            self.shown = frame.size;
+            self.credit.acknowledge(frame);
         }
         self.ui.handle(event);
         if !presented {
             return;
         }
-        self.token = true;
         if let Some(profile) = &mut self.profile {
             profile.after_frame(&mut self.ui);
         }
@@ -409,22 +482,94 @@ impl Driver {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+impl Driver {
+    pub(crate) fn turn(
+        &mut self,
+        compositor: &mut Compositing,
+        now: Instant,
+        target: Instant,
+        visible: bool,
+    ) -> (Option<TreeUpdate>, Option<Instant>) {
+        self.pump(compositor);
+        let accessibility = (visible && self.frame_due(now).is_some_and(|due| due <= target))
+            .then(|| self.step())
+            .flatten();
+        let composite = compositor.turn_at(target);
+        self.pump(compositor);
+        let ui = visible.then(|| self.frame_due(Instant::now())).flatten();
+        (accessibility, [composite, ui].into_iter().flatten().min())
+    }
+
+    fn pump(&mut self, compositor: &Compositing) {
+        compositor.drain(|_, event| {
+            if event != CompositorEvent::Closed {
+                self.handle(event);
+            }
+        });
+    }
+}
+
 #[cfg(target_os = "android")]
 impl Driver {
+    pub(crate) fn redraw(&mut self, compositor: &mut Compositing) -> Option<TreeUpdate> {
+        self.pump(compositor);
+        self.credit.require();
+        let commit = self.advance();
+        let commit = self.credit.send(commit);
+        let (reply, drawn) = channel();
+        self.send(Message::Redraw(self.window, commit, self.ui.time(), reply));
+        compositor.turn();
+        let _ = drawn.recv();
+        self.ui.accessibility_update()
+    }
+
     pub(crate) fn detach(&self) -> Receiver<()> {
         let (reply, detached) = channel();
         self.send(Message::Detach(self.window, reply));
         detached
     }
 
-    pub(crate) fn target(&self, gpu: &Gpu, surface: Surface<'static>) -> Result<Target, AppError> {
+    pub(crate) fn reattach(&self, gpu: &Gpu, surface: Surface<'static>) -> Result<(), AppError> {
         let (pixels, (present_mode, format)) = (self.pixels, self.swapchain);
         let config = swapchain(gpu, &surface, pixels, present_mode, Some(format))?;
-        Ok(Target::swapchain(gpu, surface, config))
+        let target = Target::swapchain(gpu, surface, config);
+        self.send(Message::Attach(self.window, target));
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Driver {
+    pub(crate) fn next_wake(
+        &mut self,
+        compositor: &mut Compositing,
+        now: Instant,
+    ) -> Option<Instant> {
+        self.pump(compositor);
+        [compositor.next_wake(), self.frame_due(now)]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
-    pub(crate) fn reattach(&self, target: Target) {
-        self.send(Message::Attach(self.window, target));
+    pub(crate) fn reconnect(
+        &mut self,
+        gpu: &Gpu,
+        surface: Surface<'static>,
+    ) -> Result<(), AppError> {
+        let (pixels, (present_mode, _)) = (self.pixels, self.swapchain);
+        let config = swapchain(gpu, &surface, pixels, present_mode, None)?;
+        self.swapchain = (present_mode, config.format);
+        self.send(Message::Reconnect(gpu.clone()));
+        self.send(Message::Attach(
+            self.window,
+            Target::swapchain(gpu, surface, config),
+        ));
+        self.max_texture = gpu.device.limits().max_texture_dimension_2d;
+        self.ui.repaint_all();
+        self.credit.require();
+        Ok(())
     }
 }
 
@@ -474,18 +619,12 @@ impl Driver {
         self.send(Message::Applied(self.window));
     }
 
-    pub(crate) fn hold(&self) {
-        if self.unsent {
-            self.send(Message::Resizing(self.window));
-        }
-    }
-
     pub(crate) fn settled(&self) -> bool {
-        !self.unsent && self.shown == self.pixels
+        self.credit.settled()
     }
 
     pub(crate) fn superseded(&self, size: (u32, u32)) -> bool {
-        self.unsent || size != self.pixels
+        self.credit.due() || size != self.pixels
     }
 
     pub(crate) fn record_settle(&mut self, waited: Duration, settled: bool) {
@@ -500,11 +639,7 @@ impl Driver {
     pub(crate) fn settle(&mut self) {
         self.ui.flush();
         self.ui.update();
-        self.inspection.uncommitted = true;
-    }
-
-    pub(crate) fn flushed(&self) -> bool {
-        self.token && !self.inspection.uncommitted
+        self.credit.require();
     }
 
     pub(crate) fn capture(&self, reply: Captured) {
@@ -512,6 +647,6 @@ impl Driver {
     }
 
     pub(crate) fn overlay(&self) -> Option<Overlay> {
-        self.inspection.overlay
+        self.overlay
     }
 }
