@@ -2,7 +2,7 @@ use super::content::TextData;
 use super::edit::{CARET_WIDTH, Shown};
 use super::layers::{LayerRef, LayerState, Slot};
 use super::{Element, ElementId, Kind, Tree, theme_at};
-use crate::canvas::{PaintOp, ShapedRun};
+use crate::canvas::{CanvasData, PaintOp, ShapedRun};
 use crate::compositor::{Content, Layers, Nested};
 use crate::image::{Fit, ImageSpec};
 use crate::path::Path;
@@ -11,13 +11,14 @@ use crate::text::{
     GlyphImage, GlyphKey, TextLayout, TextRect, TextSelection, TextStyle, TextSystem, TextWrap,
     boundary,
 };
-use crate::theme::Palette;
+use crate::theme::{Fill as ThemeFill, Palette};
 use rouge_render::{
     Atlas, AtlasError, Color, Corners, DrawList, Edges, ImageData, ImageQuad, Pixels, Point, Quad,
     Rect, Shadow, Size, Sprite,
 };
+use rouge_theme::Role;
 use rustc_hash::FxHashMap;
-use slotmap::SlotMap;
+use slotmap::{SecondaryMap, SlotMap};
 use std::mem::{replace, take};
 use std::ops::Range;
 use tracing::trace_span;
@@ -26,6 +27,7 @@ use zeno::{Cap, Fill, Join, Mask, Stroke, Transform};
 const SPRITE_CACHE_LIMIT: usize = 1 << 16;
 const IMAGE_CACHE_BYTES: u64 = 32 << 20;
 const PATH_BUCKETS: f32 = 4.0;
+const SEGMENT: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PathKey {
@@ -68,11 +70,15 @@ impl PaintCache {
         }
     }
 
-    fn repack(&mut self) {
+    pub(crate) fn restart(&mut self) {
         self.atlas.reset();
         self.sprites.clear();
         self.image_bytes = 0;
         self.overflowed = false;
+    }
+
+    fn repack(&mut self) {
+        self.restart();
         self.repacking = true;
     }
 
@@ -138,58 +144,73 @@ fn push_sprite(
     });
 }
 
-pub(super) const RUN: usize = 32;
-pub(super) const CACHED: usize = 2 * RUN;
+type Nest = (LayerRef, Option<Rect>, usize);
+type Cursor = (usize, usize);
+type Span = (Cursor, Cursor);
 
-#[derive(Default)]
-struct Painted {
-    lists: Vec<DrawList>,
-    layers: Vec<(LayerRef, Option<Rect>, usize)>,
-}
-
-struct Piece {
+struct Row {
+    id: ElementId,
     at: Point,
-    clip: Rect,
-    stamp: u64,
-    painted: Painted,
+    span: Option<Span>,
 }
 
 #[derive(Default)]
-struct Run {
+pub(super) struct Segment {
+    epoch: u64,
     clip: Rect,
-    rows: Vec<(ElementId, u64, Point)>,
-    painted: Painted,
+    rows: Vec<Row>,
+    lists: Vec<DrawList>,
+    nested: Vec<Nest>,
 }
 
-#[derive(Default)]
-pub(super) struct Pieces {
-    stamp: u64,
-    cached: FxHashMap<ElementId, Piece>,
-    runs: FxHashMap<ElementId, Vec<Run>>,
-}
-
-impl Pieces {
-    pub(super) fn forget(&mut self, id: ElementId) {
-        self.cached.remove(&id);
+impl Segment {
+    fn unchanged(
+        &self,
+        elements: &SlotMap<ElementId, Element>,
+        clip: Rect,
+        rows: &[ElementId],
+        origin: Point,
+    ) -> bool {
+        let same = |(row, held): (&ElementId, &Row)| {
+            *row == held.id
+                && elements[*row].bounds.origin - origin == held.at
+                && elements[*row].stamp <= self.epoch
+        };
+        self.clip == clip && self.rows.len() == rows.len() && rows.iter().zip(&self.rows).all(same)
     }
 
-    pub(super) fn release(&mut self, parent: ElementId, children: &[ElementId]) {
-        if self.runs.remove(&parent).is_some() {
-            for child in children {
-                self.cached.remove(child);
-            }
-        }
+    fn find(&self, index: usize, id: ElementId) -> Option<usize> {
+        let aligned = (self.rows.get(index)).is_some_and(|held| held.id == id);
+        let found = aligned.then_some(index);
+        found.or_else(|| self.rows.iter().position(|held| held.id == id))
     }
 
-    pub(super) fn clear(&mut self) {
-        self.cached.clear();
-        self.runs.clear();
+    fn reuse(
+        &self,
+        elements: &SlotMap<ElementId, Element>,
+        (index, at): (usize, Point),
+        clip: Rect,
+        scale: f32,
+    ) -> Option<(Span, Point)> {
+        let held = &self.rows[index];
+        let delta = at - held.at;
+        let whole = |distance: f32| (distance * scale).fract() == 0.0;
+        let clipped = if self.clip == Rect::EVERYTHING {
+            self.clip
+        } else {
+            self.clip.translate(delta)
+        };
+        let fresh = elements[held.id].stamp <= self.epoch;
+        let reusable = fresh && clipped == clip && whole(delta.x) && whole(delta.y);
+        let span = held.span.filter(|_| reusable);
+        span.map(|span| (span, delta))
     }
 }
 
 struct PaintCx<'a> {
     cache: &'a mut PaintCache,
-    pieces: &'a mut Pieces,
+    epoch: u64,
+    segments: &'a mut SecondaryMap<ElementId, Vec<Segment>>,
     text_system: &'a mut TextSystem,
     layer_paints: u64,
     elements_painted: u64,
@@ -201,7 +222,8 @@ struct PaintCx<'a> {
 struct LayerTarget {
     root: LayerRef,
     origin: Point,
-    painted: Painted,
+    lists: Vec<DrawList>,
+    nested: Vec<Nest>,
     open: bool,
 }
 
@@ -210,13 +232,14 @@ impl LayerTarget {
         LayerTarget {
             root,
             origin,
-            painted: Painted::default(),
+            lists: Vec::new(),
+            nested: Vec::new(),
             open: false,
         }
     }
 
     fn out(&mut self) -> &mut DrawList {
-        let lists = &mut self.painted.lists;
+        let lists = &mut self.lists;
         if !self.open {
             lists.push(DrawList::new());
             self.open = true;
@@ -226,33 +249,35 @@ impl LayerTarget {
     }
 
     fn nest(&mut self, layer: LayerRef, clip: Option<Rect>) {
-        let lists = &mut self.painted.lists;
-        if lists.is_empty() {
-            lists.push(DrawList::new());
+        if self.lists.is_empty() {
+            self.lists.push(DrawList::new());
         }
-        self.painted.layers.push((layer, clip, lists.len() - 1));
+        self.nested.push((layer, clip, self.lists.len() - 1));
         self.open = false;
     }
 
-    fn copy(&mut self, from: &Painted, delta: Point) {
-        let mut layers = from.layers.iter().peekable();
-        for (segment, list) in from.lists.iter().enumerate() {
-            if !list.is_empty() {
-                self.out().append(list, delta);
-            }
-            while let Some((layer, clip, _)) = layers.next_if(|(_, _, after)| *after <= segment) {
-                self.nest(*layer, clip.map(|clip| clip.translate(delta)));
+    fn cursor(&self) -> Cursor {
+        match self.lists.last() {
+            Some(last) if self.open => (self.lists.len() - 1, last.len()),
+            _ => (self.lists.len(), 0),
+        }
+    }
+
+    fn copy(&mut self, lists: &[DrawList], (start, end): Span, delta: Point) {
+        for (index, list) in lists.iter().enumerate().take(end.0 + 1).skip(start.0) {
+            let from = if index == start.0 { start.1 } else { 0 };
+            let to = if index == end.0 { end.1 } else { list.len() };
+            if from < to {
+                self.out().append(list, from..to, delta);
             }
         }
     }
 
-    fn share(&mut self, from: &Painted) {
-        let base = self.painted.lists.len();
-        self.painted.lists.extend(from.lists.iter().cloned());
-        let layers = from.layers.iter();
-        self.painted
-            .layers
-            .extend(layers.map(|(layer, clip, after)| (*layer, *clip, base + after)));
+    fn share(&mut self, segment: &Segment) {
+        let base = self.lists.len();
+        self.lists.extend(segment.lists.iter().cloned());
+        let nested = segment.nested.iter();
+        (self.nested).extend(nested.map(|(layer, clip, after)| (*layer, *clip, base + after)));
         self.open = false;
     }
 }
@@ -285,7 +310,8 @@ impl Tree {
         let palette = self.palette_at(self.root);
         let mut cx = PaintCx {
             cache,
-            pieces: &mut self.pieces,
+            epoch: self.epoch,
+            segments: &mut self.segments,
             text_system,
             layer_paints: 0,
             elements_painted: 0,
@@ -301,6 +327,7 @@ impl Tree {
         );
         self.stats.layer_paints += cx.layer_paints;
         self.stats.elements_painted += cx.elements_painted;
+        self.epoch += 1;
     }
 }
 
@@ -333,10 +360,11 @@ fn paint_layers(
             Slot::Own => paint(elements, id, Rect::EVERYTHING, &mut target, cx),
             Slot::Content => paint_children(elements, id, Rect::EVERYTHING, &mut target, cx),
         }
-        let Painted {
+        let LayerTarget {
             mut lists,
-            layers: inner,
-        } = target.painted;
+            nested: inner,
+            ..
+        } = target;
         if lists.is_empty() {
             lists.push(DrawList::new());
         }
@@ -367,78 +395,6 @@ fn paint_layers(
     }
 }
 
-fn paint_runs(
-    elements: &SlotMap<ElementId, Element>,
-    id: ElementId,
-    clip: Rect,
-    target: &mut LayerTarget,
-    cx: &mut PaintCx<'_>,
-) {
-    let children = &elements[id].children;
-    let mut runs = cx.pieces.runs.remove(&id).unwrap_or_default();
-    runs.resize_with(children.len().div_ceil(RUN), Run::default);
-    let origin = target.origin;
-    let at = |row: &ElementId| elements[*row].bounds.origin - origin;
-    for (rows, run) in children.chunks(RUN).zip(&mut runs) {
-        let pieces = &cx.pieces.cached;
-        let kept = |(row, (id, stamp, was)): (&ElementId, &(ElementId, u64, Point))| {
-            row == id
-                && at(row) == *was
-                && pieces.get(row).is_some_and(|piece| piece.stamp == *stamp)
-        };
-        if run.clip != clip || run.rows.len() != rows.len() || !rows.iter().zip(&run.rows).all(kept)
-        {
-            let mut out = LayerTarget::new(target.root, origin);
-            run.rows.clear();
-            for row in rows {
-                let stamp = paint_piece(elements, *row, clip, &mut out, cx);
-                run.rows.push((*row, stamp, at(row)));
-            }
-            run.clip = clip;
-            run.painted = out.painted;
-        }
-        target.share(&run.painted);
-    }
-    cx.pieces.runs.insert(id, runs);
-}
-
-fn paint_piece(
-    elements: &SlotMap<ElementId, Element>,
-    id: ElementId,
-    clip: Rect,
-    target: &mut LayerTarget,
-    cx: &mut PaintCx<'_>,
-) -> u64 {
-    let at = elements[id].bounds.origin - target.origin;
-    let scale = cx.cache.scale;
-    let whole = |distance: f32| (distance * scale).fract() == 0.0;
-    if let Some(piece) = cx.pieces.cached.get(&id) {
-        let delta = at - piece.at;
-        let clipped = if piece.clip == Rect::EVERYTHING {
-            piece.clip
-        } else {
-            piece.clip.translate(delta)
-        };
-        if clipped == clip && whole(delta.x) && whole(delta.y) {
-            target.copy(&piece.painted, delta);
-            return piece.stamp;
-        }
-    }
-    let mut out = LayerTarget::new(target.root, target.origin);
-    paint(elements, id, clip, &mut out, cx);
-    target.copy(&out.painted, Point::ZERO);
-    cx.pieces.stamp += 1;
-    let stamp = cx.pieces.stamp;
-    let piece = Piece {
-        at,
-        clip,
-        stamp,
-        painted: out.painted,
-    };
-    cx.pieces.cached.insert(id, piece);
-    stamp
-}
-
 fn paint(
     elements: &SlotMap<ElementId, Element>,
     id: ElementId,
@@ -447,7 +403,7 @@ fn paint(
     cx: &mut PaintCx<'_>,
 ) {
     let element = &elements[id];
-    if element.unseen() {
+    if element.unseen() || element.faded() {
         return;
     }
     let backing = target.root == (id, Slot::Own);
@@ -536,7 +492,7 @@ fn paint_element(
                 });
             }
         }
-        Kind::Canvas(canvas) => paint_canvas(&canvas.ops, bounds.origin, clip, target.out(), cx),
+        Kind::Canvas(canvas) => paint_canvas(canvas, bounds.origin, clip, target.out(), cx),
         Kind::Text(text) => {
             let scope = text.edit.as_deref().and_then(|leaf| {
                 let owner = leaf.scope.unwrap_or(id);
@@ -584,11 +540,61 @@ fn paint_children(
         return;
     }
     let children = &elements[id].children;
-    if children.len() >= CACHED {
-        return paint_runs(elements, id, clip, target, cx);
+    let mut held = cx.segments.remove(id).unwrap_or_default();
+    if children.len() < 2 * SEGMENT {
+        for child in children {
+            paint(elements, *child, clip, target, cx);
+        }
+        return;
     }
-    for child in children {
-        paint(elements, *child, clip, target, cx);
+    let mut kept = Vec::with_capacity(children.len().div_ceil(SEGMENT));
+    for (index, rows) in children.chunks(SEGMENT).enumerate() {
+        let same = (held.get_mut(index))
+            .filter(|same| same.unchanged(elements, clip, rows, target.origin));
+        let segment = match same {
+            Some(same) => take(same),
+            None => repaint(elements, index, clip, rows, &held, target, cx),
+        };
+        target.share(&segment);
+        kept.push(segment);
+    }
+    cx.segments.insert(id, kept);
+}
+
+fn repaint(
+    elements: &SlotMap<ElementId, Element>,
+    segment: usize,
+    clip: Rect,
+    rows: &[ElementId],
+    held: &[Segment],
+    target: &LayerTarget,
+    cx: &mut PaintCx<'_>,
+) -> Segment {
+    let scale = cx.cache.scale;
+    let mut out = LayerTarget::new(target.root, target.origin);
+    let mut painted = Vec::with_capacity(rows.len());
+    for (index, id) in rows.iter().enumerate() {
+        let at = elements[*id].bounds.origin - target.origin;
+        let (start, nests) = (out.cursor(), out.nested.len());
+        let near = [segment, segment.wrapping_sub(1), segment + 1];
+        let moved = near.into_iter().find_map(|near| {
+            let held = held.get(near)?;
+            let row = held.find(index, *id)?;
+            Some((held, held.reuse(elements, (row, at), clip, scale)?))
+        });
+        match moved {
+            Some((held, (span, delta))) => out.copy(&held.lists, span, delta),
+            None => paint(elements, *id, clip, &mut out, cx),
+        }
+        let span = (out.nested.len() == nests).then(|| (start, out.cursor()));
+        painted.push(Row { id: *id, at, span });
+    }
+    Segment {
+        epoch: cx.epoch,
+        clip,
+        rows: painted,
+        lists: out.lists,
+        nested: out.nested,
     }
 }
 
@@ -678,13 +684,13 @@ fn paint_path(
 }
 
 fn paint_canvas(
-    ops: &[PaintOp],
+    canvas: &CanvasData,
     origin: Point,
     clip: Rect,
     out: &mut DrawList,
     cx: &mut PaintCx<'_>,
 ) {
-    for op in ops {
+    for op in &canvas.ops {
         match op {
             PaintOp::Quad(quad) => {
                 let clip = clip.intersect(&quad.clip.translate(origin));
@@ -707,7 +713,13 @@ fn paint_canvas(
                 stroke,
                 color,
             } => {
-                paint_path(path, *stroke, origin, *color, clip, out, cx.cache);
+                let color = color.unwrap_or_else(|| {
+                    canvas
+                        .text_color
+                        .unwrap_or(ThemeFill::Role(Role::Text))
+                        .resolve(&cx.palette)
+                });
+                paint_path(path, *stroke, origin, color, clip, out, cx.cache);
             }
             PaintOp::Text(ShapedRun {
                 run,

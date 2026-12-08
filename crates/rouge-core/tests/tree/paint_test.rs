@@ -1,14 +1,7 @@
 use crate::tree_common::{Random, edit};
 use rouge_core::testing::{RED, TestResult, TestUi, TestUiBuilder};
-use rouge_core::{Color, Palette, Role, StyleDelta, Styled, Theme, div, each, scroll, text};
+use rouge_core::{Color, Palette, Role, Size, StyleDelta, Styled, Theme, div, each, scroll, text};
 use rouge_reactive::{ReadSignal, Signal, signal};
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Rows {
-    Flat,
-    Layered,
-    Wrapped,
-}
 
 #[rouge_core::test]
 fn edited_scroll_content_matches_a_fresh_frame() -> TestResult {
@@ -70,6 +63,69 @@ fn cached_rows_match_a_fresh_frame_after_any_edit() -> TestResult {
             );
         }
     }
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_change_deep_in_nested_large_containers_repaints_only_its_own_rows() -> TestResult {
+    let (hot, tall) = (signal(false), signal(2.0));
+    let build = move || {
+        TestUiBuilder::default().size(140.0, 150.0).build(move || {
+            let rows = (0..70).map(move |row| {
+                let cells = (0..70).map(move |cell| {
+                    let color = move || {
+                        if hot.get() && (row, cell) == (40, 50) {
+                            Color::RED
+                        } else {
+                            Color::hsl((row * 70 + cell) as f32, 0.6, 0.5)
+                        }
+                    };
+                    div().size(2.0).bg(color)
+                });
+                let height = move || if row == 0 { tall.get() } else { 2.0 };
+                div().flex().h(height).children(cells)
+            });
+            div().size_full().children(rows)
+        })
+    };
+    let mut ui = build();
+    ui.render()?;
+    paints_like_a_fresh_frame(&mut ui, "a cell", 4, |_| hot.set(true), build)?;
+    paints_like_a_fresh_frame(&mut ui, "rows below the first", 3, |_| tall.set(5.0), build)?;
+    paints_like_a_fresh_frame(&mut ui, "a moved cell", 4, |_| hot.set(false), build)?;
+    Ok(())
+}
+
+#[rouge_core::test]
+fn resizing_moves_the_cells_of_a_wrapped_grid_without_repainting_them() -> TestResult {
+    let mut ui = cells(120.0);
+    ui.render()?;
+    for width in [90.0, 120.0, 61.5, 200.0] {
+        let resize = |ui: &mut TestUi| ui.set_size(Size::new(width, 160.0));
+        paints_like_a_fresh_frame(&mut ui, &format!("{width}"), 2, resize, || cells(width))?;
+    }
+    Ok(())
+}
+
+#[rouge_core::test]
+fn rows_that_move_by_different_amounts_match_a_fresh_frame() -> TestResult {
+    let heights = signal((0..100).map(|id| (id, 2.0)).collect::<Vec<(u32, f32)>>());
+    let mut ui = column(heights);
+    ui.render()?;
+    let fresh = || column(heights);
+    let edit = |edit: fn(&mut Vec<(u32, f32)>)| move |_: &mut TestUi| heights.update(edit);
+    let grow = edit(|rows| rows[40].1 = 4.0);
+    paints_like_a_fresh_frame(&mut ui, "one row grows", 2 + 2, grow, fresh)?;
+    let both = edit(|rows| (rows[10].1, rows[40].1) = (4.0, 2.0));
+    paints_like_a_fresh_frame(&mut ui, "two rows change size", 2 + 2 * 2, both, fresh)?;
+    let prepend = edit(|rows| rows.insert(0, (100, 2.0)));
+    paints_like_a_fresh_frame(&mut ui, "a row is prepended", 2 + 2, prepend, fresh)?;
+    let remove = edit(|rows| {
+        rows.remove(20);
+    });
+    paints_like_a_fresh_frame(&mut ui, "a row is removed", 2, remove, fresh)?;
+    let swap = edit(|rows| rows.swap(3, 90));
+    paints_like_a_fresh_frame(&mut ui, "rows swap", 2 + 2 * 2, swap, fresh)?;
     Ok(())
 }
 
@@ -158,6 +214,13 @@ fn large_glyphs_draw_as_images_outside_the_atlas() -> TestResult {
     assert_eq!(ui.draw()?.images, 0, "a small glyph comes from the atlas");
     assert!(ui.render()?.pixels.as_chunks::<4>().0.contains(&RED));
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Rows {
+    Flat,
+    Layered,
+    Wrapped,
 }
 
 fn table(ids: Signal<Vec<u32>>, hot: Signal<bool>, width: Signal<f32>, rows: Rows) -> TestUi {
@@ -258,4 +321,64 @@ fn glyph_sheets(first: Signal<u32>) -> TestUi {
                     .color(Color::RED),
             )
     })
+}
+
+fn cells(width: f32) -> TestUi {
+    TestUiBuilder::default()
+        .size(width, 160.0)
+        .scale(2.0)
+        .build(|| {
+            let cells = (0..160).map(|index| {
+                let cell = div()
+                    .w(10.0)
+                    .h(8.0)
+                    .bg(Color::hsl(index as f32 * 7.0, 0.6, 0.5))
+                    .child(text(format!("{index}")).text_size(5.0));
+                match index {
+                    37 => cell.layer(),
+                    70 => cell
+                        .overflow_hidden()
+                        .child(div().w(14.0).h(3.0).bg(Color::RED)),
+                    _ => cell,
+                }
+            });
+            div().size_full().flex().flex_wrap().children(cells)
+        })
+}
+
+fn column(heights: Signal<Vec<(u32, f32)>>) -> TestUi {
+    TestUiBuilder::default()
+        .size(80.0, 260.0)
+        .scale(2.0)
+        .build(move || {
+            let rows = each(
+                move || heights.get(),
+                |(id, _)| *id,
+                |row: ReadSignal<(u32, f32)>| {
+                    let id = row.get_untracked().0;
+                    div()
+                        .w(60.0)
+                        .h(move || row.get().1)
+                        .bg(Color::hsl(id as f32 * 17.0, 0.7, 0.5))
+                        .child(div().w(8.0).h(1.0).bg(Color::BLACK))
+                },
+            );
+            div().size_full().child(rows)
+        })
+}
+
+fn paints_like_a_fresh_frame(
+    ui: &mut TestUi,
+    step: &str,
+    painted: u64,
+    edit: impl FnOnce(&mut TestUi),
+    fresh: impl FnOnce() -> TestUi,
+) -> TestResult {
+    let ((), work) = ui.measure(|ui| {
+        edit(ui);
+        ui.advance(0.0);
+    })?;
+    work.at_most(&[("elements_painted", painted)])?;
+    assert!(ui.render()?.pixels == fresh().render()?.pixels, "{step}");
+    Ok(())
 }
