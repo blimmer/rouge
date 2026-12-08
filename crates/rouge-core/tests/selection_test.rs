@@ -1,7 +1,8 @@
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{
-    Align, Cursor, EditAction, MemoryClipboard, Modifiers, Point, PointerButton, Rect, RowKey,
-    Styled, TextBreak, View, VirtualListHandle, div, text, virtual_list, virtual_list_handle,
+    Align, Cursor, EditAction, MemoryClipboard, Modifiers, Point, PointerButton, Rect, Styled,
+    TextBreak, View, VirtualListHandle, VirtualSource, div, text, virtual_list,
+    virtual_list_handle,
 };
 use rouge_reactive::{Signal, signal};
 
@@ -225,12 +226,12 @@ fn dragging_past_the_bottom_of_a_list_scrolls_it_and_extends_the_selection() -> 
         .ui
         .pointer_moved(Point::new(from.x, LIST_HEIGHT + 40.0));
     for _ in 0..60 {
-        if list.scroll_state().get_untracked().offset.y >= 200.0 {
+        if list.scroll_handle().offset().y >= 200.0 {
             break;
         }
         scene.ui.advance(0.05);
     }
-    assert!(list.scroll_state().get_untracked().offset.y >= 200.0);
+    assert!(list.scroll_handle().offset().y >= 200.0);
     scene.ui.pointer_up(PointerButton::Primary);
     scene.ui.advance(0.0);
     let copied = scene.copy().ok_or("nothing selected")?;
@@ -344,7 +345,7 @@ fn two_texts() -> impl View {
 fn rows(list: VirtualListHandle, revision: Signal<u64>) -> impl View {
     div().h(LIST_HEIGHT).w_full().child(
         virtual_list(
-            || ROWS,
+            (|| ROWS).revised(move |_| revision.get()),
             ROW_HEIGHT,
             |row| {
                 div()
@@ -360,7 +361,6 @@ fn rows(list: VirtualListHandle, revision: Signal<u64>) -> impl View {
                     )
             },
         )
-        .row_identity(move |row| RowKey::new(row, revision.get()))
         .row_text(|row| format!("row {row}"))
         .handle(list)
         .size_full(),

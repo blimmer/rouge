@@ -20,6 +20,8 @@ const AUTOSCROLL_BASE: f32 = 240.0;
 const AUTOSCROLL_GAIN: f32 = 12.0;
 const AUTOSCROLL_MAX: f32 = 6000.0;
 
+pub(crate) type RowSink = Rc<dyn Fn(f32, &[(usize, f32)])>;
+
 pub(crate) struct RowSource {
     pub count: Rc<dyn Fn() -> usize>,
     pub identity: Rc<dyn Fn(usize) -> u64>,
@@ -627,7 +629,7 @@ impl Tree {
             let row = row.or_else(|| {
                 element
                     .extras()
-                    .and_then(|extras| extras.select_row)
+                    .and_then(|extras| extras.virtual_row)
                     .and_then(|index| untrack(|| index.try_get()))
             });
             let visible = visible && !element.unseen();

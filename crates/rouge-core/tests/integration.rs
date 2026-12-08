@@ -3,14 +3,17 @@ mod common;
 mod tree_common;
 
 mod access_test;
+mod anchor_test;
 mod animation_test;
 mod back_test;
 mod canvas_test;
 mod clipboard_test;
 #[path = "compositor/actor_test.rs"]
 mod compositor_actor_test;
-#[path = "compositor/layers_test.rs"]
-mod compositor_layers_test;
+#[path = "compositor/commit_test.rs"]
+mod compositor_commit_test;
+#[path = "compositor/link_test.rs"]
+mod compositor_link_test;
 mod compositor_test;
 #[path = "compositor/thread_test.rs"]
 mod compositor_thread_test;
@@ -35,8 +38,11 @@ mod macros_component_test;
 mod macros_view_test;
 mod motion_test;
 mod outline_test;
+mod overlay_test;
 mod path_test;
 mod prop_test;
+#[path = "scroll/source_test.rs"]
+mod scroll_source_test;
 mod scroll_test;
 mod selection_test;
 mod style_test;
@@ -51,6 +57,8 @@ mod tree_edit_test;
 mod tree_editor_test;
 #[path = "tree/fragment_test.rs"]
 mod tree_fragment_test;
+#[path = "tree/layers_test.rs"]
+mod tree_layers_test;
 #[path = "tree/paint_test.rs"]
 mod tree_paint_test;
 mod tree_test;

@@ -1,83 +1,205 @@
-use crate::compositor::ScrollState;
+use crate::anchor::{Anchor, anchor};
+use crate::animation::{RectFence, SpanFence};
+use crate::compositor::{LayerId, ScrollExtent, ScrollState};
 use crate::control::each;
-use crate::prop::{IntoProp, Prop, PropFrom};
+use crate::handle::{Demand, Handle, Optimistic, Watch, Watches, wake};
+use crate::motion::UiContext;
+use crate::prop::{IntoProp, Prop};
 use crate::style::{DelegateStyle, Styled};
 use crate::tree::RowSource;
-use crate::view::{AnyView, BuildCx, Div, View, div};
+use crate::view::{AnyView, BuildCx, Div, Patch, View, div};
 use rouge_macros::component;
 use rouge_reactive::{
-    KeyOrder, KeyedList, Memo, ReadSignal, Signal, effect, expect_context, memo, on_cleanup,
-    provide_context, signal, untrack,
+    Memo, Signal, Stored, effect, expect_context, memo, on_cleanup, provide_context, signal,
+    stored, untrack, use_context,
 };
 use rouge_render::{Point, Rect, Size};
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::FxHasher;
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
+use std::iter::successors;
 use std::ops::Range;
 use std::rc::Rc;
 
-mod geometry;
 mod heights;
-use geometry::{
-    Keys, LayoutKey, Measurements, MountKey, Rows, configure_rows, observe_measurements,
-};
+mod rows;
+mod source;
 use heights::Heights;
-
-pub struct VirtualRows<T> {
-    count: Box<dyn Fn() -> usize>,
-    keys: Option<Keys<T>>,
-}
-
-impl<T: Fn() -> usize + 'static> From<T> for VirtualRows<usize> {
-    fn from(count: T) -> Self {
-        Self {
-            count: Box::new(count),
-            keys: None,
-        }
-    }
-}
-
-impl<T: Eq + Hash + Clone + 'static, U: 'static> From<KeyedList<T, U>> for VirtualRows<T> {
-    fn from(list: KeyedList<T, U>) -> Self {
-        Self {
-            count: Box::new(move || list.len()),
-            keys: Some(list.order()),
-        }
-    }
-}
+use rows::{Rows, Source, follow_rows};
+pub use source::{
+    Keyed, KeyedBy, Revised, RowHeight, VirtualFn, VirtualItems, VirtualSource, virtual_items,
+};
 
 const OVERSCAN: usize = 8;
 const FOLLOW_SLOP: f32 = 2.0;
+
+#[derive(Default)]
+struct ScrollShared {
+    layer: Cell<Option<LayerId>>,
+    offset: Demand<Point>,
+    extent: Demand<ScrollExtent>,
+    pending: Optimistic<Point>,
+    watches: Watches,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollHandle {
+    shared: Handle<ScrollShared>,
+}
+
+#[track_caller]
+pub fn scroll_handle() -> ScrollHandle {
+    ScrollHandle {
+        shared: Handle::new(use_context::<UiContext>(), ScrollShared::default()),
+    }
+}
+
+impl ScrollHandle {
+    #[track_caller]
+    pub fn extent(&self) -> ScrollExtent {
+        let state = || self.state().map_or_default(|state| state.extent);
+        self.shared.demand(|shared| &shared.extent, |_| state())
+    }
+
+    #[track_caller]
+    pub fn offset(&self) -> Point {
+        self.shared.demand(|shared| &shared.offset, |_| self.live())
+    }
+
+    #[track_caller]
+    pub fn fenced_memo<T: PartialEq + 'static>(
+        &self,
+        compute: impl Fn(Point) -> (T, RectFence) + 'static,
+    ) -> Memo<T> {
+        let (watch, scroll) = (self.watch(), *self);
+        memo(move || scroll.read(watch, &compute))
+    }
+
+    #[track_caller]
+    pub fn y_below<T>(&self, threshold: impl IntoProp<f32, T>) -> Memo<bool> {
+        self.y_past(threshold.into_prop(), false)
+    }
+
+    #[track_caller]
+    pub fn y_above<T>(&self, threshold: impl IntoProp<f32, T>) -> Memo<bool> {
+        self.y_past(threshold.into_prop(), true)
+    }
+
+    #[track_caller]
+    fn y_past(&self, threshold: Prop<f32>, above: bool) -> Memo<bool> {
+        self.fenced_memo(move |offset| {
+            let threshold = threshold.get();
+            let past = if above {
+                offset.y > threshold
+            } else {
+                offset.y < threshold
+            };
+            let span = match (past == above, past) {
+                (true, true) => SpanFence::above(threshold.next_up()),
+                (true, false) => SpanFence::above(threshold),
+                (false, true) => SpanFence::below(threshold.next_down()),
+                (false, false) => SpanFence::below(threshold),
+            };
+            (past, RectFence::vertical(span))
+        })
+    }
+
+    #[track_caller]
+    fn watch(&self) -> Stored<Watch> {
+        let watch = Watch::new();
+        self.shared.with(|shared| shared.watches.push(watch));
+        watch
+    }
+
+    fn read<T>(&self, watch: Stored<Watch>, compute: impl FnOnce(Point) -> (T, RectFence)) -> T {
+        let offset = self.live();
+        Watch::read(watch, offset, Size::ZERO, || compute(offset))
+    }
+
+    fn state(&self) -> Option<ScrollState> {
+        (self.shared).sample(|shared, layers, now| layers.scroll(shared.layer.get()?, now))?
+    }
+
+    fn live(&self) -> Point {
+        let pending = self.shared.with(|shared| shared.pending.pending());
+        pending
+            .flatten()
+            .or_else(|| Some(self.state()?.offset))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn fence(&self) -> Option<RectFence> {
+        let fence = self.shared.with(|shared| shared.watches.fence());
+        fence.flatten().map(|(fence, _)| fence)
+    }
+
+    pub fn scroll_to(&self, offset: Point) {
+        self.command(offset, false);
+    }
+
+    pub fn anchor_to(&self, offset: Point) {
+        self.command(offset, true);
+    }
+
+    fn command(&self, offset: Point, anchored: bool) {
+        let seq = self.shared.with(|shared| shared.pending.propose(offset));
+        if let Some(seq) = seq {
+            (self.shared).push(Patch::Scroll(self.id(), seq, offset, anchored));
+        }
+    }
+
+    pub(crate) fn ack(&self, seq: u64) {
+        self.shared.with(|shared| shared.pending.ack(seq));
+    }
+
+    pub(crate) fn attach(&self, context: &UiContext) {
+        self.shared.attach(context);
+    }
+
+    pub(crate) fn id(&self) -> u64 {
+        self.shared.id()
+    }
+
+    pub(crate) fn follows(&self) -> bool {
+        let observed = (self.shared).with(|shared| shared.offset.observed().is_some());
+        observed.unwrap_or(false)
+    }
+
+    pub(crate) fn bind(&self, layer: LayerId) -> Option<Point> {
+        self.shared.with(|shared| {
+            shared.layer.set(Some(layer));
+            shared.pending.take()
+        })?
+    }
+
+    pub(crate) fn unbind(&self, layer: LayerId, offset: Option<Point>) {
+        self.shared.with(|shared| {
+            if shared.layer.get() == Some(layer) {
+                shared.layer.set(None);
+                if let Some(offset) = offset {
+                    shared.pending.hold(offset);
+                }
+            }
+        });
+    }
+
+    pub(crate) fn publish(&self, state: ScrollState) {
+        let crossed = self.shared.with(|shared| {
+            shared.offset.publish(|| state.offset);
+            shared.extent.publish(|| state.extent);
+            shared.watches.cross(|| (state.offset, Size::ZERO))
+        });
+        wake(crossed);
+    }
+}
 
 #[component]
 pub fn scroll() -> Div {
     div().scrollable()
 }
 
-pub(crate) fn scroll_key(state: Signal<ScrollState>) -> u64 {
-    state.id()
-}
-
 pub trait Scrollable: View {
-    fn scroll_state(self, state: Signal<ScrollState>) -> Self;
-}
-
-#[derive(Clone)]
-pub enum RowHeight {
-    Uniform(f32),
-    Each(Rc<dyn Fn(usize) -> f32>),
-}
-
-impl PropFrom<f32> for RowHeight {
-    fn prop_from(value: f32) -> Self {
-        RowHeight::Uniform(value)
-    }
-}
-
-impl<T: Fn(usize) -> f32 + 'static> PropFrom<T> for RowHeight {
-    fn prop_from(height: T) -> Self {
-        RowHeight::Each(Rc::new(height))
-    }
+    fn scroll_handle(self, handle: ScrollHandle) -> Self;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,11 +212,17 @@ pub enum Align {
 
 #[derive(Clone, Copy)]
 pub struct VirtualListHandle {
-    state: Signal<ScrollState>,
-    rows: Signal<Option<Rows>>,
-    geometry: Signal<(Rect, (usize, usize))>,
+    scroll: ScrollHandle,
+    list: Signal<Option<Attached>>,
     request: Signal<Option<RowRequest>>,
-    top: Memo<usize>,
+    top: Stored<Cell<Option<Memo<usize>>>>,
+}
+
+#[derive(Clone)]
+struct Attached {
+    rows: Rows,
+    frame: Anchor,
+    range: Memo<(usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -104,28 +232,13 @@ struct RowRequest {
     top_inset: f32,
 }
 
+#[track_caller]
 pub fn virtual_list_handle() -> VirtualListHandle {
-    let state = signal(ScrollState::default());
-    let rows: Signal<Option<Rows>> = signal(None);
-    let top = memo(move || {
-        let offset = state.get().offset.y;
-        rows.with(|rows| {
-            rows.as_ref()
-                .filter(|rows| rows.version.is_alive())
-                .map_or(0, |rows| {
-                    rows.with(|rows| {
-                        rows.starting_before(offset, false)
-                            .min(rows.count().saturating_sub(1))
-                    })
-                })
-        })
-    });
     VirtualListHandle {
-        state,
-        rows,
-        geometry: signal((Rect::ZERO, (0, 0))),
+        scroll: scroll_handle(),
+        list: signal(None),
         request: signal(None),
-        top,
+        top: stored(Cell::new(None)),
     }
 }
 
@@ -148,57 +261,61 @@ impl VirtualListHandle {
 
     pub fn scroll_to(self, offset: Point) {
         self.request.set(None);
-        self.state.update(|state| state.scroll_to(offset));
+        self.scroll.scroll_to(offset);
     }
 
-    pub fn scroll_state(self) -> Signal<ScrollState> {
-        self.state
+    pub fn scroll_handle(self) -> ScrollHandle {
+        self.scroll
     }
 
+    #[track_caller]
     pub fn top_row(self) -> Memo<usize> {
-        self.top
+        let cached = self.top.try_with(Cell::get).flatten();
+        let top = cached.or_else(|| {
+            let top = self.top.try_run(|| {
+                self.scroll.fenced_memo(move |offset| {
+                    let row = self.rows(|heights| heights.top_row(offset.y));
+                    let (index, fence) = row.unwrap_or((0, SpanFence::OPEN));
+                    (index, RectFence::vertical(fence))
+                })
+            })?;
+            self.top.try_with(|cached| cached.set(Some(top)));
+            Some(top)
+        });
+        top.unwrap_or_else(|| memo(|| 0))
     }
 
     pub fn row_top(self, index: usize) -> f32 {
-        self.rows.with(|rows| {
-            rows.as_ref()
-                .filter(|rows| rows.version.is_alive())
-                .map_or(0.0, |rows| rows.with(|rows| rows.top(index)))
-        })
+        self.rows(|rows| rows.top(index)).unwrap_or_default()
     }
 
     pub fn row_bounds(self, index: usize) -> Option<Rect> {
-        let (frame, window) = self.geometry.get();
-        if !(window.0..window.1).contains(&index) {
+        let Attached { frame, range, .. } = self.attached()?;
+        let (start, end) = range.get();
+        if !(start..end).contains(&index) {
             return None;
         }
-        let offset = self.state.get().offset;
-        self.rows.with(|rows| {
-            let rows = rows.as_ref().filter(|rows| rows.version.is_alive())?;
-            rows.with(|heights| {
-                let height = heights.height(index);
-                (index < heights.count() && height > 0.0).then(|| {
-                    Rect::new(
-                        frame.origin.x - offset.x,
-                        frame.origin.y + heights.top(index) - offset.y,
-                        frame.size.width,
-                        height,
-                    )
-                })
+        let (frame, offset) = (frame.bounds(), self.scroll.offset());
+        self.rows(|heights| {
+            let height = heights.height(index);
+            (index < heights.count() && height > 0.0).then(|| {
+                Rect::new(
+                    frame.origin.x - offset.x,
+                    frame.origin.y + heights.top(index) - offset.y,
+                    frame.size.width,
+                    height,
+                )
             })
-        })
+        })?
     }
-}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RowKey<T> {
-    pub id: T,
-    pub revision: u64,
-}
+    fn attached(self) -> Option<Attached> {
+        let attached = self.list.get()?;
+        (attached.rows.version.is_alive() && attached.range.is_alive()).then_some(attached)
+    }
 
-impl<T> RowKey<T> {
-    pub fn new(id: T, revision: u64) -> Self {
-        Self { id, revision }
+    fn rows<T>(self, read: impl FnOnce(&Heights) -> T) -> Option<T> {
+        Some(self.attached()?.rows.with(read))
     }
 }
 
@@ -209,15 +326,14 @@ pub fn virtual_row_index() -> Memo<usize> {
     expect_context::<RowIndex>().0
 }
 
-pub struct VirtualList<T, U = usize> {
+pub struct VirtualList<T, U> {
     container: Div,
-    count: Box<dyn Fn() -> usize>,
+    rows: U,
     row_height: Prop<RowHeight>,
     row: Rc<dyn Fn(usize) -> T>,
-    keys: Option<Keys<U>>,
-    measure: Option<Box<dyn Fn() -> u64>>,
+    measure: bool,
     overscan: usize,
-    state: Option<Signal<ScrollState>>,
+    scroll: Option<ScrollHandle>,
     visible: Option<Signal<Range<usize>>>,
     handle: Option<VirtualListHandle>,
     follow: Option<Signal<bool>>,
@@ -227,21 +343,19 @@ pub struct VirtualList<T, U = usize> {
 }
 
 #[component]
-pub fn virtual_list<T: View, U, V>(
-    count: impl Into<VirtualRows<V>>,
-    row_height: impl IntoProp<RowHeight, U>,
+pub fn virtual_list<T: View, U: VirtualSource, V>(
+    rows: U,
+    row_height: impl IntoProp<RowHeight, V>,
     children: impl Fn(usize) -> T + 'static,
-) -> VirtualList<T, V> {
-    let VirtualRows { count, keys } = count.into();
+) -> VirtualList<T, U> {
     VirtualList {
         container: scroll(),
-        count,
+        rows,
         row_height: row_height.into_prop(),
         row: Rc::new(children),
-        keys,
-        measure: None,
+        measure: false,
         overscan: OVERSCAN,
-        state: None,
+        scroll: None,
         visible: None,
         handle: None,
         follow: None,
@@ -252,36 +366,8 @@ pub fn virtual_list<T: View, U, V>(
 }
 
 impl<T, U> VirtualList<T, U> {
-    pub fn row_identity<V: Clone + Eq + Hash + 'static>(
-        self,
-        identity: impl Fn(usize) -> RowKey<V> + 'static,
-    ) -> VirtualList<T, V> {
-        let count: Rc<dyn Fn() -> usize> = self.count.into();
-        let len = count.clone();
-        let entry = move |index| {
-            let RowKey { id, revision } = identity(index);
-            (id, revision)
-        };
-        VirtualList {
-            container: self.container,
-            count: Box::new(move || count()),
-            row_height: self.row_height,
-            row: self.row,
-            keys: Some(memo(move || Rc::new((0..len()).map(&entry).collect()))),
-            measure: self.measure,
-            overscan: self.overscan,
-            state: self.state,
-            visible: self.visible,
-            handle: self.handle,
-            follow: self.follow,
-            row_text: self.row_text,
-            underlay: self.underlay,
-            pinned: self.pinned,
-        }
-    }
-
-    pub fn measure_rows(mut self, layout_revision: impl Fn() -> u64 + 'static) -> Self {
-        self.measure = Some(Box::new(layout_revision));
+    pub fn measure_rows(mut self) -> Self {
+        self.measure = true;
         self
     }
 
@@ -321,9 +407,9 @@ impl<T, U> VirtualList<T, U> {
     }
 }
 
-impl<T: View, U: Clone + Eq + Hash + 'static> Scrollable for VirtualList<T, U> {
-    fn scroll_state(mut self, state: Signal<ScrollState>) -> Self {
-        self.state = Some(state);
+impl<T: View, U: VirtualSource> Scrollable for VirtualList<T, U> {
+    fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.scroll = Some(handle);
         self
     }
 }
@@ -334,140 +420,80 @@ impl<T, U> DelegateStyle for VirtualList<T, U> {
     }
 }
 
-impl<T: View, U: Clone + Eq + Hash + 'static> View for VirtualList<T, U> {
+impl<T: View, U: VirtualSource> View for VirtualList<T, U> {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (row, overscan) = (self.row, self.overscan);
-        let count = memo(self.count);
-        let keys = self.keys;
-        let follow = self.follow;
+        let (row, overscan, follow) = (self.row, self.overscan, self.follow);
+        let source = Rc::new(self.rows);
+        let count = {
+            let source = source.clone();
+            memo(move || source.len())
+        };
         let handle = self
             .handle
             .or_else(|| follow.map(|_| virtual_list_handle()));
-        let state = self
-            .state
-            .or_else(|| handle.map(|handle| handle.state))
-            .unwrap_or_else(|| signal(ScrollState::default()));
+        let scroll = handle
+            .map(|handle| handle.scroll)
+            .or(self.scroll)
+            .unwrap_or_else(scroll_handle);
         let rows = Rows::new();
-        let mounted: Option<Measurements<U>> =
-            self.measure.as_ref().map(|_| signal(FxHashMap::default()));
-        let width = signal(Size::ZERO);
-        let configured = signal(0_u64);
-        configure_rows(
-            &rows,
-            state,
-            count,
-            keys,
-            self.row_height,
-            mounted.is_some(),
-            configured,
-        );
-        let layout = self
-            .measure
-            .map(|revision| memo(move || (width.get().width, revision())));
-        if let (Some(mounted), Some(layout)) = (mounted, layout) {
-            observe_measurements(&rows, state, keys, configured, mounted, layout);
-        }
-        if let Some(handle) = handle {
-            attach_handle(handle, &rows, state, mounted, layout, keys);
-        }
-        if let (Some(following), Some(handle)) = (follow, handle) {
-            follow_end(handle, state, count, following);
-        }
-        let visible = {
-            let rows = rows.clone();
+        let range = {
+            let (rows, kept) = (rows.clone(), Cell::new((0, 0)));
+            scroll.fenced_memo(move |offset| {
+                let viewport = scroll.extent().viewport;
+                let (range, fence) =
+                    rows.with(|heights| heights.window(offset.y, viewport, overscan, kept.get()));
+                kept.set(range);
+                (range, RectFence::vertical(fence))
+            })
+        };
+        let pinned = self.pinned.map(memo);
+        let items = {
+            let (rows, source) = (rows.clone(), source.clone());
             memo(move || {
-                let current = state.get();
-                if current.viewport.height <= 0.0 || current.viewport.width <= 0.0 {
-                    return 0..0;
-                }
+                let (start, end) = range.get();
+                let pins = pinned.map_or_default(|pinned| pinned.get());
                 rows.with(|heights| {
-                    let first = heights.item_at(current.offset.y);
-                    let last =
-                        heights.starting_before(current.offset.y + current.viewport.height, false);
-                    first.min(last)..last
+                    let len = heights.count().min(count.get_untracked());
+                    let shown =
+                        |index: &usize| *index < len && heights.next_visible(*index) == *index;
+                    let window = successors(Some(heights.next_visible(start)), |index| {
+                        Some(heights.next_visible(index + 1))
+                    });
+                    let mut mounted: Vec<usize> = window.take_while(|index| *index < end).collect();
+                    mounted.extend(pins.into_iter().filter(shown));
+                    mounted.sort_unstable();
+                    mounted.dedup();
+                    let keyed = mounted.into_iter().filter(|index| *index < len);
+                    let keyed = keyed.filter_map(|index| Some((index, source.entry(index)?)));
+                    untrack(|| keyed.collect())
                 })
             })
         };
+        let measuring = self.measure;
+        let shared = Source::new(source, count, items, rows.clone(), scroll, measuring);
+        let shared = Rc::new(shared);
+        follow_rows(shared.clone(), self.row_height);
+        let frame = handle.map(|handle| attach(handle, &rows, range, measuring, shared.clone()));
+        if let (Some(following), Some(handle)) = (follow, handle) {
+            follow_end(handle, count, following);
+        }
         if let Some(tracked) = self.visible {
+            let (rows, watch) = (rows.clone(), scroll.watch());
             effect(move || {
-                tracked.set_if_changed(visible.get());
+                scroll.read(watch, |offset| {
+                    let viewport = scroll.extent().viewport;
+                    let (range, fence) = rows.with(|heights| heights.visible(offset.y, viewport));
+                    tracked.set_if_changed(range);
+                    ((), RectFence::vertical(fence))
+                });
             });
         }
-        let range = {
-            let rows = rows.clone();
-            let mounted = Cell::new((0, 0));
-            memo(move || {
-                let visible = visible.get();
-                if visible.is_empty() {
-                    mounted.set((0, 0));
-                    return (0, 0);
-                }
-                let count = rows.with(Heights::count);
-                let start = (visible.start / overscan * overscan).saturating_sub(overscan);
-                let end = visible
-                    .end
-                    .div_ceil(overscan)
-                    .saturating_add(1)
-                    .saturating_mul(overscan)
-                    .min(count);
-                let (kept_start, kept_end) = mounted.get();
-                let next = if kept_start <= start && end <= kept_end && kept_end <= count {
-                    (kept_start, kept_end)
-                } else {
-                    (start, end)
-                };
-                mounted.set(next);
-                next
-            })
-        };
         let top = {
             let rows = rows.clone();
             move || rows.with(|heights| heights.top(range.get().0))
         };
-        let pinned = self.pinned.map(|pinned| {
-            memo(move || {
-                let mut rows = pinned();
-                rows.sort_unstable();
-                rows.dedup();
-                rows
-            })
-        });
-        let items = {
-            let rows = rows.clone();
-            memo(move || {
-                let (start, end) = range.get();
-                let keys = keys.map(|keys| keys.get());
-                let pins = pinned.map_or_default(|pinned| pinned.get());
-                rows.with(|heights| {
-                    let mut items = Vec::new();
-                    let mut push = |index: usize| {
-                        let key = mount_key(keys.as_deref(), index)?;
-                        items.push((index, key));
-                        Some(())
-                    };
-                    let pinned = |index: &usize| {
-                        *index < heights.count() && heights.next_visible(*index) == *index
-                    };
-                    let mut pins = pins.into_iter().filter(pinned).peekable();
-                    while let Some(pin) = pins.next_if(|pin| *pin < start) {
-                        push(pin);
-                    }
-                    let mut index = heights.next_visible(start);
-                    while index < end {
-                        if push(index).is_none() {
-                            break;
-                        }
-                        index = heights.next_visible(index + 1);
-                    }
-                    for pin in pins.filter(|pin| *pin >= end) {
-                        push(pin);
-                    }
-                    items
-                })
-            })
-        };
         let row_heights = rows.clone();
-        let window = div()
+        let mut window = div()
             .absolute()
             .left(0.0)
             .right(0.0)
@@ -481,7 +507,7 @@ impl<T: View, U: Clone + Eq + Hash + 'static> View for VirtualList<T, U> {
                 move |item| {
                     let index = item.select(|(index, _)| *index);
                     provide_context(RowIndex(index));
-                    let mut container = div().flex_none().selection_row(index);
+                    let mut container = div().flex_none().virtual_row(index);
                     if pinned.is_some() {
                         let rows = row_heights.clone();
                         let outside = memo(move || {
@@ -496,48 +522,31 @@ impl<T: View, U: Clone + Eq + Hash + 'static> View for VirtualList<T, U> {
                             style.absolute().left(0.0).right(0.0).top(top)
                         });
                     }
-                    if let Some(mounted) = mounted {
-                        let size = signal(Size::ZERO);
-                        let key = item.get_untracked().1;
-                        mounted.update(|rows| {
-                            rows.insert(key.clone(), size);
-                        });
-                        on_cleanup(move || {
-                            if mounted.is_alive() {
-                                mounted.update(|rows| {
-                                    if rows.get(&key) == Some(&size) {
-                                        rows.remove(&key);
-                                    }
-                                });
-                            }
-                        });
+                    if measuring {
                         container = container.min_h(1.0);
-                        container = container.track_size(size);
                     } else {
                         let rows = row_heights.clone();
                         let height = memo(move || {
                             let index = index.get();
                             rows.with(|heights| {
-                                if index < heights.count() {
-                                    heights.height(index)
-                                } else {
-                                    0.0
-                                }
+                                (index < heights.count()).then(|| heights.height(index))
                             })
                         });
-                        container = container.h(move || height.get());
+                        container = container.h(move || height.get().unwrap_or_default());
                     }
                     container.child(row(index.get_untracked()))
                 },
             ));
-        let mut content = div()
+        if measuring {
+            let source = shared.clone();
+            window = window.row_sink(move |width, rows| source.laid_out(width, rows));
+        }
+        let content = div()
             .relative()
             .h(move || rows.with(|heights| heights.top(heights.count())))
             .child(self.underlay)
             .child(window);
-        if mounted.is_some() {
-            content = content.track_size(width);
-        }
+        let identity = shared.clone();
         let mut container = self.container.row_source(RowSource {
             count: Rc::new(move || {
                 if count.is_alive() {
@@ -547,103 +556,87 @@ impl<T: View, U: Clone + Eq + Hash + 'static> View for VirtualList<T, U> {
                 }
             }),
             identity: Rc::new(move |row| {
-                keys.filter(ReadSignal::is_alive).map_or(0, |keys| {
-                    keys.with_untracked(|keys| keys.entry(row).map_or(0, identity))
+                let key = (identity.count.is_alive())
+                    .then(|| untrack(|| identity.key(row)))
+                    .flatten();
+                key.map_or(0, |key| {
+                    let mut hasher = FxHasher::default();
+                    key.hash(&mut hasher);
+                    hasher.finish()
                 })
             }),
             text: self.row_text,
         });
-        if let Some(handle) = handle {
-            let frame = signal(Rect::ZERO);
-            effect(move || {
-                handle.geometry.set_if_changed((frame.get(), range.get()));
-            });
-            container = container.track_bounds(frame);
+        if let Some(frame) = frame {
+            container = container.anchor(frame);
         }
-        container.scroll_state(state).child(content).build(cx);
+        container = container.scroll_handle(scroll);
+        if let Some(extra) = self.scroll.filter(|extra| *extra != scroll) {
+            container = container.scroll_handle(extra);
+        }
+        container.child(content).build(cx);
     }
 }
 
-fn mount_key<T: Clone + Eq + Hash>(
-    keys: Option<&KeyOrder<T>>,
-    index: usize,
-) -> Option<MountKey<T>> {
-    match keys {
-        Some(keys) => keys.entry(index).cloned().map(Ok),
-        None => Some(Err(index)),
-    }
-}
-
-fn identity<T: Hash>(key: &(T, u64)) -> u64 {
-    let mut hasher = FxHasher::default();
-    key.hash(&mut hasher);
-    hasher.finish()
-}
-
-fn follow_end(
-    handle: VirtualListHandle,
-    state: Signal<ScrollState>,
-    count: Memo<usize>,
-    following: Signal<bool>,
-) {
-    let scroll_to_end = move || handle.scroll_to_row(usize::MAX, Align::Bottom);
-    let last = Cell::new(state.get_untracked());
+fn follow_end(handle: VirtualListHandle, count: Memo<usize>, following: Signal<bool>) {
+    let scroll = handle.scroll;
+    let watch = scroll.watch();
+    let last = Cell::new(untrack(|| {
+        (count.get(), false, scroll.offset(), scroll.extent())
+    }));
     effect(move || {
-        let current = state.get();
-        let previous = last.replace(current);
-        untrack(|| {
-            if current.content.height != previous.content.height
-                || current.viewport.height != previous.viewport.height
-            {
-                if following.get() {
-                    scroll_to_end();
-                }
-            } else if current.offset.y >= current.max_offset().y - FOLLOW_SLOP {
-                following.set_if_changed(true);
-            } else if current.offset.y < previous.offset.y - FOLLOW_SLOP {
-                following.set_if_changed(false);
-            }
+        let (rows, follow) = (count.get(), following.get());
+        scroll.read(watch, |offset| {
+            let extent = scroll.extent();
+            let (before, followed, previous, was) = last.get();
+            let bottom = extent.max_offset().y - FOLLOW_SLOP;
+            let grew = rows != before
+                || extent.content.height != was.content.height
+                || extent.viewport.height != was.viewport.height;
+            let follow = if follow && (grew || !followed) {
+                untrack(|| handle.scroll_to_row(usize::MAX, Align::Bottom));
+                true
+            } else if grew || follow != followed {
+                follow
+            } else if offset.y >= bottom {
+                true
+            } else {
+                follow && offset.y >= previous.y - FOLLOW_SLOP
+            };
+            untrack(|| following.set_if_changed(follow));
+            last.set((rows, follow, offset, extent));
+            let fence = if follow {
+                SpanFence::between(offset.y - FOLLOW_SLOP, offset.y + FOLLOW_SLOP)
+            } else {
+                SpanFence::below(bottom)
+            };
+            ((), RectFence::vertical(fence))
         });
     });
-    effect(move || {
-        count.get();
-        if following.get() {
-            untrack(scroll_to_end);
-        }
-    });
 }
 
-fn attach_handle<T: Clone + Eq + Hash + 'static>(
+fn attach<T: VirtualSource>(
     handle: VirtualListHandle,
     rows: &Rows,
-    state: Signal<ScrollState>,
-    mounted: Option<Measurements<T>>,
-    layout: Option<Memo<LayoutKey>>,
-    keys: Option<Keys<T>>,
-) {
-    handle.rows.set(Some(rows.clone()));
-    let version = rows.version;
+    range: Memo<(usize, usize)>,
+    measuring: bool,
+    source: Rc<Source<T>>,
+) -> Anchor {
+    let (frame, scroll, version) = (anchor(), handle.scroll, rows.version);
+    handle.list.set(Some(Attached {
+        rows: rows.clone(),
+        frame,
+        range,
+    }));
     on_cleanup(move || {
-        if handle.rows.is_alive()
-            && handle
-                .rows
-                .with_untracked(|rows| rows.as_ref().is_some_and(|rows| rows.version == version))
-        {
-            handle.rows.set(None);
+        let current = |list: &Option<Attached>| {
+            list.as_ref()
+                .is_some_and(|list| list.rows.version == version)
+        };
+        if handle.list.is_alive() && handle.list.with_untracked(current) {
+            handle.list.set(None);
         }
     });
-    if state != handle.state {
-        effect(move || {
-            handle.state.set_if_changed(state.get());
-        });
-        effect(move || {
-            let offset = handle.state.get().offset;
-            let mut current = state.get_untracked();
-            current.offset = offset;
-            state.set_if_changed(current);
-        });
-    }
-    let viewport = memo(move || state.get().viewport);
     let rows = rows.clone();
     effect(move || {
         let Some(RowRequest {
@@ -654,63 +647,45 @@ fn attach_handle<T: Clone + Eq + Hash + 'static>(
         else {
             return;
         };
-        let viewport = viewport.get();
+        let viewport = scroll.extent().viewport;
         if viewport.height <= 0.0 || viewport.width <= 0.0 {
             return;
         }
-        let current = state.get_untracked();
+        let current = untrack(|| scroll.offset());
         let target = rows.with(|rows| {
             if rows.count() == 0 {
                 return None;
             }
             let index = index.min(rows.count() - 1);
             let (top, bottom) = (rows.top(index), rows.top(index + 1));
-            let visible_top =
-                current.offset.y + top_inset.clamp(0.0, (viewport.height - 1.0).max(0.0));
+            let visible_top = current.y + top_inset.clamp(0.0, (viewport.height - 1.0).max(0.0));
             let y = match align {
                 Align::Top => top,
                 Align::Center => (top + bottom - viewport.height) / 2.0,
                 Align::Bottom => bottom - viewport.height,
-                Align::Visible
-                    if top < visible_top && bottom >= current.offset.y + viewport.height =>
-                {
-                    current.offset.y
+                Align::Visible if top < visible_top && bottom >= current.y + viewport.height => {
+                    current.y
                 }
-                Align::Visible if top < visible_top => top - (visible_top - current.offset.y),
-                Align::Visible if bottom > current.offset.y + viewport.height => {
-                    bottom - viewport.height
-                }
-                Align::Visible => current.offset.y,
+                Align::Visible if top < visible_top => top - (visible_top - current.y),
+                Align::Visible if bottom > current.y + viewport.height => bottom - viewport.height,
+                Align::Visible => current.y,
             };
             let max = (rows.top(rows.count()) - viewport.height).max(0.0);
-            Some((
-                index,
-                y.clamp(0.0, max),
-                rows.measurements().get(&index).copied(),
-            ))
+            let to_end = matches!(align, Align::Bottom) && index + 1 == rows.count();
+            let y = y.clamp(0.0, max);
+            Some((index, if to_end { y.max(current.y) } else { y }))
         });
-        let Some((index, y, height)) = target else {
+        let Some((index, y)) = target else {
             handle.request.set(None);
             return;
         };
-        let measured = mounted.zip(layout).is_none_or(|(mounted, layout)| {
-            let width = layout.get().0;
-            let keys = keys.map(|keys| keys.get());
-            let Some(expected) = mount_key(keys.as_deref(), index) else {
-                return false;
-            };
-            mounted.with(|mounted| {
-                mounted.get(&expected).is_some_and(|size| {
-                    let size = size.get();
-                    width > 0.0 && size.width == width && height == Some(size.height)
-                })
-            })
-        });
-        if measured {
+        let settled = !measuring || source.is_laid_out(index);
+        if settled {
             handle.request.set(None);
         }
-        if current.offset.y != y {
-            state.update(|state| state.scroll_to(Point::new(state.offset.x, y)));
+        if current.y != y {
+            scroll.scroll_to(Point::new(current.x, y));
         }
     });
+    frame
 }

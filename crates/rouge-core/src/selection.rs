@@ -1,6 +1,7 @@
 use crate::tree::RowSource;
 use crate::view::{Div, Text};
 use rouge_reactive::Memo;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextBreak {
@@ -35,13 +36,18 @@ impl Div {
         self
     }
 
-    pub(crate) fn selection_row(mut self, row: Memo<usize>) -> Self {
-        self.spec.extras().select_row = Some(row);
+    pub(crate) fn virtual_row(mut self, index: Memo<usize>) -> Self {
+        self.spec.extras().virtual_row = Some(index);
         self
     }
 
     pub(crate) fn row_source(mut self, source: RowSource) -> Self {
         self.spec.extras().row_source = Some(source);
+        self
+    }
+
+    pub(crate) fn row_sink(mut self, sink: impl Fn(f32, &[(usize, f32)]) + 'static) -> Self {
+        self.spec.extras().row_sink = Some(Rc::new(sink));
         self
     }
 }

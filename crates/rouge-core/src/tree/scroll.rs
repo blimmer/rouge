@@ -1,17 +1,16 @@
 use super::layers::Slot;
 use super::{Element, ElementId, Tree};
-use crate::compositor::{LayerId, ScrollState};
+use crate::compositor::{LayerId, ScrollExtent};
+use crate::scroll::ScrollHandle;
 use crate::style::Dirty;
-use rouge_reactive::Signal;
-use rouge_render::{Point, Size};
+use rouge_render::Point;
 use std::mem::take;
 
 #[derive(Default)]
 pub(crate) struct ScrollSpec {
-    pub observer: Option<Signal<ScrollState>>,
-    pub(super) published: Point,
-    pub(super) target: Option<Point>,
-    pub(super) extent: (Size, Size),
+    pub handles: Vec<ScrollHandle>,
+    pub(super) pending: Option<Point>,
+    pub(super) extent: ScrollExtent,
 }
 
 impl Element {
@@ -25,28 +24,37 @@ impl Element {
 }
 
 impl Tree {
+    pub(crate) fn scroll_handle(&mut self, handle: u64, seq: u64, offset: Point, anchored: bool) {
+        if let Some(&id) = self.scroll_handles.get(&handle) {
+            self.scroll_to(id, offset, anchored);
+            if let Some(scroll) = self.elements.get(id).and_then(Element::scroll) {
+                let bound = scroll.handles.iter().filter(|bound| bound.id() == handle);
+                self.acked.extend(bound.map(|bound| (*bound, seq)));
+            }
+        }
+    }
+
     pub(crate) fn scroll_to(&mut self, id: ElementId, offset: Point, anchored: bool) {
-        let layer = self.layer_id(id, Slot::Content);
-        let Some(scroll) = self.elements.get_mut(id).and_then(Element::scroll_mut) else {
+        let Some(layer) = self.layer_id(id, Slot::Content) else {
             return;
         };
-        if scroll.published == offset {
-            return;
+        if anchored {
+            let current = self
+                .layers
+                .read()
+                .scroll(layer, self.now())
+                .map_or(Point::ZERO, |s| s.offset);
+            if self.layers.write().scroll_carry(layer, offset - current) {
+                self.mark(Dirty::Composite);
+                return;
+            }
         }
-        if anchored
-            && let Some(layer) = layer
-            && (self.layers).scroll_carry(layer, offset - scroll.published)
-        {
-            scroll.published = offset;
-            self.mark(Dirty::Composite);
-            return;
+        if let Some(scroll) = self.elements.get_mut(id).and_then(Element::scroll_mut) {
+            scroll.pending = Some(offset);
+            self.scrolled.push(id);
         }
-        scroll.target = Some(offset);
-        self.scrolled.push(id);
-        if let Some(layer) = self.layer_id(id, Slot::Content) {
-            self.layers.scroll_to(layer, offset);
-            self.mark(Dirty::Composite);
-        }
+        self.layers.write().scroll_to(layer, offset);
+        self.mark(Dirty::Composite);
     }
 
     pub(crate) fn drag_scroll_step(
@@ -77,8 +85,8 @@ impl Tree {
         if travel == 0.0 {
             return None;
         }
-        let state = self.layers.scroll(layer)?;
-        let delta = state.clamp(state.offset + Point::new(0.0, travel)).y - state.offset.y;
+        let state = self.layers.read().scroll(layer, self.now())?;
+        let delta = state.extent.clamp(state.offset + Point::new(0.0, travel)).y - state.offset.y;
         (delta != 0.0).then_some((layer, delta))
     }
 
@@ -89,45 +97,64 @@ impl Tree {
     }
 
     pub(crate) fn scroll_by(&mut self, layer: LayerId, delta: Point) {
-        self.layers.scroll_by(layer, delta);
+        self.layers.write().scroll_by(layer, delta);
         self.mark(Dirty::Composite);
     }
 
     pub(crate) fn scroll_drag(&mut self, layer: LayerId, delta: Point) {
-        self.layers.scroll_drag(layer, delta);
+        self.layers.write().scroll_drag(layer, delta);
         self.mark(Dirty::Composite);
     }
 
     pub(crate) fn scroll_release(&mut self, layer: LayerId, velocity: Point) {
-        self.layers.scroll_release(layer, velocity);
+        self.layers.write().scroll_release(layer, velocity);
         self.mark(Dirty::Composite);
     }
 
-    pub(super) fn publish_scroll(&mut self, id: ElementId) {
+    pub(super) fn publish_scroll(&self, id: ElementId) {
         let Some(element) = self.elements.get(id) else {
             return;
         };
-        let layer = element.layer(Slot::Content).filter(|_| {
-            element
-                .scroll()
-                .is_some_and(|scroll| scroll.target.is_none())
-        });
-        let Some(state) = layer.and_then(|layer| self.layers.scroll(layer.id)) else {
+        let Some(scroll) = element.scroll() else {
             return;
         };
-        if let Some(scroll) = self.elements[id].scroll_mut() {
-            scroll.published = state.offset;
-            if let Some(observer) = scroll.observer.filter(|o| o.is_alive()) {
-                observer.set_if_changed(state);
-            }
+        let Some(state) = element
+            .layer(Slot::Content)
+            .and_then(|layer| self.layers.read().scroll(layer.id, self.now()))
+        else {
+            return;
+        };
+        for handle in &scroll.handles {
+            handle.publish(state);
         }
     }
 
-    pub(super) fn settle_scroll_targets(&mut self) {
+    pub(crate) fn fence_crossing(&self, now: f64) -> Option<f64> {
+        let layers = self.layers.read();
+        let fenced = self.observers.iter().filter_map(|&id| {
+            let element = self.elements.get(id)?;
+            let anchored = element
+                .anchors()
+                .filter_map(|(anchor, _)| anchor.crossing(&layers, now));
+            let scrolled = element.scroll().and_then(|scroll| {
+                let layer = element.layer(Slot::Content)?.id;
+                let crossings = (scroll.handles.iter())
+                    .filter_map(|handle| layers.scroll_crossing(layer, handle.fence()?, now));
+                crossings.reduce(f64::min)
+            });
+            anchored.chain(scrolled).reduce(f64::min)
+        });
+        fenced.reduce(f64::min)
+    }
+
+    pub(crate) fn clear_pending_scroll(&mut self) {
         for id in take(&mut self.scrolled) {
             if let Some(scroll) = self.elements.get_mut(id).and_then(Element::scroll_mut) {
-                scroll.target = None;
+                scroll.pending = None;
             }
+        }
+        for (handle, seq) in take(&mut self.acked) {
+            handle.ack(seq);
         }
     }
 }

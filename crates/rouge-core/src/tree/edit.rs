@@ -729,12 +729,12 @@ impl Tree {
         let text = self.laid_out(leaf, system)?;
         let (height, fallback) = (text.layout.as_ref()?.size().1, text.content_size.height);
         let scroller = self.scroller(leaf);
-        let viewport = scroller.map_or(fallback, |(_, state)| state.viewport.height);
+        let viewport = scroller.map_or(fallback, |(_, state)| state.extent.viewport.height);
         let pitch = caret.height.max(1.0);
         let rows = ((viewport / pitch).floor() as usize).max(1);
         let travel = rows as f32 * pitch * if up { -1.0 } else { 1.0 };
         if let Some((scroller, state)) = scroller {
-            let target = state.clamp(state.offset + Point::new(0.0, travel));
+            let target = state.extent.clamp(state.offset + Point::new(0.0, travel));
             self.scroll_to(scroller, target, false);
         }
         let within = caret.y + travel;
@@ -795,7 +795,7 @@ impl Tree {
     fn scroller(&self, leaf: ElementId) -> Option<(ElementId, ScrollState)> {
         self.chain(leaf).into_iter().rev().skip(1).find_map(|id| {
             let layer = self.layer_id(id, Slot::Content)?;
-            Some((id, self.layers.scroll(layer)?))
+            Some((id, self.layers.read().scroll(layer, self.now())?))
         })
     }
 
@@ -862,10 +862,20 @@ impl Tree {
                 Rc::make_mut(&mut self.clipboard_target);
             }
         }
-        if let Some(signal) = signal.filter(|signal| signal.is_alive()) {
+        if let Some(signal) = signal.filter(Signal::is_alive) {
             signal.set_if_changed(range);
         }
         Some(synced)
+    }
+
+    fn mark_revealing(&mut self, id: ElementId) {
+        let Some(scope) = self.scope_mut(id) else {
+            return;
+        };
+        scope.revealing = true;
+        if !self.revealing_edits.contains(&id) {
+            self.revealing_edits.push(id);
+        }
     }
 
     fn settle(&mut self, id: ElementId, reveal: bool, system: &mut TextSystem) {
@@ -875,7 +885,9 @@ impl Tree {
         };
         let reveal = reveal || take(&mut scope.revealing);
         let Some(leaf) = head else {
-            scope.revealing = reveal;
+            if reveal {
+                self.mark_revealing(id);
+            }
             return;
         };
         let Some(text) = self.elements[leaf].kind.text_mut() else {
@@ -888,6 +900,34 @@ impl Tree {
         }
         self.mark_element(leaf, Dirty::Paint);
         if reveal {
+            if self.dirty.needs_layout() {
+                self.mark_revealing(id);
+            } else {
+                self.reveal_with(leaf, |tree| tree.caret_rect(id));
+            }
+        }
+    }
+
+    pub(super) fn reveal_edits(&mut self) {
+        if self.revealing_edits.is_empty() {
+            return;
+        }
+        for id in take(&mut self.revealing_edits) {
+            if !self
+                .elements
+                .get(id)
+                .and_then(|element| element.edit_scope())
+                .is_some_and(|scope| scope.revealing)
+            {
+                continue;
+            }
+            let Some(leaf) = self.head_leaf(id) else {
+                self.revealing_edits.push(id);
+                continue;
+            };
+            if let Some(scope) = self.scope_mut(id) {
+                scope.revealing = false;
+            }
             self.reveal_with(leaf, |tree| tree.caret_rect(id));
         }
     }

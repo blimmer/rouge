@@ -1,11 +1,13 @@
 use super::content::TextData;
 use super::layers::{LayerRef, LayerState, Slot};
-use super::paint::{CACHED, layer_mut};
-use super::{Element, ElementId, Kind, Tree};
+use super::paint::layer_mut;
+use super::{Element, ElementId, Kind, RowSink, Tree};
 use crate::canvas::CanvasMeasure;
+use crate::compositor::{LayerId, ScrollExtent};
 use crate::image::ImageSpec;
 use crate::style::{Dirty, base_layout};
 use crate::text::TextSystem;
+use rouge_reactive::Memo;
 use rouge_render::{Edges, Point, Rect, Size};
 use slotmap::{Key, KeyData, SecondaryMap, SlotMap};
 use std::iter::{Copied, Map};
@@ -25,21 +27,32 @@ use tracing::trace_span;
 
 const WRAP_TOLERANCE: f32 = 1.0;
 
-#[derive(Clone, Copy)]
-struct Space {
-    origin: Point,
-    anchor: Point,
-    cached: bool,
-}
-
 struct LayoutCx<'a> {
     text_system: &'a mut TextSystem,
     moved: Vec<LayerRef>,
+    order: u32,
+}
+
+pub(crate) struct MeasuredRows {
+    sink: RowSink,
+    width: f32,
+    rows: Vec<(Memo<usize>, f32)>,
+}
+
+impl MeasuredRows {
+    pub(crate) fn deliver(self) {
+        let alive = self.rows.into_iter().filter(|(index, _)| index.is_alive());
+        let rows: Vec<_> = alive
+            .map(|(index, height)| (index.get_untracked(), height))
+            .collect();
+        (self.sink)(self.width, &rows);
+    }
 }
 
 #[derive(Clone, Copy)]
 struct Parent {
     origin: Point,
+    shift: Point,
     unrounded: Offset<f32>,
     containing: Offset<f32>,
 }
@@ -79,11 +92,12 @@ fn element(node: NodeId) -> ElementId {
 }
 
 impl Tree {
-    pub(crate) fn layout(&mut self, text_system: &mut TextSystem) -> bool {
+    pub(crate) fn layout(&mut self, text_system: &mut TextSystem) -> Option<Vec<MeasuredRows>> {
         self.resolve_styles();
         if !self.dirty.needs_layout() {
-            return false;
+            return None;
         }
+        self.relaid_out();
         let _layout = trace_span!("layout").entered();
         let root = node(self.root);
         let available = Extent {
@@ -101,18 +115,18 @@ impl Tree {
         let mut cx = LayoutCx {
             text_system,
             moved: Vec::new(),
-        };
-        let space = Space {
-            origin: Point::ZERO,
-            anchor: Point::ZERO,
-            cached: false,
+            order: 0,
         };
         let parent = Parent {
             origin: Point::ZERO,
+            shift: Point::ZERO,
             unrounded: Offset::ZERO,
             containing: Offset::ZERO,
         };
-        if self.resolve_bounds(self.root, parent, space, &mut cx) {
+        if self
+            .resolve_bounds(self.root, parent, Point::ZERO, None, &mut cx)
+            .0
+        {
             cx.moved.push((self.root, Slot::Own));
         }
         for layer in cx.moved {
@@ -122,17 +136,38 @@ impl Tree {
         }
         self.stats.layouts += 1;
         self.refresh_selections();
+        self.reveal_edits();
         self.dirty = Dirty::Paint;
-        true
+        self.relink();
+        self.sync_links();
+        Some(self.measured_rows())
+    }
+
+    fn measured_rows(&self) -> Vec<MeasuredRows> {
+        let lists = self.measured_lists.iter().copied();
+        let measured = lists.filter(|id| self.is_connected(*id)).filter_map(|id| {
+            let window = &self.elements[id];
+            let rows = window.children.iter().filter_map(|row| {
+                let row = &self.elements[*row];
+                Some((row.extras()?.virtual_row?, row.bounds.size.height))
+            });
+            Some(MeasuredRows {
+                sink: window.extras()?.row_sink.clone()?,
+                width: window.bounds.size.width,
+                rows: rows.collect(),
+            })
+        });
+        measured.collect()
     }
 
     fn resolve_bounds(
         &mut self,
         id: ElementId,
         parent: Parent,
-        mut space: Space,
+        mut space: Point,
+        mut outer: Option<LayerId>,
         cx: &mut LayoutCx<'_>,
-    ) -> bool {
+    ) -> (bool, bool) {
         self.stats.bounds_visited += 1;
         let node = &self.layouts[id];
         let style = &node.style;
@@ -149,6 +184,8 @@ impl Tree {
             parent.containing
         };
         let element = &mut self.elements[id];
+        element.order = cx.order;
+        cx.order += 1;
         let (padding, border) = (layout.padding, layout.border);
         if let Some(text) = element.kind.text_mut() {
             let content_width =
@@ -178,26 +215,42 @@ impl Tree {
             access.dirty.push(id);
         }
         element.bounds = bounds;
+        let glides = element.layers[Slot::Own as usize].is_none()
+            && !element.painted.is_empty()
+            && (element.extras())
+                .and_then(|extras| extras.layout_transition)
+                .is_some_and(|transition| {
+                    element.painted.origin != origin - space
+                        || (transition.size && element.painted.size != size)
+                });
+        if glides {
+            let frame = element.painted;
+            self.glide(id, frame);
+        }
+        let element = &mut self.elements[id];
         let within = |from: Point| Rect {
             origin: origin - from,
             size,
         };
-        let mut enter = |layer: &mut Option<Box<LayerState>>, space: &mut Space| {
+        let mut enter = |layer: &mut Option<Box<LayerState>>, space: &mut Point| {
             let layer = layer.as_mut()?;
-            let frame = within(space.origin);
+            let frame = within(*space);
             if layer.frame.replace(frame) != Some(frame) {
-                self.layers.set_frame(layer.id, frame);
+                self.layers.write().set_frame(layer.id, frame);
             }
-            (space.origin, space.anchor) = (origin, origin);
+            self.layers.write().set_parent(layer.id, outer);
+            (*space, outer) = (origin, Some(layer.id));
             Some(layer.id)
         };
         let [own, content] = &mut element.layers;
         let contained = content.is_some();
         let layered = enter(own, &mut space).is_some();
-        let painted = within(space.anchor);
+        let painted = within(space);
         let was = replace(&mut element.painted, painted);
         let resized = was.size != size || element.border != border;
         let moved = resized || was.origin != painted.origin;
+        let shift = painted.origin - was.origin;
+        let relocated = resized || shift != parent.shift;
         element.border = border;
         if let Some(scroller) = enter(content, &mut space)
             && let Some(scroll) = element.scroll_mut()
@@ -210,46 +263,45 @@ impl Tree {
                 viewport.width + layout.scroll_width(),
                 viewport.height + layout.scroll_height(),
             );
-            if replace(&mut scroll.extent, (viewport, content)) != (viewport, content) {
-                self.layers.set_scroll_extent(scroller, viewport, content);
-                if let Some(target) = scroll.target {
-                    self.layers.scroll_to(scroller, target);
+            let extent = ScrollExtent { viewport, content };
+            if replace(&mut scroll.extent, extent) != extent {
+                self.layers
+                    .write()
+                    .set_scroll_extent(scroller, viewport, content);
+                if let Some(target) = scroll.pending {
+                    self.layers.write().scroll_to(scroller, target);
                 }
             }
         }
         let parent = Parent {
             origin,
+            shift: if contained { Point::ZERO } else { shift },
             unrounded,
             containing,
         };
-        let cached = space.cached;
         let count = element.children.len();
-        let within = Space {
-            origin: space.origin,
-            anchor: if cached { origin } else { space.anchor },
-            cached: count >= CACHED,
-        };
-        let mut inner = false;
+        let (mut inner, mut reshaped) = (false, false);
         for i in 0..count {
             let child = self.elements[id].children[i];
-            inner |= self.resolve_bounds(child, parent, within, cx);
+            let (moved, changed) = self.resolve_bounds(child, parent, space, outer, cx);
+            (inner, reshaped) = (inner || moved, reshaped || changed);
+        }
+        if resized || reshaped {
+            self.elements[id].stamp = self.epoch;
         }
         if contained {
             if inner {
                 cx.moved.push((id, Slot::Content));
             }
-            inner = false;
+            (inner, reshaped) = (false, false);
         }
         if layered {
             if moved || inner {
                 cx.moved.push((id, Slot::Own));
             }
-            return false;
+            return (false, false);
         }
-        if cached && (resized || inner) {
-            self.pieces.forget(id);
-        }
-        moved || inner
+        (moved || inner, relocated || reshaped)
     }
 
     pub(super) fn invalidate_layout(&mut self, id: ElementId) {
