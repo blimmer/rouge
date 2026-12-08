@@ -1,7 +1,7 @@
 use rouge_core::testing::{TestResult, TestUiBuilder};
 use rouge_core::{
-    Appearance, EditAction, MenuItem, Point, Styled, WindowCommand, appearance, div, editable,
-    route, window_focused, window_handle,
+    Appearance, EditAction, KeyConvention, Menu, MenuItem, Point, Styled, WindowCommand,
+    appearance, div, editable, route, window_focused, window_handle,
 };
 use rouge_reactive::signal;
 
@@ -61,6 +61,39 @@ fn menu_callbacks_run_in_the_dispatching_windows_scope() -> TestResult {
         matches!(&other.take_window_commands()[..], [WindowCommand::SetTitle(title)] if title == "callback")
     );
     assert!(ui.take_window_commands().is_empty());
+    Ok(())
+}
+
+#[rouge_core::test]
+fn app_menu_shortcuts_built_before_a_window_follow_that_windows_convention() -> TestResult {
+    let menus = vec![Menu::app("Demo", Vec::new())];
+    let Some(MenuItem::Item {
+        shortcut: Some(quit),
+        ..
+    }) = menus[0].items.last()
+    else {
+        return Err("the app menu has no quit shortcut".into());
+    };
+    for (convention, quits, ignored, label) in [
+        (KeyConvention::Apple, "meta-q", "ctrl-q", "⌘Q"),
+        (KeyConvention::Standard, "ctrl-q", "meta-q", "Ctrl+Q"),
+    ] {
+        let mut ui = TestUiBuilder::default()
+            .convention(convention)
+            .menus(menus.clone())
+            .build(div);
+        assert_eq!(quit.display(ui.convention()), label);
+        ui.press(ignored);
+        assert!(
+            ui.take_window_commands().is_empty(),
+            "`{ignored}` with {convention:?}"
+        );
+        ui.press(quits);
+        assert!(
+            matches!(&ui.take_window_commands()[..], [WindowCommand::Quit]),
+            "`{quits}` with {convention:?}"
+        );
+    }
     Ok(())
 }
 

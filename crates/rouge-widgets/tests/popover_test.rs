@@ -584,7 +584,7 @@ fn a_tooltip_shows_a_shortcut_in_a_key_cap_or_rich_content() -> TestResult {
     assert!(ui.wait_until(|ui| ui.text_bounds("Copy link").is_some()));
     let label = ui.text_bounds("Copy link").ok_or("no label")?;
     let key = ui
-        .text_bounds(&"secondary-c".into_chord().display())
+        .text_bounds(&"secondary-c".into_chord().display(ui.convention()))
         .ok_or("no shortcut")?;
     assert!(
         key.origin.x >= label.max().x,

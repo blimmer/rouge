@@ -8,8 +8,8 @@ use crate::platform::{LINE_SCROLL, css_cursor, default_menus, warn, web_engine, 
 use crate::profile::{ProfileSettings, subscribe};
 use js_sys::{Array, Error as JsError, Function, Reflect};
 use rouge_core::{
-    Appearance, EditAction, Font, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Pacing, Point,
-    PointerButton, TouchPhase, Ui, WindowCommand, WindowId,
+    Appearance, EditAction, Font, ImeEvent, InputKind, KeyConvention, KeyEvent, Menu, Modifiers,
+    Pacing, Point, PointerButton, TouchPhase, Ui, WindowCommand, WindowId,
 };
 use rouge_reactive::Runtime;
 use rouge_render::{Edges, Gpu, Warmup};
@@ -462,7 +462,6 @@ struct Host {
     canvas: HtmlCanvasElement,
     input: HtmlTextAreaElement,
     probe: Element,
-    mac: bool,
     state: RefCell<State>,
     id: u64,
     waking: Cell<bool>,
@@ -541,6 +540,7 @@ impl Host {
                 epoch: compositor.epoch,
                 appearance: appearance(&window),
                 input: input_kind(&window),
+                convention: convention(&window),
                 menus,
                 fonts,
                 system_fonts: false,
@@ -570,7 +570,6 @@ impl Host {
         let observer = ResizeObserver::new(measured.as_ref().unchecked_ref())?;
         let listeners = listeners(&slot, &window, &document, &canvas, &input)?;
         let host = Rc::new(Host {
-            mac: is_mac(&window),
             id,
             waking: Cell::new(false),
             window,
@@ -1099,19 +1098,15 @@ impl Host {
             return;
         }
         let ui = state.driver.ui();
-        let primary = if self.mac {
-            event.meta_key()
-        } else {
-            event.ctrl_key()
-        };
-        if primary
+        let modifiers = modifiers(event);
+        if ui.convention().command(modifiers)
             && ui.accepts_text()
             && matches!(event.key().to_ascii_lowercase().as_str(), "x" | "c" | "v")
         {
             return;
         }
         let mut key = KeyEvent::new(dom_key(&event.key(), &event.code(), event.shift_key()))
-            .with_modifiers(modifiers(event));
+            .with_modifiers(modifiers);
         key.repeat = event.repeat();
         let handled = if name == "keydown" {
             ui.key_down(key)
@@ -1370,6 +1365,14 @@ fn input_kind(window: &Window) -> InputKind {
     }
 }
 
+fn convention(window: &Window) -> KeyConvention {
+    if is_mac(window) {
+        KeyConvention::Apple
+    } else {
+        KeyConvention::Standard
+    }
+}
+
 fn is_mac(window: &Window) -> bool {
     let navigator = window.navigator();
     let platform = field(&field(&navigator, "userAgentData"), "platform")
@@ -1386,5 +1389,6 @@ fn modifiers(event: &JsValue) -> Modifiers {
         alt: flag("altKey"),
         shift: flag("shiftKey"),
         meta: flag("metaKey"),
+        command: false,
     }
 }

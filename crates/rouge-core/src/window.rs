@@ -222,7 +222,7 @@ impl EditAction {
         let Key::Character(key) = &event.key else {
             return None;
         };
-        if !event.modifiers.command() {
+        if !event.command() {
             return None;
         }
         if key == "y" {

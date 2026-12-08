@@ -122,7 +122,9 @@ impl Tree {
             .filter_map(|id| self.elements.get(*id)?.extras());
         for extras in extras {
             for (chord, action) in &extras.bindings {
-                let event = KeyEvent::new(chord.key.clone()).with_modifiers(chord.modifiers);
+                let event = KeyEvent::new(chord.key.clone())
+                    .with_modifiers(chord.modifiers)
+                    .with_convention(self.convention);
                 if seen.iter().any(|chord| chord.matches(&event)) {
                     continue;
                 }

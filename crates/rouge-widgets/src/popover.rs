@@ -9,7 +9,7 @@ use rouge_core::view;
 use rouge_core::{
     Anchor, AnyView, BuildCx, Chord, Container, DelegateStyle, Div, IntoChord, IntoProp, Key,
     Placed, Placement, Point, PointerEvent, Pose, Prop, Rect, Size, Styled, View, anchor, div,
-    dynamic, occlusions, overlay, scroll, show, text,
+    dynamic, key_convention, occlusions, overlay, scroll, show, text,
 };
 use rouge_reactive::{Signal, Task, memo, on_cleanup, signal, sleep, spawn, untrack};
 use std::cell::Cell;
@@ -321,7 +321,7 @@ impl View for Tooltip {
                 );
                 let keys = shortcut
                     .as_ref()
-                    .map(|chord| view! { <kbd>{chord.display()}</kbd> });
+                    .map(|chord| view! { <kbd>{chord.display(key_convention())}</kbd> });
                 let bubble = view! {
                     <div pass_through flex items_center gap=Space::X2 px=Space::X2 py=Space::X1
                          material=Material::Glass rounded=Radius::Control>

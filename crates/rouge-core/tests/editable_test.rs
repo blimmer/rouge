@@ -1,4 +1,4 @@
-use crate::common::{focused, preedit};
+use crate::common::{focused, focused_in, preedit};
 
 use rouge_core::Wake;
 use rouge_core::editor::{
@@ -10,9 +10,9 @@ use rouge_core::testing::{
     BLUE, RED, TestResult, TestUi, TestUiBuilder, WHITE, assert_near, counter,
 };
 use rouge_core::{
-    Apply, ClipboardMedia, Color, EditAction, Editable, ImeEvent, Key, MemoryClipboard, Modifiers,
-    Point, PointerButton, Rect, SpanStyle, Styled, div, editable, editable_document, scroll,
-    virtual_list,
+    Apply, ClipboardMedia, Color, EditAction, Editable, ImeEvent, Key, KeyConvention,
+    MemoryClipboard, Modifiers, Point, PointerButton, Rect, SpanStyle, Styled, div, editable,
+    editable_document, scroll, virtual_list,
 };
 use rouge_reactive::{Scope, Signal, signal};
 use rouge_render::headless::Image;
@@ -75,6 +75,40 @@ fn clipboard_shortcuts_copy_cut_and_paste() {
         "line one line twoline one line two",
         "newlines are flattened in one line"
     );
+}
+
+#[rouge_core::test]
+fn word_line_and_command_keys_follow_the_key_convention() {
+    use KeyConvention::{Apple, Standard};
+    for (convention, keys, edited) in [
+        (Apple, "alt-left", "one two |three"),
+        (Apple, "home alt-right", "one| two three"),
+        (Apple, "alt-backspace", "one two |"),
+        (Apple, "meta-left", "|one two three"),
+        (Apple, "home meta-right", "one two three|"),
+        (Apple, "meta-up", "|one two three"),
+        (Apple, "meta-a", "|"),
+        (Apple, "cmd-a", "|"),
+        (Apple, "ctrl-a", "one two three|"),
+        (Apple, "x meta-z", "one two three|"),
+        (Apple, "x meta-z meta-shift-z", "one two threex|"),
+        (Standard, "ctrl-left", "one two |three"),
+        (Standard, "home ctrl-right", "one| two three"),
+        (Standard, "ctrl-backspace", "one two |"),
+        (Standard, "alt-left", "one two thre|e"),
+        (Standard, "meta-left", "one two thre|e"),
+        (Standard, "ctrl-a", "|"),
+        (Standard, "cmd-a", "|"),
+        (Standard, "meta-a", "one two three|"),
+        (Standard, "x ctrl-z ctrl-shift-z", "one two threex|"),
+    ] {
+        let builder = TestUiBuilder::default().convention(convention);
+        let (value, mut ui) = focused_in(builder, "one two three");
+        ui.press("end");
+        ui.press(keys);
+        ui.type_text("|");
+        assert_eq!(value.get(), edited, "`{keys}` with {convention:?}");
+    }
 }
 
 #[rouge_core::test]

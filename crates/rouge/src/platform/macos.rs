@@ -10,7 +10,7 @@ use muda::{
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSImage, NSView};
 use objc2_foundation::NSData;
-use rouge_core::{Chord, Clipboard, Key, Menu, MenuItem, Ui};
+use rouge_core::{Chord, Clipboard, Key, KeyConvention, Menu, MenuItem, Ui};
 use rouge_render::{Color, Presenter};
 use std::collections::HashMap;
 #[cfg(feature = "persist")]
@@ -208,17 +208,18 @@ fn build_menu(menu: Menu, actions: &mut HashMap<MenuId, MenuItem>) -> Result<Sub
 }
 
 fn accelerator(chord: &Chord) -> Option<KeyAccelerator> {
+    let held = KeyConvention::Apple.resolve(chord.modifiers);
     let mut modifiers = Modifiers::empty();
-    if chord.modifiers.ctrl {
+    if held.ctrl {
         modifiers |= Modifiers::CONTROL;
     }
-    if chord.modifiers.meta {
+    if held.meta {
         modifiers |= Modifiers::META;
     }
-    if chord.modifiers.alt {
+    if held.alt {
         modifiers |= Modifiers::ALT;
     }
-    if chord.modifiers.shift {
+    if held.shift {
         modifiers |= Modifiers::SHIFT;
     }
     let named = match &chord.key {

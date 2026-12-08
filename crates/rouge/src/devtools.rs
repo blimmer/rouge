@@ -7,7 +7,7 @@ pub(crate) use overlay::Overlay;
 use crate::driver::Driver;
 use crate::platform::warn;
 use rouge_core::inspect::{Actor, InspectError, Journal, Step, Turn, perform};
-use rouge_core::{Modifiers, Ui, WindowId};
+use rouge_core::{KeyConvention, Modifiers, Ui, WindowId};
 use rouge_inspect::{Command, Reply, Request, socket_dir};
 use rouge_render::{Point, Rect};
 use server::{Asked, Server};
@@ -360,7 +360,7 @@ impl Devtools {
                 ..
             } if event.state == ElementState::Pressed => {
                 let escape = event.logical_key == Key::Named(NamedKey::Escape);
-                let chord = modifiers.command() && modifiers.shift;
+                let chord = KeyConvention::default().command(modifiers) && modifiers.shift;
                 let picks = matches!(&event.logical_key, Key::Character(key) if chord && key.eq_ignore_ascii_case("c"));
                 let choosing = matches!(pane.picking, Picking::Choosing(_));
                 if picks || (escape && choosing) {

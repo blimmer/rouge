@@ -13,7 +13,7 @@ use rouge_core::Role;
 use rouge_core::access::Role as AccessRole;
 use rouge_core::{
     Apply, BuildCx, Container, DelegateStyle, Div, Key, Menu, Placement, Point, PointerButton,
-    StyleDelta, Styled, View, anchor, component, div, text, view,
+    StyleDelta, Styled, View, anchor, component, div, key_convention, text, view,
 };
 use rouge_reactive::{Signal, signal};
 use std::rc::Rc;
@@ -130,7 +130,7 @@ fn render_items(
                 let icon = icon.clone().map(|icon| Icon::new(icon, fg));
                 let shortcut = shortcut
                     .as_ref()
-                    .map(|chord| view! { <kbd>{chord.display()}</kbd> });
+                    .map(|chord| view! { <kbd>{chord.display(key_convention())}</kbd> });
                 let row = view! {
                     <list_row test_id=id role=AccessRole::MenuItem on_click={move || clicked()}>
                         {icon}

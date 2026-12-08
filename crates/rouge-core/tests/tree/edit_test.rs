@@ -1,8 +1,8 @@
 use crate::common::preedit;
-use crate::common::{field, focused};
+use crate::common::{field, focused, focused_in};
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{
-    APPLE, EditAction, ImeEvent, Key, KeyEvent, Point, PointerButton, Styled, div, editable,
+    EditAction, ImeEvent, Key, KeyConvention, KeyEvent, Point, PointerButton, Styled, div, editable,
 };
 use rouge_reactive::signal;
 use std::cell::RefCell;
@@ -32,7 +32,8 @@ fn typing_inserts_at_the_caret_and_updates_the_signal() {
 
 #[rouge_core::test]
 fn selection_keys_replace_delete_and_move_by_word() {
-    let (value, mut ui) = focused("one two three");
+    let builder = TestUiBuilder::default().convention(KeyConvention::Standard);
+    let (value, mut ui) = focused_in(builder, "one two three");
     ui.press("cmd-a");
     ui.type_text("x");
     assert_eq!(value.get(), "x", "typing replaces the selection");
@@ -40,11 +41,7 @@ fn selection_keys_replace_delete_and_move_by_word() {
     value.set("one two three".into());
     ui.advance(0.0);
     ui.press("end");
-    ui.press(if APPLE {
-        "alt-backspace"
-    } else {
-        "ctrl-backspace"
-    });
+    ui.press("ctrl-backspace");
     assert_eq!(value.get(), "one two ");
     ui.press("shift-home");
     ui.press("backspace");
