@@ -1,8 +1,8 @@
 use crate::common::below;
-use rouge_core::testing::{RED, TestResult, TestUiBuilder, WHITE, counter};
+use rouge_core::testing::{RED, TestResult, TestUi, TestUiBuilder, WHITE, counter};
 use rouge_core::{
-    Color, Link, Point, Pose, Rect, Scrollable, Size, Styled, Tween, anchor, div, scroll,
-    scroll_handle, show,
+    Color, Leader, Link, Point, Pose, Rect, ScrollHandle, Scrollable, Size, Styled, Tween, anchor,
+    div, scroll, scroll_handle, show,
 };
 use rouge_reactive::signal;
 
@@ -202,32 +202,52 @@ fn an_exiting_follower_fades_where_it_was_even_when_its_leader_goes_with_it() ->
 }
 
 #[rouge_core::test]
-fn sticky_and_linear_links_place_a_child_by_its_scrollers_offset() {
-    let sticky = Link::Sticky {
-        lo: 100.0,
-        hi: 300.0,
-    };
+fn a_linear_link_translates_by_a_clamped_multiple_of_the_offset() {
     let linear = Link::Linear {
         factor: 0.25,
         max: 40.0,
         horizontal: false,
     };
-    for (name, link, offsets, expected) in [
-        (
-            "sticky layers pin within their range of the offset",
-            sticky,
-            [0.0, 200.0, 500.0],
-            [Some(100.0), Some(0.0), Some(-200.0)],
-        ),
-        (
-            "linear links translate by a clamped multiple of the offset",
-            linear,
-            [0.0, 100.0, 800.0],
-            [Some(0.0), Some(25.0), Some(40.0)],
-        ),
+    assert_eq!(
+        linked_y(linear, [0.0, 100.0, 800.0]),
+        [Some(0.0), Some(25.0), Some(40.0)]
+    );
+}
+
+#[rouge_core::test]
+fn a_sticky_child_pins_below_its_scrollers_top_until_its_parent_scrolls_away() -> TestResult {
+    let bound = scroll_handle();
+    for (name, leader, handle) in [
+        ("the nearest scroller", Leader::Scroller, None),
+        ("a scroll handle", Leader::Scroll(bound), Some(bound)),
     ] {
-        assert_eq!(linked_y(link, offsets), expected, "{name}");
+        let (mut ui, handle) = sticky_section(leader, handle, || {});
+        for (offset, expected, place) in [
+            (0.0, 50.0, "rests in the content"),
+            (120.0, 8.0, "pins below the top"),
+            (300.0, -70.0, "leaves with its parent"),
+        ] {
+            handle.scroll_to(Point::new(0.0, offset));
+            ui.advance(0.0);
+            assert_eq!(ui.rect_of("header")?.origin.y, expected, "{name}: {place}");
+        }
     }
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_pinned_sticky_child_takes_clicks_and_scrolling_it_needs_no_layout_or_paint() -> TestResult {
+    let (clicks, clicked) = counter();
+    let (mut ui, handle) = sticky_section(Leader::Scroller, None, clicked);
+    let ((), work) = ui.measure(|ui| {
+        handle.scroll_to(Point::new(0.0, 120.0));
+        ui.advance(0.0);
+    })?;
+    work.at_most(&[("layouts", 0), ("paints", 0)])?;
+    assert_eq!(ui.rect_of("header")?.origin.y, 8.0);
+    ui.click(Point::new(10.0, 18.0));
+    assert_eq!(clicks.get(), 1, "hits land where it is drawn");
+    Ok(())
 }
 
 #[rouge_core::test]
@@ -297,4 +317,33 @@ fn linked_y(link: Link, offsets: [f32; 3]) -> [Option<f32>; 3] {
         ui.advance(0.0);
         ui.bounds_of("linked").map(|bounds| bounds.origin.y)
     })
+}
+
+fn sticky_section(
+    leader: Leader,
+    bound: Option<ScrollHandle>,
+    on_click: impl Fn() + 'static,
+) -> (TestUi, ScrollHandle) {
+    TestUiBuilder::default()
+        .size(100.0, 100.0)
+        .build_with(move || {
+            let handle = bound.unwrap_or_else(scroll_handle);
+            let header = div()
+                .test_id("header")
+                .absolute()
+                .top(0.0)
+                .w(100.0)
+                .h(20.0)
+                .linked(leader, Link::Sticky { top: 8.0 })
+                .on_click(move |_| on_click());
+            let section = div().relative().h(200.0).child(header);
+            let content = div()
+                .child(div().h(50.0))
+                .child(section)
+                .child(div().h(1000.0));
+            (
+                scroll().size_full().scroll_handle(handle).child(content),
+                handle,
+            )
+        })
 }

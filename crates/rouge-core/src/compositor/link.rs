@@ -7,8 +7,7 @@ use rouge_render::{Point, Rect, Size};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Link {
     Sticky {
-        lo: f32,
-        hi: f32,
+        top: f32,
     },
     Linear {
         factor: f32,
@@ -35,9 +34,13 @@ impl Link {
         matches!(self, Link::Align { .. } | Link::Offset { .. })
     }
 
-    pub(crate) fn scrolled(self, scroll: Point) -> Point {
+    pub(crate) fn scrolled(self, scroll: Point, span: Rect, size: Size) -> Point {
         match self {
-            Link::Sticky { lo, hi } => Point::new(0.0, scroll.y.clamp(lo, hi.max(lo)) - scroll.y),
+            Link::Sticky { top } => {
+                let lo = span.origin.y - top;
+                let hi = lo + (span.size.height - size.height).max(0.0);
+                Point::new(0.0, scroll.y.clamp(lo, hi) - lo)
+            }
             Link::Linear {
                 factor,
                 max,
@@ -84,6 +87,7 @@ pub(crate) struct Lead(pub(crate) LayerId, pub(crate) Rect);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Leader {
     Scroll(ScrollHandle),
+    Scroller,
     Anchor(Anchor),
     Rect(Rect),
 }

@@ -2,7 +2,6 @@ use super::{ElementId, Extras, Tree};
 use crate::animation::{Keyframes, LayoutTransition, Pose, PoseProp, Timing};
 use crate::compositor::{EffectSlot, LayerId, Lead, Leader, Link, MotionId};
 use crate::motion::{MotionMap, MotionOp};
-use crate::scroll::ScrollHandle;
 use crate::style::{Dirty, REST, Style};
 use rouge_render::{Color, Corners, EffectInstance, Point, Rect, SurfaceId};
 use std::iter::successors;
@@ -429,7 +428,10 @@ impl Tree {
         };
         let shown = !element.bounds.is_empty();
         let lead = match linked.leader {
-            Leader::Scroll(handle) => self.scroll_lead(handle),
+            Leader::Scroll(handle) => (self.scroll_handles.get(&handle.id()))
+                .and_then(|&scroller| self.scroll_lead(scroller, id, linked.link)),
+            Leader::Scroller => (self.scroller_of(id))
+                .and_then(|scroller| self.scroll_lead(scroller, id, linked.link)),
             Leader::Rect(rect) => self.window_lead(rect),
             Leader::Anchor(anchor) => (anchor.element())
                 .and_then(|leader| self.lead_of(leader, id))
@@ -450,17 +452,34 @@ impl Tree {
         }
     }
 
-    fn scroll_lead(&self, handle: ScrollHandle) -> Option<Lead> {
-        let &id = self.scroll_handles.get(&handle.id())?;
-        let layer = self.elements.get(id)?.layer(Slot::Content)?;
-        let size = layer.frame.unwrap_or_default().size;
-        Some(Lead(
-            layer.id,
-            Rect {
+    fn scroll_lead(&self, scroller: ElementId, follower: ElementId, link: Link) -> Option<Lead> {
+        let element = self.elements.get(scroller)?;
+        let layer = element.layer(Slot::Content)?;
+        let rect = match link {
+            Link::Sticky { .. } => {
+                let follower = self.elements.get(follower)?;
+                let parent = self.elements.get(follower.parent?)?;
+                let top = follower.bounds.origin.y - element.bounds.origin.y - element.border.top;
+                Rect::new(
+                    0.0,
+                    top,
+                    follower.bounds.size.width,
+                    parent.bounds.max().y - follower.bounds.origin.y,
+                )
+            }
+            _ => Rect {
                 origin: Point::ZERO,
-                size,
+                size: layer.frame.unwrap_or_default().size,
             },
-        ))
+        };
+        Some(Lead(layer.id, rect))
+    }
+
+    fn scroller_of(&self, id: ElementId) -> Option<ElementId> {
+        successors(self.elements.get(id)?.parent, |id| {
+            self.elements.get(*id)?.parent
+        })
+        .find(|id| self.elements[*id].scroll().is_some())
     }
 
     fn window_lead(&self, rect: Rect) -> Option<Lead> {

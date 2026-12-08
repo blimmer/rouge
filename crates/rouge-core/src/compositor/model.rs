@@ -665,7 +665,8 @@ impl LayerModel {
         };
         if !link.is_spatial() {
             let scroll = self.scroll_offset(source, at);
-            return scroll.map_or(Point::ZERO, |scroll| link.scrolled(scroll));
+            let size = layer.core.frame.unwrap_or_default().size;
+            return scroll.map_or(Point::ZERO, |scroll| link.scrolled(scroll, rect, size));
         }
         let parent = |resting| {
             (layer.core.parent)

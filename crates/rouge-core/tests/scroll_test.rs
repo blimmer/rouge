@@ -5,8 +5,8 @@ use rouge_core::testing::{
 };
 use rouge_core::view;
 use rouge_core::{
-    Align, Color, DragAxis, DragEvent, IntoProp, Point, Pose, RectFence, RowHeight, ScrollEvent,
-    ScrollExtent, ScrollHandle, Scrollable, Size, SpanFence, Styled, TouchPhase, View,
+    Align, Color, DragAxis, DragEvent, IntoProp, Leader, Link, Point, Pose, RectFence, RowHeight,
+    ScrollEvent, ScrollExtent, ScrollHandle, Scrollable, Size, SpanFence, Styled, TouchPhase, View,
     VirtualItems, VirtualListHandle, VirtualSource, div, dynamic, scroll, scroll_handle, show,
     text, virtual_list, virtual_list_handle, virtual_row_index,
 };
@@ -714,6 +714,52 @@ fn content_insets_keep_the_partial_anchor_when_rows_change_height() -> TestResul
         45.0
     );
     assert!(!ui.update(), "the anchor settles");
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_rows_sticky_toolbar_stays_in_view_while_the_row_is_partly_scrolled_off() -> TestResult {
+    let handle = virtual_list_handle();
+    let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {
+        virtual_list(
+            || 100,
+            40.0,
+            |index| {
+                let toolbar = div()
+                    .test_id(format!("toolbar-{index}"))
+                    .absolute()
+                    .top(-12.0)
+                    .right(0.0)
+                    .w(40.0)
+                    .h(16.0)
+                    .linked(Leader::Scroller, Link::Sticky { top: 0.0 });
+                div().relative().h(40.0).child(toolbar)
+            },
+        )
+        .content_insets(16.0, 24.0)
+        .handle(handle)
+        .size_full()
+    });
+    ui.update();
+    for (offset, row_20, row_21, place) in [
+        (
+            826.0,
+            0.0,
+            18.0,
+            "pins to the top while its row is partly off",
+        ),
+        (
+            846.0,
+            -6.0,
+            0.0,
+            "leaves with its row as the next toolbar pins",
+        ),
+    ] {
+        handle.scroll_to(Point::new(0.0, offset));
+        ui.update();
+        assert_eq!(ui.rect_of("toolbar-20")?.origin.y, row_20, "{place}");
+        assert_eq!(ui.rect_of("toolbar-21")?.origin.y, row_21, "{place}");
+    }
     Ok(())
 }
 
