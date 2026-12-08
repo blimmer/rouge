@@ -158,6 +158,53 @@ fn reconciling_holds_the_given_values_in_their_order_and_keeps_equal_entries() {
     assert_eq!((kept_runs.get(), list_runs.get()), (1, 2));
 }
 
+#[test]
+fn key_order_standalone_operations_keep_ranks_and_bump_generations() {
+    let mut order = KeyOrder::new();
+    assert!(order.is_empty());
+    assert!(order == KeyOrder::default());
+
+    order.push_back("b");
+    order.push_front("a");
+    order.push_back("c");
+    order.push_back("b");
+    assert_eq!(order.len(), 3);
+    assert_eq!(order.index_of(&"a"), Some(0));
+    assert_eq!(order.index_of(&"b"), Some(1));
+    assert_eq!(order.index_of(&"c"), Some(2));
+
+    let first_b = order.entry(1).copied();
+    assert_eq!(order.remove_key(&"b"), Some(1));
+    assert_eq!(order.remove_key(&"b"), None);
+    assert_eq!(order.index_of(&"c"), Some(1));
+
+    order.push_front("b");
+    assert_eq!(order.index_of(&"b"), Some(0));
+    assert_ne!(order.entry(0).copied(), first_b);
+    assert_eq!(first_b.and_then(|entry| order.position(&entry)), None);
+    assert_eq!(
+        order.entry(0).and_then(|entry| order.position(entry)),
+        Some(0)
+    );
+
+    order.move_to(0, 2);
+    assert_eq!(order.get(0), Some(&"a"));
+    assert_eq!(order.get(1), Some(&"c"));
+    assert_eq!(order.get(2), Some(&"b"));
+    assert_eq!(order.index_of(&"b"), Some(2));
+
+    assert_eq!(order.remove(1), "c");
+    assert_eq!(order.len(), 2);
+    assert_eq!(order.get(0), Some(&"a"));
+    assert_eq!(order.get(1), Some(&"b"));
+    assert_eq!(order.index_of(&"c"), None);
+
+    let from_keys: KeyOrder<_> = ["x", "y"].into_iter().collect();
+    assert_eq!(from_keys.len(), 2);
+    assert_eq!(from_keys.index_of(&"x"), Some(0));
+    assert_eq!(from_keys.index_of(&"y"), Some(1));
+}
+
 fn assert_order(order: &KeyOrder<u32>, keys: &[u32]) {
     assert_eq!(order.len(), keys.len());
     assert_eq!(order.is_empty(), keys.is_empty());
