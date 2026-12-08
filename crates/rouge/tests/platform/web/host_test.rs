@@ -7,8 +7,9 @@ use rouge::core::{Styled, div, editable, input, window_handle};
 use rouge::reactive::{effect, signal, sleep, spawn};
 use rouge::{App, WindowOptions};
 use std::time::Duration;
-use support::{click, container, document, drawn, tap, until};
+use support::{click, container, document, drawn, next_frame, tap, until};
 use wasm_bindgen::JsValue;
+use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use web_sys::{ClipboardEvent, ClipboardEventInit, DataTransfer};
 
@@ -121,6 +122,36 @@ async fn a_mounted_app_wakes_for_a_browser_timer() -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen_test]
+async fn hiding_a_focused_editor_does_not_arm_a_caret_timer() -> Result<(), JsValue> {
+    let document = document()?;
+    let container = container(&document, "hidden-editor")?;
+    let mounted = App::new()
+        .window(
+            WindowOptions::default()
+                .title("caret")
+                .canvas("hidden-editor"),
+            || editable(signal(String::new())).size_full(),
+        )
+        .mount()
+        .await
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let canvas = drawn(&document, &container, "caret").await?;
+    click(&canvas)?;
+    until("the editor focus", || {
+        document
+            .active_element()
+            .is_some_and(|el| el.tag_name() == "TEXTAREA")
+    })
+    .await?;
+    next_frame().await?;
+    let timers = timers_on_hide();
+    drop(mounted);
+    container.remove();
+    assert_eq!(timers, 0);
+    Ok(())
+}
+
+#[wasm_bindgen_test]
 async fn unmounting_cancels_pending_wakes() -> Result<(), JsValue> {
     let document = document()?;
     container(&document, "unmount-host")?;
@@ -139,6 +170,25 @@ async fn unmounting_cancels_pending_wakes() -> Result<(), JsValue> {
     TimeoutFuture::new(60).await;
     assert_eq!(document.title(), "unmount");
     Ok(())
+}
+
+#[wasm_bindgen(inline_js = "
+export function timers_on_hide() {
+    const timeout = window.setTimeout;
+    let timers = 0;
+    Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+    try {
+        window.setTimeout = (...args) => { ++timers; return timeout.apply(window, args); };
+        document.dispatchEvent(new Event('visibilitychange'));
+    } finally {
+        window.setTimeout = timeout;
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+    }
+    return timers;
+}")]
+extern "C" {
+    fn timers_on_hide() -> u32;
 }
 
 fn timed_title(title: &'static str) -> impl FnOnce() -> rouge::core::Div {

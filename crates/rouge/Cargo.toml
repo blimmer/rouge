@@ -94,7 +94,7 @@ web-sys = { version = "0.3", features = [
     "HtmlElement", "HtmlTextAreaElement", "InputEvent", "KeyboardEvent", "Location", "MediaQueryList",
     "MediaQueryListEvent", "Navigator", "Performance", "PointerEvent", "ResizeObserver",
     "ResizeObserverBoxOptions", "ResizeObserverEntry", "ResizeObserverOptions", "ResizeObserverSize",
-    "Storage", "UrlSearchParams", "WheelEvent", "Window", "console",
+    "Storage", "UrlSearchParams", "WebGl2RenderingContext", "WheelEvent", "Window", "console",
 ] }
 
 [lints]
@@ -124,7 +124,7 @@ winit.workspace = true
 rouge = { path = ".", features = ["persist", "webview"] }
 gloo-timers = { version = "0.4", features = ["futures"] }
 wasm-bindgen-test = "0.3"
-web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ClipboardEventInit", "DataTransfer", "History", "HtmlElement", "ImageData", "MouseEventInit", "PointerEventInit"] }
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ClipboardEventInit", "DataTransfer", "History", "HtmlElement", "ImageData", "MouseEventInit", "PointerEventInit", "WebglLoseContext"] }
 
 [[example]]
 name = "board"
@@ -149,6 +149,10 @@ path = "tests/platform/web/host_test.rs"
 [[test]]
 name = "platform_web_host_webgl_test"
 path = "tests/platform/web/host_webgl_test.rs"
+
+[[test]]
+name = "platform_web_host_webgpu_test"
+path = "tests/platform/web/host_webgpu_test.rs"
 
 [[test]]
 name = "platform_web_webview_test"

@@ -3,13 +3,13 @@ use super::dom_key;
 use super::trace::PerformanceLayer;
 use crate::app::{App, AppError, RootFn, WindowOptions};
 use crate::changes::{TextInput, Tracked};
-use crate::driver::{Driver, Inline, Setup, connect};
-use crate::platform::{LINE_SCROLL, css_cursor, default_menus, web_engine, window_root};
+use crate::driver::{Compositing, Driver, Setup, connect};
+use crate::platform::{LINE_SCROLL, css_cursor, default_menus, warn, web_engine, window_root};
 use crate::profile::{ProfileSettings, subscribe};
 use js_sys::{Array, Error as JsError, Function, Reflect};
 use rouge_core::{
-    Appearance, EditAction, Events, Font, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Pacing,
-    Point, PointerButton, TouchPhase, Ui, WindowCommand, WindowId, mailbox,
+    Appearance, EditAction, Font, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Pacing, Point,
+    PointerButton, TouchPhase, Ui, WindowCommand, WindowId,
 };
 use rouge_reactive::Runtime;
 use rouge_render::{Edges, Gpu, Warmup};
@@ -17,6 +17,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::mem::{forget, replace, take};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -25,11 +26,15 @@ use web_sys::{
     AddEventListenerOptions, ClipboardEvent, CompositionEvent, Document, DomRect, Element, Event,
     EventTarget, HtmlCanvasElement, HtmlElement, HtmlTextAreaElement, InputEvent, KeyboardEvent,
     MediaQueryList, PointerEvent, ResizeObserver, ResizeObserverBoxOptions, ResizeObserverEntry,
-    ResizeObserverOptions, ResizeObserverSize, UrlSearchParams, WheelEvent, Window, console,
+    ResizeObserverOptions, ResizeObserverSize, UrlSearchParams, WebGl2RenderingContext, WheelEvent,
+    Window, console, window,
 };
 use web_time::Instant;
 use wgpu::util::new_instance_with_webgpu_detection;
-use wgpu::{Backends, Instance, InstanceDescriptor, SurfaceTarget};
+use wgpu::{
+    Backends, Device, DeviceLostReason, Error as UncapturedError, Instance, InstanceDescriptor,
+    Surface, SurfaceTarget,
+};
 
 const CANVAS_STYLE: &str = "display:block;touch-action:none;outline:none;\
     -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;";
@@ -42,7 +47,29 @@ type Slot = Rc<OnceCell<Weak<Host>>>;
 thread_local! {
     static HOSTS: RefCell<Vec<(u64, Weak<Host>)>> = const { RefCell::new(Vec::new()) };
     static NEXT_HOST: Cell<u64> = const { Cell::new(0) };
-    static GPU: RefCell<Option<(Instance, Gpu)>> = const { RefCell::new(None) };
+    static SHARED: RefCell<SharedGpu> = const {
+        RefCell::new(SharedGpu {
+            gpu: None,
+            link: Link::Idle,
+        })
+    };
+}
+
+struct SharedGpu {
+    gpu: Option<(u64, Instance, Gpu)>,
+    link: Link,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Link {
+    Idle,
+    Running,
+    Abandoned,
+    Failed,
+}
+
+fn next_id() -> u64 {
+    NEXT_HOST.replace(NEXT_HOST.get() + 1)
 }
 
 #[derive(Clone, Copy)]
@@ -50,6 +77,7 @@ enum Source {
     Page,
     Document,
     Canvas,
+    Context,
     Input,
     Scheme,
     Resolution,
@@ -79,6 +107,7 @@ const CANVAS_EVENTS: &[&str] = &[
     "cut",
     "paste",
 ];
+const CONTEXT_EVENTS: &[&str] = &["webglcontextlost", "webglcontextrestored"];
 const INPUT_EVENTS: &[&str] = &[
     "keydown",
     "keyup",
@@ -160,7 +189,7 @@ pub(crate) async fn mount(app: App) -> Result<Mounted, AppError> {
 async fn mount_windows(app: App) -> Result<Vec<Rc<Host>>, (Option<String>, AppError)> {
     let bar = !app.menus.is_empty();
     let menus = default_menus(app.menus);
-    let params = web_sys::window()
+    let params = window()
         .and_then(|window| window.location().search().ok())
         .and_then(|search| UrlSearchParams::new_with_str(&search).ok());
     let settings = ProfileSettings::read(|name| params.as_ref()?.get(name));
@@ -186,9 +215,145 @@ async fn mount_windows(app: App) -> Result<Vec<Rc<Host>>, (Option<String>, AppEr
     Ok(hosts)
 }
 
+async fn link(
+    canvas: &HtmlCanvasElement,
+    backends: Backends,
+    warmup: &Warmup,
+) -> Result<(u64, Gpu, Surface<'static>), AppError> {
+    let target = SurfaceTarget::Canvas(canvas.clone());
+    let cached = SHARED.with_borrow(|shared| shared.gpu.clone());
+    let existing = cached
+        .as_ref()
+        .map(|(id, _, gpu)| (*id, gpu.device.clone()));
+    let mut shared = cached.map(|(_, instance, gpu)| (instance, gpu));
+    let instance = async {
+        let mut descriptor = InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = backends;
+        new_instance_with_webgpu_detection(descriptor).await
+    };
+    let (gpu, surface) = connect(&mut shared, instance, target, warmup).await?;
+    let device = match existing {
+        Some((id, device)) if device == gpu.device => id,
+        _ => {
+            let id = next_id();
+            watch_device(id, &gpu.device);
+            id
+        }
+    };
+    if let Some((instance, cached)) = shared {
+        SHARED.with_borrow_mut(|slot| {
+            if slot.gpu.is_none() && slot.link != Link::Abandoned {
+                slot.gpu = Some((device, instance, cached));
+            }
+        });
+    }
+    Ok((device, gpu, surface))
+}
+
+fn hosts_for(device: u64) -> Vec<Rc<Host>> {
+    HOSTS.with_borrow(|hosts| {
+        hosts
+            .iter()
+            .filter_map(|(_, host)| host.upgrade())
+            .filter(|host| host.device.get() == Some(device))
+            .collect()
+    })
+}
+
+fn watch_device(id: u64, device: &Device) {
+    device.set_device_lost_callback(move |reason, message| {
+        if matches!(reason, DeviceLostReason::Destroyed) {
+            return;
+        }
+        warn(&format!("the GPU device was lost: {message}"));
+        evict(Some(id));
+        for host in hosts_for(id) {
+            host.lose();
+        }
+        recover();
+    });
+    device.on_uncaptured_error(Arc::new(move |error| {
+        let hosts = hosts_for(id);
+        if hosts.is_empty() || hosts.iter().any(|host| host.context_lost()) {
+            return;
+        }
+        let message = format!("wgpu error: {error}");
+        let bug = matches!(error, UncapturedError::Validation { .. });
+        assert!(!(bug && cfg!(debug_assertions)), "{message}");
+        warn(&message);
+    }));
+}
+
+fn evict(device: Option<u64>) {
+    let forgotten = SHARED.with_borrow_mut(|shared| {
+        if shared.link == Link::Running {
+            shared.link = Link::Abandoned;
+        }
+        shared.gpu.take_if(|(id, ..)| Some(*id) == device)
+    });
+    drop(forgotten);
+}
+
+fn recover() {
+    SHARED.with_borrow_mut(|shared| {
+        if shared.link == Link::Failed {
+            shared.link = Link::Idle;
+        }
+    });
+    relink();
+}
+
+fn relink() {
+    if SHARED.with_borrow(|shared| shared.link != Link::Idle) {
+        return;
+    }
+    let waiting = HOSTS.with_borrow(|hosts| {
+        hosts
+            .iter()
+            .filter_map(|(_, host)| host.upgrade())
+            .find(|host| host.linkable() && !host.document.hidden())
+    });
+    let Some(waiting) = waiting else { return };
+    SHARED.with_borrow_mut(|shared| shared.link = Link::Running);
+    let (id, canvas, backends, warmup) = (
+        waiting.id,
+        waiting.canvas.clone(),
+        waiting.backends,
+        waiting.warmup.clone(),
+    );
+    spawn_local(async move {
+        let linked = link(&canvas, backends, &warmup).await;
+        let finished = SHARED.with_borrow_mut(|shared| replace(&mut shared.link, Link::Idle));
+        let mut failed = false;
+        if let Some(host) = host(id).filter(|host| finished == Link::Running && host.linkable()) {
+            host.update(|host, state| {
+                match linked.and_then(|(device, gpu, surface)| {
+                    state.driver.reconnect(&gpu, surface)?;
+                    Ok(device)
+                }) {
+                    Ok(device) => {
+                        host.warmed.set(false);
+                        host.resized.set(true);
+                        host.device.set(Some(device));
+                    }
+                    Err(error) => {
+                        warn(&format!("could not reconnect to the GPU: {error}"));
+                        failed = true;
+                    }
+                }
+            });
+        }
+        if failed {
+            SHARED.with_borrow_mut(|shared| shared.link = Link::Failed);
+        } else {
+            relink();
+        }
+    });
+}
+
 fn report(canvas: Option<&str>, error: &AppError) {
     console::error_1(&format!("rouge: {error}").into());
-    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+    let Some(document) = window().and_then(|window| window.document()) else {
         return;
     };
     let Ok(message) = document.create_element("p") else {
@@ -219,8 +384,9 @@ impl Listener {
         names: &'static [&'static str],
     ) -> Result<Listener, AppError> {
         let closure: Closure<dyn FnMut(Event)> =
-            Closure::new(bind(slot, move |host, event: Event| {
-                host.update(|host, state| host.event(state, source, &event));
+            Closure::new(bind(slot, move |host, event: Event| match source {
+                Source::Context => host.context(&event),
+                _ => host.update(|host, state| host.event(state, source, &event)),
             }));
         let options = AddEventListenerOptions::new();
         options.set_passive(false);
@@ -252,8 +418,7 @@ impl Drop for Listener {
 struct State {
     driver: Driver,
     tracked: Tracked,
-    compositor: Inline,
-    events: Events,
+    compositor: Compositing,
     pressed: bool,
     composing: bool,
     touch: Option<i32>,
@@ -314,6 +479,9 @@ struct Host {
     editable: Cell<bool>,
     animate: Closure<dyn FnMut(f64)>,
     observer: ResizeObserver,
+    backends: Backends,
+    warmup: Warmup,
+    device: Cell<Option<u64>>,
     _measured: Closure<dyn FnMut(Array)>,
     _listeners: Vec<Listener>,
 }
@@ -345,19 +513,10 @@ impl Host {
         warmup: &Warmup,
         settings: &ProfileSettings,
     ) -> Result<Rc<Host>, AppError> {
-        let window = web_sys::window().ok_or_else(|| missing("window"))?;
+        let window = window().ok_or_else(|| missing("window"))?;
         let document = window.document().ok_or_else(|| missing("document"))?;
         let canvas = canvas(&document, options.canvas.as_deref())?;
-        let target = SurfaceTarget::Canvas(canvas.clone());
-        let mut shared = GPU.take();
-        let instance = async {
-            let mut descriptor = InstanceDescriptor::new_without_display_handle();
-            descriptor.backends = backends;
-            new_instance_with_webgpu_detection(descriptor).await
-        };
-        let connected = connect(&mut shared, instance, target, warmup).await;
-        GPU.set(shared);
-        let (gpu, surface) = connected?;
+        let (device, gpu, surface) = link(&canvas, backends, warmup).await?;
         let input = textarea(&document)?;
         let probe = probe(&document)?;
         canvas.set_tab_index(0);
@@ -366,12 +525,9 @@ impl Host {
         let pixels = physical(rect.width(), rect.height(), scale);
         let clipboard = WebClipboard::default();
         let slot = Slot::default();
-        let id = NEXT_HOST.get();
-        NEXT_HOST.set(id + 1);
+        let id = next_id();
         let runtime = Runtime::with_waker(move || wake(id));
-        let (messages, mailbox, events) = mailbox();
-        let epoch = Instant::now();
-        let compositor = Inline::new(&gpu, mailbox, epoch, move || wake(id));
+        let compositor = Compositing::inline(&gpu, move || wake(id));
         let driver = {
             let _entered = runtime.enter();
             let title = options.title;
@@ -382,7 +538,7 @@ impl Host {
                 scale: scale as f32,
                 interval: Duration::from_secs_f64(1.0 / 60.0),
                 pacing: Pacing::Host,
-                epoch,
+                epoch: compositor.epoch,
                 appearance: appearance(&window),
                 input: input_kind(&window),
                 menus,
@@ -395,7 +551,7 @@ impl Host {
                 &gpu,
                 surface,
                 setup,
-                messages,
+                compositor.messages.clone(),
                 clipboard.clone(),
                 move || window_root(title, bar, false, root, engine),
             )?;
@@ -426,7 +582,6 @@ impl Host {
                 driver,
                 tracked: Tracked::default(),
                 compositor,
-                events,
                 pressed: false,
                 composing: false,
                 touch: None,
@@ -449,6 +604,9 @@ impl Host {
             editable: Cell::new(false),
             animate,
             observer,
+            backends,
+            warmup: warmup.clone(),
+            device: Cell::new(Some(device)),
             _measured: measured,
             _listeners: listeners,
         });
@@ -473,10 +631,14 @@ impl Host {
             return;
         };
         change(self, &mut state);
-        if !self.document.hidden() {
+        let live = self.live();
+        if live && !self.document.hidden() {
             drop(state);
             self.schedule();
             return;
+        }
+        if !live {
+            state.driver.refresh();
         }
         self.commands(&mut state);
         let due = self.due(&mut state);
@@ -486,14 +648,14 @@ impl Host {
     }
 
     fn schedule_at(&self, due: Option<Instant>, interval: Duration) {
+        if let Some(timer) = self.timer.take() {
+            self.window.clear_timeout_with_handle(timer);
+        }
         let Some(due) = due else { return };
         let delay = due.saturating_duration_since(Instant::now());
         if delay <= interval {
             self.schedule();
             return;
-        }
-        if let Some(timer) = self.timer.take() {
-            self.window.clear_timeout_with_handle(timer);
         }
         let callback = self.wake.as_ref().unchecked_ref();
         let millis = (delay.saturating_sub(interval))
@@ -508,7 +670,7 @@ impl Host {
     }
 
     fn schedule(&self) {
-        if self.frame.get().is_none() && !self.document.hidden() {
+        if self.frame.get().is_none() && !self.document.hidden() && self.live() {
             let callback = self.animate.as_ref().unchecked_ref();
             self.frame
                 .set(self.window.request_animation_frame(callback).ok());
@@ -534,16 +696,14 @@ impl Host {
     }
 
     fn due(&self, state: &mut State) -> Option<Instant> {
+        if self.document.hidden() {
+            return None;
+        }
         let now = Instant::now();
         if self.resized.get() {
             return Some(now);
         }
-        pump(state);
-        let composite = state.compositor.next_wake();
-        [state.driver.frame_due(now), composite]
-            .into_iter()
-            .flatten()
-            .min()
+        state.driver.next_wake(&mut state.compositor, now)
     }
 
     fn invalidate_rect(&self) {
@@ -598,6 +758,9 @@ impl Host {
 
     fn draw(&self, time: f64) {
         self.frame.set(None);
+        if !self.live() || self.document.hidden() {
+            return;
+        }
         let chained = self.chained.replace(false);
         let _entered = self.runtime.enter();
         let Ok(mut state) = self.state.try_borrow_mut() else {
@@ -621,18 +784,21 @@ impl Host {
             }
         }
         self.commands(&mut state);
-        pump(&mut state);
-        let due = state.driver.frame_due(Instant::now());
-        if due.is_some_and(|due| due <= target) {
-            state.driver.step();
-        }
-        state.compositor.turn_at(target);
-        pump(&mut state);
+        let (_, next_wake) = {
+            let State {
+                driver, compositor, ..
+            } = &mut *state;
+            driver.turn(compositor, Instant::now(), target, true)
+        };
         if !self.warmed.get() && state.driver.has_presented() {
             self.warmed.set(true);
             self.warm_soon();
         }
-        let due = self.due(&mut state);
+        let due = if self.resized.get() {
+            Some(Instant::now())
+        } else {
+            next_wake
+        };
         let input = self.sync(&mut state);
         state.work_ms = started.elapsed().as_secs_f64() * 1000.0;
         drop(state);
@@ -644,7 +810,7 @@ impl Host {
     fn warm_soon(&self) {
         let id = self.id;
         let warm = Closure::once_into_js(move || {
-            if let Some(host) = host(id) {
+            if let Some(host) = host(id).filter(|host| host.live()) {
                 host.update(|_, state| state.compositor.finish_warmup());
             }
         });
@@ -785,7 +951,44 @@ impl Host {
         state.driver.ui().set_visible(visible);
         if visible {
             self.resized.set(true);
+            recover();
         }
+    }
+
+    fn live(&self) -> bool {
+        self.device.get().is_some()
+    }
+
+    fn linkable(&self) -> bool {
+        !self.live() && !self.context_lost()
+    }
+
+    fn context_lost(&self) -> bool {
+        self.canvas
+            .get_context("webgl2")
+            .ok()
+            .flatten()
+            .and_then(|context| context.dyn_into::<WebGl2RenderingContext>().ok())
+            .is_some_and(|gl| gl.is_context_lost())
+    }
+
+    fn context(&self, event: &Event) {
+        match event.type_().as_str() {
+            "webglcontextlost" => {
+                event.prevent_default();
+                self.lose();
+            }
+            "webglcontextrestored" => recover(),
+            _ => {}
+        }
+    }
+
+    fn lose(&self) {
+        evict(self.device.take());
+        if let Some(frame) = self.frame.take() {
+            let _ = self.window.cancel_animation_frame(frame);
+        }
+        wake(self.id);
     }
 
     fn leave(state: &mut State, event: &Event) {
@@ -1016,6 +1219,7 @@ fn listeners(
         (window.clone().into(), Source::Page, PAGE_EVENTS),
         (document.clone().into(), Source::Document, DOCUMENT_EVENTS),
         (canvas.clone().into(), Source::Canvas, CANVAS_EVENTS),
+        (canvas.clone().into(), Source::Context, CONTEXT_EVENTS),
         (input.clone().into(), Source::Input, INPUT_EVENTS),
     ];
     table.extend(color_scheme(window).map(|query| (query.into(), Source::Scheme, MEDIA_EVENTS)));
@@ -1033,12 +1237,6 @@ fn listeners(
         .into_iter()
         .map(|(target, source, names)| Listener::new(slot, target, source, names))
         .collect()
-}
-
-fn pump(state: &mut State) {
-    for (_, event) in state.events.try_iter() {
-        state.driver.handle(event);
-    }
 }
 
 fn route(window: &Window) -> String {
