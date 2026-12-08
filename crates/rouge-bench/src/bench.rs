@@ -19,6 +19,7 @@ pub(crate) struct Bench {
     size: usize,
     ui: Option<TestUi>,
     work: BTreeMap<&'static str, u64>,
+    render: BTreeMap<&'static str, u64>,
     cpu: Vec<f64>,
     wait: Vec<f64>,
     timings: Vec<FrameTiming>,
@@ -82,7 +83,7 @@ impl Bench {
         let wait = elapsed(submitted);
         let work = ui.stats() - stats;
         let timing = ui.frame_timing();
-        for (name, n) in [
+        let counted = [
             ("frame.layouts", work.layouts),
             ("frame.layout_computations", work.layout_computations),
             ("frame.bounds_visited", work.bounds_visited),
@@ -94,18 +95,14 @@ impl Bench {
             ("frame.elements_removed", work.elements_removed),
             ("frame.text.shapes", work.text.shapes),
             ("frame.text.breaks", work.text.breaks),
-            ("render.draw_calls", u64::from(render.draw_calls)),
-            ("render.damaged", render.damaged),
-            ("render.direct", u64::from(render.direct)),
-            (
-                "render.instance_bytes_uploaded",
-                render.instance_bytes_uploaded,
-            ),
-            ("render.atlas_bytes_uploaded", render.atlas_bytes_uploaded),
             ("heap.allocations", heap.0 - allocs),
             ("heap.bytes", heap.1 - bytes),
-        ] {
+        ];
+        for (name, n) in counted {
             *self.work.entry(name).or_default() += n;
+        }
+        for (name, n) in render.counters() {
+            *self.render.entry(name).or_default() += n;
         }
         self.cpu.push(cpu);
         self.wait.push(wait);
@@ -150,11 +147,11 @@ pub fn play(case: &Case) -> Result<Metrics, BenchError> {
     let ui = bench.ui()?;
     let elements = ui.stats().elements;
     let memory = ui.memory()?;
-    let mut metrics: Metrics = bench
-        .work
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v as f64 / frames as f64))
-        .collect();
+    let per_frame = |n: u64| n as f64 / frames as f64;
+    let work = (bench.work.into_iter()).map(|(name, n)| (name.to_owned(), per_frame(n)));
+    let render =
+        (bench.render.into_iter()).map(|(name, n)| (format!("render.{name}"), per_frame(n)));
+    let mut metrics: Metrics = work.chain(render).collect();
     let budget = FRAME * 1000.0;
     let missed = bench.cpu.iter().filter(|cpu| **cpu > budget).count();
     bench.cpu.sort_unstable_by(f64::total_cmp);
@@ -188,6 +185,10 @@ pub fn play(case: &Case) -> Result<Metrics, BenchError> {
             ("frame.elements", elements as f64),
             ("memory.bytes", memory.total() as f64),
             ("memory.atlas", memory.atlas as f64),
+            ("memory.scene", memory.scene as f64),
+            ("memory.groups", memory.groups as f64),
+            ("memory.backdrops", memory.backdrops as f64),
+            ("memory.scratch", memory.scratch as f64),
         ]
         .map(|(k, v)| (k.to_owned(), v)),
     );

@@ -9,7 +9,7 @@ use rouge::core::{KeyEvent, View};
 use rouge::markdown::{MarkdownDocument, MarkdownStream};
 use rouge::prelude::*;
 use rouge::render::Atlas;
-use rouge::widgets::{button, code_editor, column, data_table, markdown, table_rows};
+use rouge::widgets::{button, code_editor, column, data_table, markdown};
 use rows::Operation;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt::{Display, Formatter, Result as FmtResult, Write};
@@ -17,6 +17,8 @@ use std::fmt::{Display, Formatter, Result as FmtResult, Write};
 const CENTER: Point = Point::new(SIZE.width / 2.0, SIZE.height / 2.0);
 const ROW_HEIGHT: f32 = 24.0;
 const GUTTER: f32 = 2.0;
+const MARGIN: f32 = 40.0;
+const TILE: f32 = 6.0;
 const DRAGS: u64 = 5;
 const TOGGLES: u64 = 6;
 const FLING_FRAMES: u64 = 1200;
@@ -85,8 +87,13 @@ const CASES: &[Case] = &[
         ..scene("code_editor_typing", 100_000, code_editor_typing)
     },
     scene("layers_animation", 1000, layers_animation),
+    scene("static_layers_animation", 5000, static_layers_animation),
+    scene("static_layers_fling", 5000, static_layers_fling),
+    scene("nested_layers_fling", 1000, nested_layers_fling),
     scene("glass_scroll", 0, |b| glass(b, 1)),
     scene("glass_panels", 0, |b| glass(b, 4)),
+    scene("glass_caret", 0, |b| glass_caret(b, false)),
+    scene("glass_scroll_caret", 0, |b| glass_caret(b, true)),
     scene("scroll_list", 100_000, scroll_list),
     scene("scroll_fling", 10_000, scroll_fling),
     prepend(1000),
@@ -333,8 +340,7 @@ fn code_editor_typing(bench: &mut Bench) -> Outcome {
 
 fn layers_animation(bench: &mut Bench) -> Outcome {
     let count = bench.size();
-    let on = bench.mount(|| {
-        let on = signal(false);
+    toggle_until_still(bench, |on| {
         let layers = (0..count).map(move |index| {
             div()
                 .absolute()
@@ -348,23 +354,86 @@ fn layers_animation(bench: &mut Bench) -> Outcome {
                 .scale(move || if on.get() { 1.3 } else { 1.0 })
                 .transition(Spring::bouncy())
         });
-        (div().size_full().bg(0x1e1e2e).children(layers), on)
+        div().size_full().bg(0x1e1e2e).children(layers)
+    })
+}
+
+fn static_layers_animation(bench: &mut Bench) -> Outcome {
+    let count = bench.size();
+    toggle_until_still(bench, |on| {
+        let mover = div()
+            .absolute()
+            .left(40.0)
+            .top(CENTER.y)
+            .size(48.0)
+            .bg(0xf38ba8)
+            .translate_x(move || if on.get() { 600.0 } else { 0.0 })
+            .transition(Spring::bouncy());
+        div()
+            .size_full()
+            .bg(0x1e1e2e)
+            .children(tiles(count, SIZE.width))
+            .child(mover)
+    })
+}
+
+fn static_layers_fling(bench: &mut Bench) -> Outcome {
+    let count = bench.size();
+    let half = SIZE.width / 2.0;
+    fling(bench, Point::new(half * 1.5, CENTER.y), || {
+        let list = virtual_list(|| 10_000, ROW_HEIGHT, plain_row)
+            .absolute()
+            .left(half)
+            .top(0.0)
+            .w(half)
+            .h_full();
+        div()
+            .size_full()
+            .relative()
+            .children(tiles(count, half))
+            .child(list)
+    })
+}
+
+fn nested_layers_fling(bench: &mut Bench) -> Outcome {
+    let count = bench.size();
+    let row = |index: usize| {
+        striped(Color::hsl(index as f32 * 3.0, 0.5, 0.4))
+            .h(ROW_HEIGHT)
+            .flex_shrink(0.0)
+            .child(text(format!("Row {index}")))
+            .layer()
+    };
+    fling(bench, CENTER, || {
+        scroll()
+            .size_full()
+            .flex()
+            .col()
+            .children((0..count).map(row))
+    })
+}
+
+fn fling<T: View>(bench: &mut Bench, pointer: Point, view: impl FnOnce() -> T) -> Outcome {
+    bench.mount(|| (view(), ()))?;
+    for _ in 0..DRAGS {
+        bench.setup(|ui| {
+            ui.pointer_moved(pointer);
+            ui.scroll_drag(Point::new(0.0, -60.0));
+        })?;
+    }
+    bench.measure(|ui| {
+        ui.scroll_release();
     })?;
-    bench.warm_up(|_, _| {})?;
-    for toggle in 0..TOGGLES {
-        bench.measure(|_| on.set(toggle.is_multiple_of(2)))?;
-        while bench.is_moving()? {
-            bench.measure(|_| {})?;
+    for _ in DRAGS + 1..FLING_FRAMES {
+        if !bench.is_moving()? {
+            break;
         }
+        bench.measure(|_| {})?;
     }
     Ok(())
 }
 
 fn glass(bench: &mut Bench, panels: usize) -> Outcome {
-    let row = |index: usize| {
-        striped(Color::hsl(index as f32 * 11.0, 0.6, 0.45))
-            .child(text(format!("Row {index} behind the glass")).color(Color::WHITE))
-    };
     let panel = move |index: usize| {
         div()
             .absolute()
@@ -374,15 +443,49 @@ fn glass(bench: &mut Bench, panels: usize) -> Outcome {
             .h(pct(100.0 / panels as f32))
             .backdrop(Glass::new().blur(24.0))
     };
-    bench.mount(|| {
-        let view = div()
+    let pointer = Point::new(SIZE.width - GUTTER / 2.0, CENTER.y);
+    scroll_by(bench, pointer, 300, || {
+        div()
             .size_full()
             .relative()
-            .child(virtual_list(|| 100_000, ROW_HEIGHT, row).size_full())
-            .children((0..panels).map(panel));
-        (view, ())
+            .child(behind_glass())
+            .children((0..panels).map(panel))
+    })
+}
+
+fn glass_caret(bench: &mut Bench, scrolls: bool) -> Outcome {
+    let on = toggled(bench, |on| {
+        let shade = move || Color::rgb(if on.get() { 0xffffff } else { 0x11111b });
+        let caret = div().absolute().left(CENTER.x).top(CENTER.y).w(2.0).h(18.0);
+        div()
+            .size_full()
+            .relative()
+            .child(behind_glass())
+            .child(caret.bg(shade))
+            .child(
+                div()
+                    .absolute()
+                    .inset(MARGIN)
+                    .backdrop(Glass::new().blur(24.0)),
+            )
     })?;
-    scroll_by(bench, Point::new(SIZE.width - GUTTER / 2.0, CENTER.y), 300)
+    bench.frames(300, |ui, frame| {
+        if scrolls && frame % 16 < 8 {
+            ui.pointer_moved(Point::new(MARGIN / 2.0, CENTER.y));
+            ui.scroll(Point::new(0.0, -40.0));
+        } else {
+            on.set(frame.is_multiple_of(2));
+        }
+    })
+}
+
+fn behind_glass() -> impl View {
+    virtual_list(|| 100_000, ROW_HEIGHT, glass_row).size_full()
+}
+
+fn glass_row(index: usize) -> Div {
+    striped(Color::hsl(index as f32 * 11.0, 0.6, 0.45))
+        .child(text(format!("Row {index} behind the glass")).color(Color::WHITE))
 }
 
 fn scroll_list(bench: &mut Bench) -> Outcome {
@@ -396,11 +499,9 @@ fn scroll_list(bench: &mut Bench) -> Outcome {
         let label = text(format!("Row {index} of a long virtual list")).color(0xcdd6f4);
         striped(Color::rgb(shade)).child(label)
     };
-    bench.mount(|| {
-        let list = virtual_list(move || count, ROW_HEIGHT, row);
-        (list.size_full(), ())
-    })?;
-    scroll_by(bench, CENTER, 1000)
+    scroll_by(bench, CENTER, 1000, || {
+        virtual_list(move || count, ROW_HEIGHT, row).size_full()
+    })
 }
 
 fn keyed_prepend(bench: &mut Bench) -> Outcome {
@@ -436,15 +537,11 @@ fn row_identity_prepend(bench: &mut Bench) -> Outcome {
     let (keys, handle) = bench.mount(|| {
         let keys = signal((0..count).collect::<VecDeque<_>>());
         let handle = virtual_list_handle();
-        let view = virtual_list(
-            move || keys.with(VecDeque::len),
-            ROW_HEIGHT,
-            move |index| {
-                let key = keys.with_untracked(|keys| keys[index]);
-                div().size_full().child(text(format!("Message {key}")))
-            },
-        )
-        .row_identity(move |index| RowKey::new(keys.with(|keys| keys[index]), 0))
+        let rows = keys.keyed_by(|key| *key);
+        let view = virtual_list(rows, ROW_HEIGHT, move |index| {
+            let key = keys.with_untracked(|keys| keys[index]);
+            div().size_full().child(text(format!("Message {key}")))
+        })
         .handle(handle)
         .size_full();
         (view, (keys, handle))
@@ -452,6 +549,11 @@ fn row_identity_prepend(bench: &mut Bench) -> Outcome {
     bench.setup(|_| handle.scroll_to_row(count / 2, Align::Top))?;
     bench.warm_up(|_, _| {})?;
     for added in 0..100 {
+        let top = handle.top_row().get_untracked();
+        assert_eq!(
+            keys.with_untracked(|keys| keys.get(top).copied()),
+            Some(count / 2)
+        );
         bench.measure(|_| keys.update(|keys| keys.push_front(count + added)))?;
     }
     Ok(())
@@ -459,8 +561,8 @@ fn row_identity_prepend(bench: &mut Bench) -> Outcome {
 
 fn data_table_scroll(bench: &mut Bench) -> Outcome {
     let count = bench.size();
-    bench.mount(|| {
-        let rows = table_rows(move || count, |index| index);
+    scroll_by(bench, CENTER, 1000, || {
+        let rows = virtual_items(move || count, |index| index);
         let table = view! {
             <data_table rows=rows
                  column=column("Title", |index: &usize| view! { <text>{format!("Track {index}")}</text> }).flex(1.4)
@@ -474,34 +576,15 @@ fn data_table_scroll(bench: &mut Bench) -> Outcome {
                      view! { <text>{format!("{}:{:02}", 2 + index % 5, index % 60)}</text> }
                  })}/>
         };
-        (view! { <div size_full flex col>{table}</div> }, ())
-    })?;
-    scroll_by(bench, CENTER, 1000)
+        view! { <div size_full flex col>{table}</div> }
+    })
 }
 
 fn scroll_fling(bench: &mut Bench) -> Outcome {
     let count = bench.size();
-    let row = |index: usize| striped(Color::rgb(0x1e1e2e)).child(text(format!("Row {index}")));
-    bench.mount(|| {
-        let list = virtual_list(move || count, ROW_HEIGHT, row);
-        (list.size_full(), ())
-    })?;
-    for _ in 0..DRAGS {
-        bench.setup(|ui| {
-            ui.pointer_moved(CENTER);
-            ui.scroll_drag(Point::new(0.0, -60.0));
-        })?;
-    }
-    bench.measure(|ui| {
-        ui.scroll_release();
-    })?;
-    for _ in DRAGS + 1..FLING_FRAMES {
-        if !bench.is_moving()? {
-            break;
-        }
-        bench.measure(|_| {})?;
-    }
-    Ok(())
+    fling(bench, CENTER, || {
+        virtual_list(move || count, ROW_HEIGHT, plain_row).size_full()
+    })
 }
 
 fn relayout(bench: &mut Bench, nested: bool) -> Outcome {
@@ -639,19 +722,48 @@ fn gallery(bench: &mut Bench) -> Outcome {
     })
 }
 
-fn flip<T: View>(bench: &mut Bench, frames: u64, view: impl FnOnce(Signal<bool>) -> T) -> Outcome {
-    let on = bench.mount(|| {
+fn toggled<T: View>(
+    bench: &mut Bench,
+    view: impl FnOnce(Signal<bool>) -> T,
+) -> Result<Signal<bool>, BenchError> {
+    bench.mount(|| {
         let on = signal(false);
         (view(on), on)
-    })?;
+    })
+}
+
+fn flip<T: View>(bench: &mut Bench, frames: u64, view: impl FnOnce(Signal<bool>) -> T) -> Outcome {
+    let on = toggled(bench, view)?;
     bench.frames(frames, |_, frame| on.set(frame.is_multiple_of(2)))
 }
 
-fn scroll_by(bench: &mut Bench, pointer: Point, frames: u64) -> Outcome {
+fn scroll_by<T: View>(
+    bench: &mut Bench,
+    pointer: Point,
+    frames: u64,
+    view: impl FnOnce() -> T,
+) -> Outcome {
+    bench.mount(|| (view(), ()))?;
     bench.frames(frames, |ui, _| {
         ui.pointer_moved(pointer);
         ui.scroll(Point::new(0.0, -40.0));
     })
+}
+
+fn toggle_until_still<T: View>(bench: &mut Bench, view: impl FnOnce(Signal<bool>) -> T) -> Outcome {
+    let on = toggled(bench, view)?;
+    bench.warm_up(|_, _| {})?;
+    for toggle in 0..TOGGLES {
+        bench.measure(|_| on.set(toggle.is_multiple_of(2)))?;
+        while bench.is_moving()? {
+            bench.measure(|_| {})?;
+        }
+    }
+    Ok(())
+}
+
+fn plain_row(index: usize) -> Div {
+    striped(Color::rgb(0x1e1e2e)).child(text(format!("Row {index}")))
 }
 
 fn striped(color: Color) -> Div {
@@ -663,6 +775,19 @@ fn cell(index: usize) -> Div {
         .w(14.0)
         .h(12.0)
         .child(text(format!("{index}")).text_size(8.0))
+}
+
+fn tiles(count: usize, width: f32) -> impl Iterator<Item = Div> {
+    let columns = ((width / TILE) as usize).max(1);
+    (0..count).map(move |index| {
+        div()
+            .absolute()
+            .left((index % columns) as f32 * TILE)
+            .top((index / columns) as f32 * TILE)
+            .size(TILE - 1.0)
+            .bg(Color::hsl(index as f32 * 3.0, 0.5, 0.4))
+            .layer()
+    })
 }
 
 fn cells(count: usize) -> Div {
