@@ -1,4 +1,5 @@
-use rouge_render::{Color, Corners};
+use rouge_render::{Color, Corners, Point};
+use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
@@ -53,13 +54,9 @@ impl Ease {
             Ease::InOut if t < 0.5 => 4.0 * t * t * t,
             Ease::InOut => 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0,
             Ease::Bezier(x1, y1, x2, y2) => {
-                let curve = |a: f32, b: f32, s: f32| {
-                    let r = 1.0 - s;
-                    3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s
-                };
                 let (mut low, mut high, mut s) = (0.0, 1.0, t);
                 for _ in 0..24 {
-                    let x = curve(x1, x2, s);
+                    let x = bezier(x1, x2, s);
                     if (x - t).abs() < 1e-6 {
                         break;
                     }
@@ -70,8 +67,131 @@ impl Ease {
                     }
                     s = f32::midpoint(low, high);
                 }
-                curve(y1, y2, s)
+                bezier(y1, y2, s)
             }
+        }
+    }
+
+    fn turns(self) -> [Option<f32>; 2] {
+        let Ease::Bezier(x1, y1, x2, y2) = self else {
+            return [None; 2];
+        };
+        let (a, b, c) = (3.0 * (y1 - y2) + 1.0, 2.0 * y2 - 4.0 * y1, y1);
+        let roots = if a.abs() < f32::EPSILON {
+            [Some(-c / b), None]
+        } else {
+            let spread = (b * b - 4.0 * a * c).sqrt();
+            let (first, second) = ((-b - spread) / (2.0 * a), (-b + spread) / (2.0 * a));
+            [Some(first.min(second)), Some(first.max(second))]
+        };
+        roots.map(|root| {
+            root.filter(|s| *s > 0.0 && *s < 1.0)
+                .map(|s| bezier(x1, x2, s))
+        })
+    }
+
+    pub(crate) fn bounds(self) -> (f32, f32) {
+        match self {
+            Ease::Bezier(_, y1, _, y2) => (0.0_f32.min(y1).min(y2), 1.0_f32.max(y1).max(y2)),
+            _ => (0.0, 1.0),
+        }
+    }
+}
+
+fn bezier(a: f32, b: f32, s: f32) -> f32 {
+    let r = 1.0 - s;
+    3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpanFence {
+    pub lo: f32,
+    pub hi: f32,
+}
+
+impl SpanFence {
+    pub const OPEN: SpanFence = SpanFence::between(f32::NEG_INFINITY, f32::INFINITY);
+
+    pub const fn between(lo: f32, hi: f32) -> Self {
+        SpanFence { lo, hi }
+    }
+
+    pub const fn above(threshold: f32) -> Self {
+        SpanFence::between(threshold, f32::INFINITY)
+    }
+
+    pub const fn below(threshold: f32) -> Self {
+        SpanFence::between(f32::NEG_INFINITY, threshold)
+    }
+
+    pub fn contains(self, value: f32) -> bool {
+        value >= self.lo && value <= self.hi
+    }
+
+    pub fn intersect(self, other: SpanFence) -> Self {
+        SpanFence::between(self.lo.max(other.lo), self.hi.min(other.hi))
+    }
+
+    pub fn around(self, value: f32) -> Self {
+        SpanFence::between(self.lo.min(value), self.hi.max(value))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RectFence {
+    pub x: SpanFence,
+    pub y: SpanFence,
+}
+
+impl RectFence {
+    pub const OPEN: RectFence = RectFence {
+        x: SpanFence::OPEN,
+        y: SpanFence::OPEN,
+    };
+
+    pub const fn at(point: Point) -> Self {
+        RectFence {
+            x: SpanFence::between(point.x, point.x),
+            y: SpanFence::between(point.y, point.y),
+        }
+    }
+
+    pub fn shift(self, by: Point) -> Self {
+        RectFence {
+            x: SpanFence::between(self.x.lo + by.x, self.x.hi + by.x),
+            y: SpanFence::between(self.y.lo + by.y, self.y.hi + by.y),
+        }
+    }
+
+    pub const fn horizontal(x: SpanFence) -> Self {
+        RectFence {
+            x,
+            y: SpanFence::OPEN,
+        }
+    }
+
+    pub const fn vertical(y: SpanFence) -> Self {
+        RectFence {
+            x: SpanFence::OPEN,
+            y,
+        }
+    }
+
+    pub fn contains(self, point: Point) -> bool {
+        self.x.contains(point.x) && self.y.contains(point.y)
+    }
+
+    pub fn intersect(self, other: RectFence) -> Self {
+        RectFence {
+            x: self.x.intersect(other.x),
+            y: self.y.intersect(other.y),
+        }
+    }
+
+    pub fn around(self, point: Point) -> Self {
+        RectFence {
+            x: self.x.around(point.x),
+            y: self.y.around(point.y),
         }
     }
 }
@@ -179,7 +299,7 @@ impl<T: Into<Timing>> From<T> for LayoutTransition {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LayerProp {
     TranslateX,
     TranslateY,
@@ -231,6 +351,35 @@ impl LayerProp {
         match self {
             LayerProp::Scale | LayerProp::Opacity => 1.0,
             _ => 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PoseProp {
+    TranslateX,
+    TranslateY,
+    Scale,
+    Rotate,
+    Opacity,
+}
+
+impl PoseProp {
+    pub const ALL: [PoseProp; 5] = [
+        PoseProp::TranslateX,
+        PoseProp::TranslateY,
+        PoseProp::Scale,
+        PoseProp::Rotate,
+        PoseProp::Opacity,
+    ];
+
+    pub const fn layer(self) -> LayerProp {
+        match self {
+            PoseProp::TranslateX => LayerProp::TranslateX,
+            PoseProp::TranslateY => LayerProp::TranslateY,
+            PoseProp::Scale => LayerProp::Scale,
+            PoseProp::Rotate => LayerProp::Rotate,
+            PoseProp::Opacity => LayerProp::Opacity,
         }
     }
 }
@@ -373,6 +522,15 @@ impl Keyframes {
         Some(from.1 + (to.1 - from.1) * self.ease.apply(t))
     }
 
+    pub(crate) fn range(&self, prop: LayerProp) -> Option<(f32, f32)> {
+        let mut values = self.stops.iter().filter_map(|(_, pose)| pose.get(prop));
+        let first = values.next()?;
+        let (lo, hi) = values.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        let (e_lo, e_hi) = self.ease.bounds();
+        let span = hi - lo;
+        Some((lo + span * e_lo, lo + span * e_hi))
+    }
+
     pub(crate) fn next_change(&self, elapsed: f64) -> Option<f64> {
         if self.duration <= 0.0 || self.is_finished(elapsed) {
             return None;
@@ -427,7 +585,13 @@ impl Keyframes {
 enum Drive {
     Spring(Spring, SpringCurve),
     Tween(Tween),
-    Decay(Decay),
+    Decay(Decay, Option<Bounce>),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Bounce {
+    at: f64,
+    curve: SpringCurve,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -446,6 +610,7 @@ const REST_DISTANCE: f64 = 0.001;
 const REST_VELOCITY: f64 = 0.01;
 const CRITICAL: f64 = 1.0e-6;
 const LONGEST: f64 = 3600.0;
+const BISECTIONS: u32 = 16;
 
 impl Animated {
     pub(crate) fn new(value: f32) -> Self {
@@ -472,6 +637,10 @@ impl Animated {
         }
         let elapsed = (at - self.start).max(0.0);
         match drive {
+            Drive::Decay(_, Some(bounce)) if at >= bounce.at => {
+                let (x, v) = bounce.curve.state(at - bounce.at);
+                (self.target + x as f32, v as f32)
+            }
             Drive::Spring(_, curve) => {
                 let (x, v) = curve.state(elapsed);
                 (self.target + x as f32, v as f32)
@@ -485,7 +654,7 @@ impl Animated {
                 let value = self.from + (self.target - self.from) * tween.ease.apply(progress);
                 (value, 0.0)
             }
-            Drive::Decay(decay) => {
+            Drive::Decay(decay, _) => {
                 let (x, v) = decay_state(decay, self.velocity, elapsed);
                 (self.from + x as f32, v as f32)
             }
@@ -500,23 +669,65 @@ impl Animated {
         self.drive.is_some()
     }
 
-    pub(crate) fn is_decaying(&self) -> bool {
-        matches!(self.drive, Some(Drive::Decay(_)))
+    pub(crate) fn is_gliding(&self, at: f64) -> bool {
+        matches!(self.drive, Some(Drive::Decay(_, bounce)) if bounce.is_none_or(|bounce| at < bounce.at))
     }
 
-    pub(crate) fn start(&self) -> f64 {
-        self.start
+    fn bounce_at(&self) -> Option<f64> {
+        match self.drive {
+            Some(Drive::Decay(_, Some(bounce))) => Some(bounce.at),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn exit(&self, span: SpanFence, from: f64) -> Option<f64> {
+        let end = self.end()?;
+        let outside = |at: f64| !span.contains(self.value(at));
+        if outside(from) {
+            return Some(from);
+        }
+        let mut low = from;
+        for stop in self.turns(from).into_iter().flatten().chain([end]) {
+            if stop <= low {
+                continue;
+            }
+            if outside(stop) {
+                let mut high = stop;
+                for _ in 0..BISECTIONS {
+                    let middle = f64::midpoint(low, high);
+                    if outside(middle) {
+                        high = middle;
+                    } else {
+                        low = middle;
+                    }
+                }
+                return Some(high);
+            }
+            low = stop;
+        }
+        None
+    }
+
+    fn turns(&self, from: f64) -> [Option<f64>; 2] {
+        let (origin, turns) = match self.drive {
+            Some(Drive::Spring(_, curve)) => (self.start, curve.turns(from - self.start)),
+            Some(Drive::Decay(_, Some(bounce))) => {
+                (bounce.at, bounce.curve.turns(from - bounce.at))
+            }
+            Some(Drive::Tween(tween)) => {
+                let scale = |turn: f32| f64::from(turn) * f64::from(tween.duration);
+                (self.start, tween.ease.turns().map(|turn| turn.map(scale)))
+            }
+            _ => return [None; 2],
+        };
+        turns.map(|turn| {
+            turn.map(|turn| origin + turn)
+                .filter(|at| *at > from && *at < self.end)
+        })
     }
 
     pub(crate) fn end(&self) -> Option<f64> {
         self.drive.map(|_| self.end)
-    }
-
-    pub(crate) fn settle(&mut self, at: f64) -> bool {
-        if self.drive.is_some() && at >= self.end {
-            *self = Animated::new(self.target);
-        }
-        self.drive.is_some()
     }
 
     pub(crate) fn shift(&mut self, delta: f32, at: f64) {
@@ -536,7 +747,7 @@ impl Animated {
                 self.from = f(self.from, 0.0).0;
                 self.target = f(self.target, 0.0).0;
             }
-            Some(Drive::Decay(decay)) => self.coast(value, velocity, decay, at),
+            Some(Drive::Decay(decay, _)) => self.coast(value, velocity, decay, at),
             Some(Drive::Spring(spring, _)) => {
                 self.begin(value, velocity, self.target, spring.into(), at);
             }
@@ -568,8 +779,21 @@ impl Animated {
         }
     }
 
+    pub(crate) fn glide(&mut self, velocity: f32, limit: f32, spring: Spring, at: f64) {
+        self.decay(velocity, Decay::new(), at);
+        let (Some(crossed), Some(Drive::Decay(decay, _))) = (self.crossing(limit), self.drive)
+        else {
+            return;
+        };
+        let curve = SpringCurve::new(spring, 0.0, self.state(crossed).1);
+        let bounce = Bounce { at: crossed, curve };
+        self.target = limit;
+        self.end = crossed + curve.settle();
+        self.drive = Some(Drive::Decay(decay, Some(bounce)));
+    }
+
     pub(crate) fn crossing(&self, limit: f32) -> Option<f64> {
-        let Some(Drive::Decay(decay)) = self.drive else {
+        let Some(Drive::Decay(decay, _)) = self.drive else {
             return None;
         };
         let rate = f64::from(decay.rate.max(MIN_DECAY_RATE));
@@ -582,7 +806,7 @@ impl Animated {
             return None;
         }
         let at = self.start - remaining.ln() / rate;
-        (at < self.end).then_some(at)
+        (at < self.bounce_at().unwrap_or(self.end)).then_some(at)
     }
 
     fn begin(&mut self, from: f32, velocity: f32, target: f32, timing: Timing, at: f64) {
@@ -601,7 +825,14 @@ impl Animated {
         let rate = f64::from(decay.rate.max(MIN_DECAY_RATE));
         let duration = ((f64::from(velocity.abs()) / rest).ln() / rate).clamp(0.0, LONGEST);
         let target = from + decay_state(decay, velocity, duration).0 as f32;
-        *self = Animated::running(from, velocity, target, Drive::Decay(decay), at, duration);
+        *self = Animated::running(
+            from,
+            velocity,
+            target,
+            Drive::Decay(decay, None),
+            at,
+            duration,
+        );
     }
 
     fn running(
@@ -729,6 +960,34 @@ impl SpringCurve {
             } => {
                 let (e1, e2) = (fast_exp(r1 * t), fast_exp(r2 * t));
                 (c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
+            }
+        }
+    }
+
+    fn turns(&self, after: f64) -> [Option<f64>; 2] {
+        match *self {
+            SpringCurve::Under {
+                x0,
+                v0,
+                decay,
+                frequency,
+                sine,
+            } => {
+                let phase = v0.atan2(x0 * frequency + decay * sine);
+                let half = ((frequency * after.max(0.0) - phase) / PI).floor() + 1.0;
+                let first = (phase + half * PI) / frequency;
+                [Some(first), Some(first + PI / frequency)]
+            }
+            SpringCurve::Critical {
+                v0, omega, slope, ..
+            } => [Some(v0 / (omega * slope)).filter(|at| at.is_finite()), None],
+            SpringCurve::Over {
+                slow: (c1, r1),
+                fast: (c2, r2),
+            } => {
+                let ratio = -(c2 * r2) / (c1 * r1);
+                let at = ratio.ln() / (r1 - r2);
+                [Some(at).filter(|at| ratio > 0.0 && at.is_finite()), None]
             }
         }
     }

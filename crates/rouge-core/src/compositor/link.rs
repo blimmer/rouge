@@ -1,33 +1,107 @@
-use super::actor::{CompositorActor, Message, WindowId};
-use super::commit::CompositorEvent;
-use std::ops::ControlFlow;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use super::model::LayerId;
+use crate::anchor::Anchor;
+use crate::prop::PropFrom;
+use crate::scroll::ScrollHandle;
+use rouge_render::{Point, Rect, Size};
 
-pub type Events = Receiver<(WindowId, CompositorEvent)>;
-
-pub struct Mailbox {
-    pub(super) messages: Receiver<Message>,
-    events: Sender<(WindowId, CompositorEvent)>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Link {
+    Sticky {
+        lo: f32,
+        hi: f32,
+    },
+    Linear {
+        factor: f32,
+        max: f32,
+        horizontal: bool,
+    },
+    Fixed {
+        x: bool,
+        y: bool,
+    },
+    Align {
+        x: f32,
+        y: f32,
+    },
+    Offset {
+        x: f32,
+        y: f32,
+        within: Option<Rect>,
+    },
 }
 
-pub fn mailbox() -> (Sender<Message>, Mailbox, Events) {
-    let (sender, messages) = channel();
-    let (events, received) = channel();
-    (sender, Mailbox { messages, events }, received)
-}
+impl Link {
+    pub(crate) fn is_spatial(self) -> bool {
+        matches!(self, Link::Align { .. } | Link::Offset { .. })
+    }
 
-impl Mailbox {
-    pub fn turn(&self, actor: &mut CompositorActor, now: f64) -> ControlFlow<(), usize> {
-        for message in self.messages.try_iter() {
-            if let Message::Shutdown = message {
-                return ControlFlow::Break(());
+    pub(crate) fn scrolled(self, scroll: Point) -> Point {
+        match self {
+            Link::Sticky { lo, hi } => Point::new(0.0, scroll.y.clamp(lo, hi.max(lo)) - scroll.y),
+            Link::Linear {
+                factor,
+                max,
+                horizontal,
+            } => {
+                let along = |offset: f32| (offset * factor).clamp(0.0, max.max(0.0));
+                if horizontal {
+                    Point::new(along(scroll.x), 0.0)
+                } else {
+                    Point::new(0.0, along(scroll.y))
+                }
             }
-            actor.handle(message);
+            Link::Fixed { x, y } => Point::new(
+                if x { scroll.x } else { 0.0 },
+                if y { scroll.y } else { 0.0 },
+            ),
+            Link::Align { .. } | Link::Offset { .. } => Point::ZERO,
         }
-        actor.frame(now);
-        let sent = actor
-            .events()
-            .filter(|event| self.events.send(event.clone()).is_ok());
-        ControlFlow::Continue(sent.count())
+    }
+
+    pub(crate) fn origin(self, target: Rect, size: Size) -> Point {
+        match self {
+            Link::Align { x, y } => Point::new(
+                target.origin.x + (target.size.width - size.width) * x,
+                target.origin.y + (target.size.height - size.height) * y,
+            ),
+            Link::Offset { x, y, within } => {
+                let origin = target.origin + Point::new(x, y);
+                within.map_or(origin, |within| {
+                    Point::new(
+                        origin.x.clamp(within.origin.x, within.max().x),
+                        origin.y.clamp(within.origin.y, within.max().y),
+                    )
+                })
+            }
+            Link::Sticky { .. } | Link::Linear { .. } | Link::Fixed { .. } => target.origin,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Lead(pub(crate) LayerId, pub(crate) Rect);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leader {
+    Scroll(ScrollHandle),
+    Anchor(Anchor),
+    Rect(Rect),
+}
+
+impl PropFrom<ScrollHandle> for Leader {
+    fn prop_from(handle: ScrollHandle) -> Self {
+        Leader::Scroll(handle)
+    }
+}
+
+impl PropFrom<Anchor> for Leader {
+    fn prop_from(anchor: Anchor) -> Self {
+        Leader::Anchor(anchor)
+    }
+}
+
+impl PropFrom<Rect> for Leader {
+    fn prop_from(rect: Rect) -> Self {
+        Leader::Rect(rect)
     }
 }

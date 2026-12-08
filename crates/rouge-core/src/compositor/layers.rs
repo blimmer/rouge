@@ -3,78 +3,79 @@ use super::{Commit, Content};
 use crate::animation::{Animated, Decay, Timing};
 use crate::motion::Completion;
 use rouge_render::DrawList;
+use std::cell::{Ref, RefCell, RefMut};
 use std::mem::take;
-use std::ops::{Deref, DerefMut};
+use std::rc::{Rc, Weak};
 
 #[derive(Default)]
-pub struct Layers {
-    model: LayerModel,
+pub(crate) struct Layers {
+    model: Rc<RefCell<LayerModel>>,
     content: Vec<(LayerId, Vec<DrawList>)>,
     waiting: Vec<(MotionId, Completion)>,
 }
 
-impl Deref for Layers {
-    type Target = LayerModel;
-
-    fn deref(&self) -> &LayerModel {
-        &self.model
-    }
-}
-
-impl DerefMut for Layers {
-    fn deref_mut(&mut self) -> &mut LayerModel {
-        &mut self.model
-    }
-}
-
 impl Layers {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    pub fn completion_deadline(&self) -> Option<f64> {
+    pub(crate) fn read(&self) -> Ref<'_, LayerModel> {
+        self.model.borrow()
+    }
+
+    pub(crate) fn write(&mut self) -> RefMut<'_, LayerModel> {
+        self.model.borrow_mut()
+    }
+
+    pub(crate) fn share(&self) -> Weak<RefCell<LayerModel>> {
+        Rc::downgrade(&self.model)
+    }
+
+    pub(crate) fn completion_deadline(&self) -> Option<f64> {
+        let model = self.read();
         self.waiting
             .iter()
-            .filter_map(|(id, _)| self.model.motion_end(*id))
+            .filter_map(|(id, _)| model.motion_end(*id))
             .reduce(f64::min)
     }
 
-    pub fn commit(&mut self) -> Commit {
+    pub(crate) fn commit(&mut self) -> Commit {
+        let layers = self.write().take_delta();
         Commit {
-            layers: self.model.take_delta(),
+            layers,
             content: take(&mut self.content),
             ..Commit::default()
         }
     }
 
-    pub fn advance(&mut self, time: f64) {
-        self.model.advance(time);
+    pub(crate) fn advance(&mut self, time: f64) {
+        self.write().advance(time);
         self.resolve(true, |model, id| !model.is_moving(id));
     }
 
-    pub fn set_content(&mut self, id: LayerId, content: Content) {
-        self.model.set_nested(id, content.nested);
+    pub(crate) fn set_content(&mut self, id: LayerId, content: Content) {
+        self.write().set_nested(id, content.nested);
         self.content.push((id, content.lists));
     }
 
-    pub fn set_motion(&mut self, id: MotionId, value: f32) {
+    pub(crate) fn set_motion(&mut self, id: MotionId, value: f32) {
         self.interrupt(id);
-        self.model
+        self.write()
             .drive_motion(id, |motion, _| *motion = Animated::new(value));
     }
 
-    pub fn stop_motion(&mut self, id: MotionId) {
+    pub(crate) fn stop_motion(&mut self, id: MotionId) {
         self.interrupt(id);
-        self.model
+        self.write()
             .drive_motion(id, |motion, at| *motion = Animated::new(motion.value(at)));
     }
 
-    pub fn remove_motion(&mut self, id: MotionId) {
+    pub(crate) fn remove_motion(&mut self, id: MotionId) {
         self.interrupt(id);
-        self.model.remove_motion(id);
+        self.write().remove_motion(id);
     }
 
-    pub fn animate_motion(
+    pub(crate) fn animate_motion(
         &mut self,
         id: MotionId,
         target: f32,
@@ -88,16 +89,22 @@ impl Layers {
         });
     }
 
-    pub fn decay_motion(&mut self, id: MotionId, velocity: f32, decay: Decay, done: Completion) {
+    pub(crate) fn decay_motion(
+        &mut self,
+        id: MotionId,
+        velocity: f32,
+        decay: Decay,
+        done: Completion,
+    ) {
         self.drive(id, done, |motion, at| motion.decay(velocity, decay, at));
     }
 
     fn drive(&mut self, id: MotionId, done: Completion, start: impl FnOnce(&mut Animated, f64)) {
-        if self.model.motion(id).is_none() {
+        if !self.read().has_motion(id) {
             return;
         }
         self.interrupt(id);
-        if self.model.drive_motion(id, start) {
+        if self.write().drive_motion(id, start) {
             self.waiting.push((id, done));
         } else {
             done.complete(true);
@@ -109,10 +116,16 @@ impl Layers {
     }
 
     fn resolve(&mut self, completed: bool, finished: impl Fn(&LayerModel, MotionId) -> bool) {
-        let model = &self.model;
-        let (finished, waiting): (Vec<_>, _) = take(&mut self.waiting)
-            .into_iter()
-            .partition(|(id, _)| finished(model, *id));
+        if self.waiting.is_empty() {
+            return;
+        }
+        let pending = take(&mut self.waiting);
+        let (finished, waiting): (Vec<_>, _) = {
+            let model = self.read();
+            pending
+                .into_iter()
+                .partition(|(id, _)| finished(&model, *id))
+        };
         self.waiting = waiting;
         for (_, done) in finished {
             done.complete(completed);

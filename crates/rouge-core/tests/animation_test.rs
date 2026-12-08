@@ -1,5 +1,5 @@
 use rouge_core::Corners;
-use rouge_core::{Color, Ease, Keyframes, LayerProp, Pose};
+use rouge_core::{Color, Decay, Ease, Keyframes, LayerProp, Pose};
 
 #[test]
 fn easing_curves_hit_their_endpoints() {
@@ -94,4 +94,10 @@ fn poses_list_only_the_props_they_set() {
             .iter()
             .all(|prop| styled.get(*prop) == Some(6.0))
     );
+}
+
+#[test]
+fn decay_projects_the_distance_from_initial_velocity() {
+    let decay = Decay::new().rate(2.0).rest(1.0);
+    assert_eq!(decay.distance(100.0), 50.0);
 }
