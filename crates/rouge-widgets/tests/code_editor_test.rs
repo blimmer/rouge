@@ -6,7 +6,7 @@ use rouge_core::editor::{
 use rouge_core::testing::{Member, RED, Room, TestResult, TestUi};
 use rouge_core::{
     Align, Apply, Color, ImeEvent, Point, PointerButton, Rect, Styled, UiPalette,
-    VirtualListHandle, div, virtual_list_handle,
+    VirtualListHandle, Wake, div, virtual_list_handle,
 };
 use rouge_reactive::{Signal, signal};
 use rouge_syntax::{DocumentHighlights, FontStyle, SyntaxStyle, SyntaxTheme, analyze};
@@ -29,6 +29,26 @@ fn a_hundred_thousand_lines_mount_only_the_rows_around_the_viewport() -> TestRes
         ui.stats().elements < 400,
         "{} elements",
         ui.stats().elements
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn flinging_through_a_long_file_leaves_the_ui_thread_asleep_between_remounts() -> TestResult {
+    let source = Source::lines(10_000)?;
+    let (mut ui, _) = source.build();
+    ui.pointer_moved(Point::new(WIDTH / 2.0, HEIGHT / 2.0));
+    ui.flick(Point::new(0.0, -100.0), 0.05);
+    assert_ne!(ui.next_frame(), Wake::Now, "{:?}", ui.busy());
+    let before = source.handle.scroll_handle().offset().y;
+    ui.advance(0.3);
+    assert!(source.handle.scroll_handle().offset().y > before + 20.0);
+    assert!(
+        ui.text_of(&format!(
+            "code-line-{}",
+            source.handle.top_row().get_untracked()
+        ))
+        .is_some()
     );
     Ok(())
 }

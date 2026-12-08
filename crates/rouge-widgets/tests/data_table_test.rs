@@ -1,9 +1,9 @@
 use rouge_core::testing::{TestResult, TestUi, assert_near};
 use rouge_core::view;
-use rouge_core::{Color, Point, Styled, UiPalette, div, text};
+use rouge_core::{Color, Point, Styled, UiPalette, div, text, virtual_items};
 use rouge_reactive::{KeyedList, Signal, keyed_list, signal};
 use rouge_widgets::testing::component_test;
-use rouge_widgets::{Sort, column, data_table, table_rows};
+use rouge_widgets::{Sort, column, data_table};
 
 #[rouge_core::test]
 fn rows_select_by_pointer_and_keyboard_and_open_on_enter() -> TestResult {
@@ -79,7 +79,7 @@ fn a_sortable_header_writes_the_sort_signal_and_a_keyed_list_reorders_in_place()
 fn a_column_width_is_a_signal_that_its_grip_drags() -> TestResult {
     let width = signal(120.0f32);
     let mut ui = component_test().size(400.0, 200.0).build(move || {
-        let rows = table_rows(|| 3, |index| index);
+        let rows = virtual_items(|| 3, |index| index);
         let table = view! {
             <data_table rows=rows test_id="grid"
                  column=column("Index", |index: &usize| view! { <text>{index.to_string()}</text> }).width(width)
@@ -117,7 +117,7 @@ fn a_column_width_is_a_signal_that_its_grip_drags() -> TestResult {
 fn a_hundred_thousand_rows_mount_only_what_is_visible_while_scrolling() -> TestResult {
     let selection = signal(None::<usize>);
     let mut ui = component_test().size(600.0, 400.0).build(move || {
-        let rows = table_rows(|| 100_000, |index| index);
+        let rows = virtual_items(|| 100_000, |index| index);
         let table = view! {
             <data_table rows=rows test_id="grid" selection=selection
                  column=column("Index", |index: &usize| view! { <text>{format!("Row {index}")}</text> }).flex(1.4)
@@ -170,6 +170,59 @@ fn a_hundred_thousand_rows_mount_only_what_is_visible_while_scrolling() -> TestR
         "the keyboard reveals the selected row"
     );
     assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
+    Ok(())
+}
+
+#[rouge_core::test]
+fn changing_the_selection_wakes_only_the_row_it_leaves_and_the_row_it_enters() -> TestResult {
+    let selection = signal(Some(1_usize));
+    let mut ui = component_test().size(600.0, 800.0).build(move || {
+        let rows = virtual_items(|| 1_000, |index| index);
+        let table = view! {
+            <data_table rows=rows test_id="grid" selection=selection
+                 column=column("Index", |index: &usize| view! { <text>{format!("Row {index}")}</text> })/>
+        };
+        view! { <div size_full flex col>{table}</div> }
+    });
+    let mounted = (0..100)
+        .filter(|row| ui.bounds_of(&format!("grid-row-{row}")).is_some())
+        .count();
+    assert!(mounted >= 30, "{mounted} rows are mounted");
+    let ((), why) = ui.explain(|_| selection.set(Some(5)));
+    let patched: Vec<_> = why
+        .patched("grid-row")
+        .map(|patch| patch.target.clone())
+        .collect();
+    assert_eq!(
+        patched.len(),
+        2,
+        "only the old and new rows change: {patched:?}"
+    );
+    let ((), work) = ui.measure(|_| selection.set(Some(9)))?;
+    work.at_most(&[("patches", 2), ("reactive.effects_run", 3), ("layouts", 0)])?;
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_signal_of_rows_feeds_a_table_whose_selection_is_the_row_index() -> TestResult {
+    let (rows, selection) = (
+        signal(vec!["Glasswork", "Harmattan"]),
+        signal(None::<usize>),
+    );
+    let mut ui = component_test().size(400.0, 200.0).build(move || {
+        let table = view! {
+            <data_table rows=rows test_id="titles" selection=selection
+                 column=column("Title", |title: &&'static str| view! { <text>{*title}</text> })/>
+        };
+        view! { <div p=10.0 h=180.0 flex col>{table}</div> }
+    });
+    ui.click_on("titles-row-1")?;
+    assert_eq!(selection.get(), Some(1));
+    rows.update(|rows| rows.push("Low Tide"));
+    ui.run(0.1);
+    assert!(ui.text_bounds("Low Tide").is_some(), "a pushed row mounts");
+    ui.press("end");
+    assert_eq!(selection.get(), Some(2));
     Ok(())
 }
 

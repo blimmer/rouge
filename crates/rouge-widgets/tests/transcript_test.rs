@@ -1,10 +1,10 @@
 #![cfg(feature = "markdown")]
 
-use rouge_core::testing::{TestResult, assert_near, counter};
+use rouge_core::testing::{TestResult, TestUi, assert_near, counter};
 use rouge_core::view;
-use rouge_core::{Color, Point, Styled, UiPalette, div, text};
+use rouge_core::{Color, InputKind, Point, Styled, UiPalette, Wake, div, text};
 use rouge_markdown::MarkdownStream;
-use rouge_reactive::{keyed_list, signal};
+use rouge_reactive::{Signal, keyed_list, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{Earlier, Message, transcript};
 
@@ -137,6 +137,34 @@ fn scrolling_away_offers_a_jump_back_that_names_what_arrived() -> TestResult {
 }
 
 #[rouge_core::test]
+fn flinging_back_through_a_long_transcript_leaves_the_ui_thread_asleep() -> TestResult {
+    let (mut ui, following) = long_feed(Earlier::None);
+    ui.swipe_over(Point::new(200.0, 60.0), Point::new(200.0, 260.0), 0.04);
+    assert!(!following.get(), "flinging back stops following");
+    assert_ne!(ui.next_frame(), Wake::Now, "{:?}", ui.busy());
+    let before = ui.rect_of("feed-message-499")?.origin.y;
+    ui.advance(0.3);
+    let after = (ui.rect_of("feed-message-499")).map_or(f32::INFINITY, |after| after.origin.y);
+    assert!(after > before + 20.0, "the fling still coasted");
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_transcript_with_earlier_history_wakes_for_its_top_edge_and_not_for_each_frame() -> TestResult {
+    let (mut ui, _) = long_feed(Earlier::More);
+    assert!(ui.bounds_of("feed-earlier").is_none(), "far from the top");
+    ui.swipe_over(Point::new(200.0, 60.0), Point::new(200.0, 260.0), 0.04);
+    ui.advance(0.0);
+    let Wake::At(wake) = ui.next_frame() else {
+        return Err(format!("the feed asked for every frame: {:?}", ui.busy()).into());
+    };
+    assert!(wake > ui.time() + 1.0 / 60.0, "{wake} at {}", ui.time());
+    let coast = ui.coast(30)?;
+    assert!(coast.quiet >= 20, "{} of 30 frames slept", coast.quiet);
+    Ok(())
+}
+
+#[rouge_core::test]
 fn the_top_of_the_feed_offers_earlier_history_and_an_empty_feed_says_so() -> TestResult {
     let thread = keyed_list(|(id, _): &(usize, String)| *id);
     let (earlier, (loads, load)) = (signal(Earlier::None), counter());
@@ -205,4 +233,25 @@ fn revealing_a_key_scrolls_its_row_into_the_middle_and_reading_follows_the_end()
         "nothing is read while scrolled away"
     );
     Ok(())
+}
+
+fn long_feed(earlier: Earlier) -> (TestUi, Signal<bool>) {
+    let thread = keyed_list(|(id, _): &(usize, String)| *id);
+    thread.extend((0..500).map(|id| (id, format!("message {id}"))));
+    let following = signal(true);
+    let mut ui = component_test()
+        .size(400.0, 300.0)
+        .input(InputKind::Touch)
+        .build(move || {
+            view! {
+                <div size_full flex col>
+                    <transcript messages=thread message={|(_, said): &(usize, String)| {
+                        view! { <div p=8.0>{text(said.clone())}</div> }
+                    }}
+                        following=following earlier=earlier test_id="feed" flex_1/>
+                </div>
+            }
+        });
+    ui.run(0.5);
+    (ui, following)
 }

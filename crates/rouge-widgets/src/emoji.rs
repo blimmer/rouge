@@ -7,15 +7,16 @@ use crate::tokens::{CARD_WIDTH, GROUP_HEIGHT, ICON_SIZE_LARGE, Radius, Space, UN
 use crate::typography::UiStyles;
 use crate::util::TestId;
 use emojis::{Emoji, Group};
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
-    Apply, Color, Div, Fill, FocusPolicy, Key, KeyEvent, Point, Role, RowKey, Styled, View,
-    VirtualListHandle, component, div, dynamic, px, show, text, view, virtual_list,
+    Apply, Color, Div, Fill, FocusPolicy, Key, KeyEvent, Point, Prop, Role, Styled, View,
+    VirtualListHandle, VirtualSource, component, div, dynamic, px, show, text, view, virtual_list,
     virtual_list_handle,
 };
 use rouge_reactive::{
     Callback, Memo, ReadSignal, Selector, Signal, effect, memo, selector, signal, untrack,
 };
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 #[component]
@@ -24,7 +25,7 @@ pub fn emoji_picker(
     #[prop(default)] frequent: Vec<&'static str>,
     #[prop(into)] test_id: Option<String>,
 ) -> Div {
-    let id = test_id;
+    let id = test_id.map(Prop::Static);
     let frequent: Vec<_> = frequent
         .into_iter()
         .filter_map(emojis::get_by_shortcode)
@@ -72,10 +73,11 @@ pub fn emoji_picker(
         on_pick,
     };
     let keys = move |key: &Key| grid.step(key, searching());
+    let active = selector(move || (!searching()).then(|| category.get()));
     let tabs = sections.iter().enumerate().map(|(index, (name, icon, _))| {
         icon_button(*icon, (*name).to_owned())
             .control_size(ControlSize::Small)
-            .selected(move || !searching() && category.get() == index)
+            .selected(active.is(Some(index)))
             .focus_policy(FocusPolicy::None)
             .on_click(move || {
                 query.set(String::new());
@@ -137,9 +139,12 @@ impl Grid {
         self.shown.with(|(_, emoji)| row_of(emoji, row).to_vec())
     }
 
-    fn row_key(self, row: usize) -> RowKey<(usize, Vec<&'static str>)> {
-        let codes = self.row(row).iter().map(|emoji| emoji.as_str()).collect();
-        RowKey::new((row, codes), 0)
+    fn row_revision(self, row: usize) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for emoji in self.row(row) {
+            emoji.as_str().hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     fn step(self, key: &Key, searching: bool) -> bool {
@@ -180,15 +185,15 @@ fn row_of<'a>(emoji: &'a [&'static Emoji], row: usize) -> &'a [&'static Emoji] {
     &emoji[start..(start + COLUMNS).min(emoji.len())]
 }
 
-fn emoji_grid(grid: Grid, test_id: Option<String>) -> impl View {
+fn emoji_grid(grid: Grid, test_id: Option<Prop<String>>) -> impl View {
     let name = move || grid.shown.with(|(name, _)| *name);
     view! {
         <div flex col gap=Space::X1>
             <show when={move || grid.rows() > 0} otherwise=no_results>
                 <text caption muted>{name}</text>
             </show>
-            <virtual_list count={move || grid.rows()} row_height=CELL let:row
-                 row_identity={move |row| grid.row_key(row)} handle=grid.scroll overscan=OVERSCAN
+            <virtual_list rows={(move || grid.rows()).revised(move |row| grid.row_revision(row))}
+                 row_height=CELL let:row handle=grid.scroll overscan=OVERSCAN
                  w=GRID_WIDTH max_h=px(GRID_HEIGHT)>
                 {grid_row(grid, row, test_id.clone())}
             </virtual_list>
@@ -200,7 +205,7 @@ fn no_results() -> Div {
     view! { <div p=Space::X2><muted_text>"No emoji found"</muted_text></div> }
 }
 
-fn grid_row(grid: Grid, row: usize, test_id: Option<String>) -> Div {
+fn grid_row(grid: Grid, row: usize, test_id: Option<Prop<String>>) -> Div {
     let cells = untrack(|| grid.row(row))
         .into_iter()
         .enumerate()
@@ -228,7 +233,7 @@ pub(crate) fn code(emoji: &Emoji) -> &str {
 fn cell(emoji: &'static Emoji, highlighted: ReadSignal<bool>) -> Div {
     view! {
         <div flex flex_none items_center justify_center size=CELL rounded=Radius::Inner
-             border=1.0 border_color=Color::TRANSPARENT role=access::Role::Button
+             border=1.0 border_color=Color::TRANSPARENT role=AccessRole::Button
              access_label={format!(":{}:", code(emoji))}
              bg={move || if highlighted.get() { Fill::Role(Role::SurfaceSelected) } else { Fill::Color(Color::TRANSPARENT) }}>
             <text text_size=EMOJI_SIZE no_wrap>{emoji.as_str()}</text>

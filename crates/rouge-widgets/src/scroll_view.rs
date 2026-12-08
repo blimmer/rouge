@@ -8,10 +8,10 @@ use crate::tokens::{
 use rouge_core::component;
 use rouge_core::view;
 use rouge_core::{
-    BuildCx, DelegateStyle, Div, DragPhase, Mask, Point, PointerButton, PointerEvent, Role,
-    ScrollLinked, ScrollState, Scrollable, Styled, Theme, View, div, dynamic, show,
+    BuildCx, DelegateStyle, Div, DragPhase, Link, Mask, Point, PointerButton, PointerEvent, Role,
+    ScrollExtent, ScrollHandle, Scrollable, Styled, Theme, View, div, dynamic, scroll_handle, show,
 };
-use rouge_reactive::{Signal, effect, memo, signal};
+use rouge_reactive::{Signal, effect, memo, untrack};
 use std::cell::Cell;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -68,21 +68,24 @@ const THUMB_INSET: f32 = 2.0;
 const THUMB_WIDTH: f32 = 8.0;
 
 #[component]
-pub fn vertical_scrollbar(state: Signal<ScrollState>) -> impl View {
-    scrollbar_if_needed(state, Axis::Vertical)
+pub fn vertical_scrollbar(handle: ScrollHandle) -> impl View {
+    scrollbar_if_needed(handle, Axis::Vertical)
 }
 
-fn scrollbar_if_needed(state: Signal<ScrollState>, axis: Axis) -> impl View {
+fn scrollbar_if_needed(handle: ScrollHandle, axis: Axis) -> impl View {
     show(
-        move || axis.content(state.get()) > axis.viewport(state.get()) + 0.5,
-        move || scrollbar(state, axis),
+        move || {
+            let extent = handle.extent();
+            axis.content(extent) > axis.viewport(extent) + 0.5
+        },
+        move || scrollbar(handle, axis),
     )
 }
 
 pub struct ScrollView<T> {
     root: Div,
     content: T,
-    state: Option<Signal<ScrollState>>,
+    handle: Option<ScrollHandle>,
     refreshing: Option<Signal<bool>>,
 }
 
@@ -91,7 +94,7 @@ pub fn scroll_view<T: Scrollable + Styled>(children: T) -> ScrollView<T> {
     ScrollView {
         root: div().relative(),
         content: children,
-        state: None,
+        handle: None,
         refreshing: None,
     }
 }
@@ -104,8 +107,8 @@ impl<T> ScrollView<T> {
 }
 
 impl<T: Scrollable + Styled> Scrollable for ScrollView<T> {
-    fn scroll_state(mut self, state: Signal<ScrollState>) -> Self {
-        self.state = Some(state);
+    fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.handle = Some(handle);
         self
     }
 }
@@ -118,21 +121,29 @@ impl<T> DelegateStyle for ScrollView<T> {
 
 impl<T: Scrollable + Styled> View for ScrollView<T> {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let state = self.state.unwrap_or_else(|| signal(ScrollState::default()));
-        let bars = [Axis::Vertical, Axis::Horizontal].map(|axis| scrollbar_if_needed(state, axis));
+        let handle = self.handle.unwrap_or_else(scroll_handle);
+        let bars = [Axis::Vertical, Axis::Horizontal].map(|axis| scrollbar_if_needed(handle, axis));
         let refresher = self
             .refreshing
-            .map(|refreshing| refresher(state, refreshing));
+            .map(|refreshing| refresher(handle, refreshing));
+        let content = self.content.size_full().scroll_handle(handle);
         self.root
-            .child(self.content.size_full().scroll_state(state))
+            .child(content)
             .children(bars)
             .child(refresher)
             .build(cx);
     }
 }
 
-fn refresher(state: Signal<ScrollState>, refreshing: Signal<bool>) -> impl View {
-    let pull = memo(move || (-state.get().offset.y).max(0.0));
+fn refresher(handle: ScrollHandle, refreshing: Signal<bool>) -> impl View {
+    let pulling = handle.y_below(0.0);
+    let pull = memo(move || {
+        if pulling.get() {
+            (-handle.offset().y).max(0.0)
+        } else {
+            0.0
+        }
+    });
     effect(move || {
         if pull.get() >= REFRESH_PULL && !refreshing.get_untracked() {
             refreshing.set(true);
@@ -193,53 +204,57 @@ impl Axis {
         }
     }
 
-    fn viewport(self, state: ScrollState) -> f32 {
+    fn viewport(self, extent: ScrollExtent) -> f32 {
         match self {
-            Self::Vertical => state.viewport.height,
-            Self::Horizontal => state.viewport.width,
+            Self::Vertical => extent.viewport.height,
+            Self::Horizontal => extent.viewport.width,
         }
     }
 
-    fn content(self, state: ScrollState) -> f32 {
+    fn content(self, extent: ScrollExtent) -> f32 {
         match self {
-            Self::Vertical => state.content.height,
-            Self::Horizontal => state.content.width,
+            Self::Vertical => extent.content.height,
+            Self::Horizontal => extent.content.width,
         }
     }
 
-    fn scroll_to(self, state: Signal<ScrollState>, offset: f32) {
-        state.update(|state| {
-            let mut point = state.offset;
-            match self {
-                Self::Vertical => point.y = offset,
-                Self::Horizontal => point.x = offset,
-            }
-            state.scroll_to(point);
-        });
+    fn scroll_to(self, handle: ScrollHandle, offset: f32) {
+        let mut point = untrack(|| handle.offset());
+        match self {
+            Self::Vertical => point.y = offset,
+            Self::Horizontal => point.x = offset,
+        }
+        handle.scroll_to(point);
     }
 }
 
-fn scrollbar(state: Signal<ScrollState>, axis: Axis) -> Div {
+fn scrollbar(handle: ScrollHandle, axis: Axis) -> Div {
     let theme = Theme::current();
     let length = memo(move || {
-        let state = state.get();
-        let viewport = axis.viewport(state);
-        let proportional = viewport * viewport / axis.content(state).max(1.0);
+        let current = handle.extent();
+        let viewport = axis.viewport(current);
+        let proportional = viewport * viewport / axis.content(current).max(1.0);
         ((proportional / UNIT).round() * UNIT)
             .clamp(viewport.min(SCROLLBAR_MIN_THUMB_HEIGHT), viewport)
     });
-    let extent = memo(move || {
-        let state = state.get();
-        (axis.viewport(state), axis.content(state))
+    let span = memo(move || {
+        let current = handle.extent();
+        (axis.viewport(current), axis.content(current))
     });
     let link = move || {
-        let (viewport, content) = extent.get();
+        let (viewport, content) = span.get();
         let travel = (viewport - length.get()).max(0.0);
-        ScrollLinked::Linear {
+        Link::Linear {
             factor: travel / (content - viewport).max(1.0),
             max: travel,
             horizontal: matches!(axis, Axis::Horizontal),
         }
+    };
+    let ratio = move || {
+        let current = untrack(|| handle.extent());
+        let range = (axis.content(current) - axis.viewport(current)).max(0.0);
+        let travel = (axis.viewport(current) - length.get_untracked()).max(1.0);
+        range / travel
     };
     let origin = Cell::new(0.0);
     let thumb = div()
@@ -248,17 +263,15 @@ fn scrollbar(state: Signal<ScrollState>, axis: Axis) -> Div {
         .bg(move || theme.get().text_muted.with_alpha(0.5))
         .on_pointer_down(PointerEvent::stop_propagation)
         .on_drag(move |event| {
-            let current = state.get_untracked();
             if event.phase == DragPhase::Start {
-                origin.set(axis.point(current.offset));
+                origin.set(axis.point(untrack(|| handle.offset())));
             }
-            let range = (axis.content(current) - axis.viewport(current)).max(0.0);
-            let travel = (axis.viewport(current) - length.get_untracked()).max(1.0);
             axis.scroll_to(
-                state,
-                origin.get() + axis.point(event.translation) * range / travel,
+                handle,
+                origin.get() + axis.point(event.translation) * ratio(),
             );
-        });
+        })
+        .linked(handle, link);
     let (track, thumb) = match axis {
         Axis::Vertical => (
             div()
@@ -272,8 +285,7 @@ fn scrollbar(state: Signal<ScrollState>, axis: Axis) -> Div {
                 .top(0.0)
                 .right(THUMB_INSET)
                 .w(THUMB_WIDTH)
-                .h(move || length.get())
-                .scroll_linked(state, link),
+                .h(move || length.get()),
         ),
         Axis::Horizontal => (
             div()
@@ -287,8 +299,7 @@ fn scrollbar(state: Signal<ScrollState>, axis: Axis) -> Div {
                 .left(0.0)
                 .bottom(THUMB_INSET)
                 .h(THUMB_WIDTH)
-                .w(move || length.get())
-                .scroll_linked(state, link),
+                .w(move || length.get()),
         ),
     };
     track
@@ -296,12 +307,9 @@ fn scrollbar(state: Signal<ScrollState>, axis: Axis) -> Div {
         .preserve_focus()
         .on_pointer_down(move |event| {
             if event.button == PointerButton::Primary {
-                let current = state.get_untracked();
-                let range = (axis.content(current) - axis.viewport(current)).max(0.0);
-                let travel = (axis.viewport(current) - length.get_untracked()).max(1.0);
                 axis.scroll_to(
-                    state,
-                    (axis.point(event.local()) - length.get_untracked() / 2.0) * range / travel,
+                    handle,
+                    (axis.point(event.local()) - length.get_untracked() / 2.0) * ratio(),
                 );
                 event.stop_propagation();
             }

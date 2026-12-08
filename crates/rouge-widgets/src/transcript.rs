@@ -5,12 +5,12 @@ use crate::material::{Material, MaterialExt};
 use crate::popover::POPPED;
 use crate::tokens::{ICON_BUTTON_SIZE, Pace, ROW_HEIGHT, Radius, Space};
 use crate::typography::UiStyles;
-use crate::util::{TestId, chrome, focus_ring};
-use rouge_core::access;
+use crate::util::{TestId, focus_ring};
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
     Align, AnyView, Apply, BuildCx, Color, DelegateStyle, Div, FocusPolicy, IntoProp, Prop, Role,
-    StyleDelta, Styled, View, component, div, dynamic, pct, show, text, view, virtual_list,
-    virtual_list_handle, window_focused,
+    StyleDelta, Styled, View, VirtualItems, component, div, dynamic, pct, show, text, view,
+    virtual_list, virtual_list_handle, window_focused,
 };
 use rouge_markdown::MarkdownStream;
 use rouge_reactive::{Callback, KeyedList, ReadSignal, Signal, effect, memo, signal, untrack};
@@ -74,7 +74,6 @@ pub struct Transcript<T: 'static, U: 'static> {
     reveal: Option<Signal<Option<T>>>,
     on_read: Callback,
     empty: Option<Rc<dyn Fn() -> AnyView>>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -93,7 +92,6 @@ pub fn transcript<T: Eq + Hash + Clone + 'static, U: 'static, V: View>(
         reveal: None,
         on_read: Callback::default(),
         empty: None,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -135,24 +133,26 @@ impl<T, U> Transcript<T, U> {
     }
 }
 
-chrome!(impl[T, U] Transcript<T, U>);
+impl<T, U> DelegateStyle for Transcript<T, U> {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Transcript<T, U> {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (messages, read, id) = (self.messages, self.message, self.test_id);
+        let (messages, read, id) = (self.messages, self.message, self.style.test_id.clone());
         let following = self.following.unwrap_or_else(|| signal(true));
         let handle = virtual_list_handle();
-        let scroll = handle.scroll_state();
+        let scroll = handle.scroll_handle();
         let keys = messages.order();
         let count = memo(move || keys.with(|keys| keys.len()));
         let row_id = id.clone();
         let list = view! {
-            <virtual_list count=messages row_height=ROW_HEIGHT let:index handle=handle
-                 measure_rows={|| 0} follow_end=following flex_1 min_h=0.0>
+            <virtual_list rows=messages row_height=ROW_HEIGHT let:index handle=handle
+                 measure_rows follow_end=following flex_1 min_h=0.0>
                 {
-                    let row = keys
-                        .with_untracked(|keys| keys.get(index).cloned())
-                        .and_then(|key| untrack(|| messages.with(&key, |message| read(message))));
+                    let row = untrack(|| messages.with_item(index, |message| read(message)));
                     div().children(row).when_some(row_id.row("message"), Div::test_id)
                 }
             </virtual_list>
@@ -179,24 +179,21 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Transcript<T, U> {
                 }
             });
         }
-        let unread = Rc::new(self.unread);
+        let unread = self.unread;
         let jump_id = id.part("jump");
         let jump = move || {
+            let label = unread.clone().map(|count| match count {
+                0 => "Jump to latest".to_owned(),
+                count => format!("{count} new"),
+            });
             let unread = unread.clone();
-            let label = {
-                let unread = unread.clone();
-                move || match unread.get() {
-                    0 => "Jump to latest".to_owned(),
-                    count => format!("{count} new"),
-                }
-            };
             let count = dynamic(move || {
                 let count = unread.get();
                 (count > 0).then(|| view! { <text label primary no_wrap pr=Space::X2>{format!("{count} new")}</text> })
             });
             let face = view! {
                 <div flex items_center h=ICON_BUTTON_SIZE material=Material::GlassControl border=1.0
-                     border_color=Color::TRANSPARENT role=access::Role::Button access_label=label
+                     border_color=Color::TRANSPARENT role=AccessRole::Button access_label=label
                      test_id?={jump_id.clone()}>
                     <div flex items_center justify_center size=ICON_BUTTON_SIZE>
                         {Icon::new(IconName::ArrowDown, Role::TextSecondary)}
@@ -216,7 +213,7 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Transcript<T, U> {
         };
         let earlier = memo(move || self.earlier.get());
         let on_load_earlier = self.on_load_earlier;
-        let at_top = memo(move || scroll.with(|state| state.offset.y <= state.viewport.height));
+        let past_top = scroll.y_above(move || scroll.extent().viewport.height);
         let earlier_id = id.part("earlier");
         let load = move || {
             button("Load earlier messages")
@@ -228,7 +225,7 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Transcript<T, U> {
         };
         let load = view! {
             <div absolute top=Space::X2 left=0.0 right=0.0 flex justify_center pass_through>
-                <show when={move || earlier.get() != Earlier::None && at_top.get()} children=load
+                <show when={move || earlier.get() != Earlier::None && !past_top.get()} children=load
                      enter=(POPPED, Pace::Enter) exit=(POPPED, Pace::Exit)/>
             </div>
         };
@@ -240,7 +237,7 @@ impl<T: Eq + Hash + Clone + 'static, U: 'static> View for Transcript<T, U> {
             }
         });
         let root = view! {
-            <div relative flex col min_h=0.0 test_id?=id>
+            <div relative flex col min_h=0.0>
                 {list}
                 {empty}
                 {load}

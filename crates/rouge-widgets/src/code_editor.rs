@@ -1,19 +1,18 @@
 use crate::syntax::syntax_spans;
 use crate::tokens::{HAIRLINE, Space, UNIT};
 use crate::typography::{CODE, UiStyles};
-use crate::util::{Name, TestId, chrome, field_name, labelled};
+use crate::util::{TestId, field_name};
 use rouge_core::editor::{BlockId, Editor, ViewId};
 use rouge_core::{
-    Apply, BuildCx, DelegateStyle, Div, EditableDocument, IntoProp, Key, KeyEvent, Modifiers, Prop,
-    Role, ScrollLinked, StyleDelta, Styled, Theme, View, VirtualListHandle, component, div,
-    editable, editable_document, text, virtual_list, virtual_list_handle,
+    Apply, BuildCx, DelegateStyle, Div, EditableDocument, IntoProp, Key, KeyEvent, Link, Modifiers,
+    Prop, Role, StyleDelta, Styled, Theme, View, VirtualListHandle, component, div, editable,
+    editable_document, text, virtual_list, virtual_list_handle,
 };
 use rouge_reactive::{Memo, Selector, Signal, memo, selector};
 use rouge_syntax::{DocumentHighlights, SyntaxTheme};
-use std::rc::Rc;
 use std::sync::Arc;
 
-type Highlights = Rc<Prop<Arc<DocumentHighlights>>>;
+type Highlights = Prop<Arc<DocumentHighlights>>;
 
 pub struct CodeEditor {
     editor: Signal<Editor>,
@@ -23,8 +22,6 @@ pub struct CodeEditor {
     line_numbers: bool,
     tab_size: u8,
     handle: Option<VirtualListHandle>,
-    name: Name,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -38,15 +35,13 @@ pub fn code_editor(binding: (Signal<Editor>, ViewId)) -> CodeEditor {
         line_numbers: true,
         tab_size: TAB_SIZE,
         handle: None,
-        name: None,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
 
 impl CodeEditor {
     pub fn highlights<T>(mut self, highlights: impl IntoProp<Arc<DocumentHighlights>, T>) -> Self {
-        self.highlights = Some(Rc::new(highlights.into_prop()));
+        self.highlights = Some(highlights.into_prop());
         self
     }
 
@@ -71,8 +66,11 @@ impl CodeEditor {
     }
 }
 
-chrome!(CodeEditor);
-labelled!(CodeEditor);
+impl DelegateStyle for CodeEditor {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 #[derive(Clone)]
 struct Lines {
@@ -83,11 +81,11 @@ struct Lines {
     gutter: Option<Memo<f32>>,
     handle: VirtualListHandle,
     tab_size: u8,
-    test_id: Option<String>,
+    test_id: Option<Prop<String>>,
 }
 
 impl View for CodeEditor {
-    fn build(self, cx: &mut BuildCx<'_>) {
+    fn build(mut self, cx: &mut BuildCx<'_>) {
         let (editor, view, tab_size) = (self.editor, self.view, self.tab_size);
         let count = memo(move || editor.with(|model| model.document().block_count()));
         let caret = memo(move || {
@@ -108,7 +106,7 @@ impl View for CodeEditor {
                 .then(|| memo(move || gutter_width(count.get()))),
             handle,
             tab_size,
-            test_id: self.test_id.clone(),
+            test_id: self.style.test_id.clone(),
         };
         let current = lines.current_line(caret);
         let list = virtual_list(move || count.get(), ROW, move |index| lines.row(index))
@@ -122,7 +120,7 @@ impl View for CodeEditor {
             })
             .underlay(current)
             .size_full();
-        let name = field_name(self.name, Some("Code editor"));
+        let name = field_name(self.style.access_label.take(), Some("Code editor"));
         let document = editable_document((editor, view))
             .size_full()
             .bg(Role::Surface)
@@ -133,7 +131,6 @@ impl View for CodeEditor {
                 }
             })
             .when_some(name, EditableDocument::access_label)
-            .when_some(self.test_id, EditableDocument::test_id)
             .child(list);
         self.style.apply(document).build(cx);
     }
@@ -208,7 +205,7 @@ impl Lines {
             .border_color(Role::BorderSubtle)
             .unselectable()
             .access_hidden(true)
-            .scroll_linked(self.handle.scroll_state(), FIXED_X)
+            .linked(self.handle.scroll_handle(), FIXED_X)
             .child(label)
             .when_some(self.test_id.row("gutter"), Div::test_id)
     }
@@ -224,7 +221,7 @@ impl Lines {
             .bg(Role::SurfaceHover)
             .pass_through()
             .when(move || caret.get().is_none(), Styled::invisible)
-            .scroll_linked(self.handle.scroll_state(), FIXED_X)
+            .linked(self.handle.scroll_handle(), FIXED_X)
     }
 }
 
@@ -251,7 +248,7 @@ fn gutter_width(lines: usize) -> f32 {
 }
 
 const TAB_SIZE: u8 = 4;
-const FIXED_X: ScrollLinked = ScrollLinked::Fixed { x: true, y: false };
+const FIXED_X: Link = Link::Fixed { x: true, y: false };
 const ROW: f32 = 5.0 * UNIT;
 const MIN_DIGITS: f32 = 2.0;
 const DIGIT_ADVANCE: f32 = 0.6;

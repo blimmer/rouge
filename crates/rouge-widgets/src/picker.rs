@@ -8,20 +8,20 @@ use crate::{
     material::{Material, MaterialExt},
     tokens::{self, Space},
     typography::UiStyles,
-    util::{Spot, TestId, chrome},
+    util::{Slotted, Spot, TestId},
 };
 pub use fuzzy::fuzzy_filter;
 use rouge_core::Role;
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
-    AnyView, BuildCx, Color, DelegateStyle, Div, Fill, IntoProp, Key, Length, Prop, RowKey,
-    ScrollState, Scrollable, StyleDelta, Styled, View, component, div, dynamic, editable, pct, px,
-    scroll, show, text, view, virtual_list, virtual_list_handle,
+    AnyView, BuildCx, Color, DelegateStyle, Div, Fill, IntoProp, Key, Length, Prop, ScrollHandle,
+    Scrollable, StyleDelta, Styled, View, VirtualItems, VirtualSource, component, div, dynamic,
+    editable, pct, px, scroll, show, text, view, virtual_list, virtual_list_handle,
 };
 use rouge_reactive::{Callback, Memo, Signal, batch, effect, memo, signal};
 use rouge_theme::SelectionState;
 use state::{PickerRow, PickerState};
-use std::mem;
+use std::mem::replace;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,10 +162,9 @@ pub struct PickerList {
     items: Vec<PickerItem>,
     highlighted: Prop<Option<usize>>,
     empty: Option<String>,
-    scroll: Option<Signal<ScrollState>>,
+    scroll: Option<ScrollHandle>,
     on_choose: Callback<(usize,)>,
     on_hover: Callback<(usize,)>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -178,7 +177,6 @@ pub fn picker_list(items: Vec<PickerItem>) -> PickerList {
         scroll: None,
         on_choose: Callback::default(),
         on_hover: Callback::default(),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -194,11 +192,6 @@ impl PickerList {
         self
     }
 
-    pub fn track_scroll(mut self, state: Signal<ScrollState>) -> Self {
-        self.scroll = Some(state);
-        self
-    }
-
     pub fn on_choose(mut self, on_choose: impl Into<Callback<(usize,)>>) -> Self {
         self.on_choose = on_choose.into();
         self
@@ -210,7 +203,18 @@ impl PickerList {
     }
 }
 
-chrome!(PickerList);
+impl DelegateStyle for PickerList {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
+
+impl Scrollable for PickerList {
+    fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.scroll = Some(handle);
+        self
+    }
+}
 
 impl View for PickerList {
     fn build(self, cx: &mut BuildCx<'_>) {
@@ -221,13 +225,10 @@ impl View for PickerList {
             scroll: state,
             on_choose,
             on_hover,
-            test_id,
             style,
         } = self;
-        let state = state.unwrap_or_else(|| signal(ScrollState::default()));
         let columns = Columns::new(&items);
         let picker = PickerState::new(items).unfiltered();
-        let highlighted = Rc::new(highlighted);
         let spot = Spot::new();
         let (pointed, snap) = pointer_led({
             let highlighted = highlighted.clone();
@@ -255,7 +256,7 @@ impl View for PickerList {
             view! { <div relative flex col>{spotlight(spot, snap)}{..rows}</div> }
         };
         let root = view! {
-            <scroll test_id?=test_id max_h=px(tokens::PICKER_LIST_HEIGHT) scroll_state=state>
+            <scroll max_h=px(tokens::PICKER_LIST_HEIGHT) scroll_handle?=state>
                 {list}
             </scroll>
         };
@@ -348,13 +349,12 @@ fn pointer_led(
 }
 
 fn spotlight(spot: Spot, snap: impl Fn() -> bool + 'static) -> Div {
-    let layer = view! { <div absolute inset=0.0 pass_through/> };
-    spot.contain(layer).child(spot.follower(snap, |layer| {
-        layer
-            .test_id("picker-highlight")
-            .material(Material::Pigment)
-            .rounded(tokens::Radius::Inner)
-    }))
+    let highlight = spot
+        .follower(snap)
+        .test_id("picker-highlight")
+        .material(Material::Pigment)
+        .rounded(tokens::Radius::Inner);
+    view! { <div absolute inset=0.0 pass_through>{highlight}</div> }
 }
 
 fn item_row(
@@ -427,7 +427,7 @@ fn item_row(
         slot().test_id(format!("{}-check", item.id)).child(icon)
     });
     view! {
-        <list_row test_id={item.id.clone()} role=access::Role::ListBoxOption on_click=on_click selection=state>
+        <list_row test_id={item.id.clone()} role=AccessRole::ListBoxOption on_click=on_click selection=state>
             {marker}
             {leading}
             {prefix}
@@ -545,7 +545,7 @@ impl SearchPickerHandle {
 
     fn configure(self, f: impl FnOnce(PickerState) -> PickerState) -> Self {
         self.model
-            .update(|model| *model = f(mem::replace(model, PickerState::new(Vec::new()))));
+            .update(|model| *model = f(replace(model, PickerState::new(Vec::new()))));
         self
     }
 }
@@ -561,7 +561,6 @@ pub struct SearchPicker {
     preview: Option<Preview>,
     status: Option<Signal<Option<String>>>,
     material: Material,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -578,7 +577,6 @@ pub fn search_picker(handle: SearchPickerHandle) -> SearchPicker {
         preview: None,
         status: None,
         material: Material::default(),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -630,13 +628,17 @@ impl SearchPicker {
     }
 }
 
-chrome!(SearchPicker);
+impl DelegateStyle for SearchPicker {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for SearchPicker {
     fn build(self, cx: &mut BuildCx<'_>) {
         let style = self.style;
         let root = search_root(
-            self.test_id,
+            style.test_id.part("preview"),
             self.handle,
             self.searchable,
             self.passive,
@@ -654,7 +656,7 @@ impl View for SearchPicker {
 
 #[allow(clippy::too_many_arguments)]
 fn search_root(
-    id: Option<String>,
+    preview_id: Option<Prop<String>>,
     handle: SearchPickerHandle,
     searchable: Option<String>,
     passive: bool,
@@ -682,14 +684,13 @@ fn search_root(
     let status = status.unwrap_or_else(|| signal(None));
     let list = match preview {
         Some(preview) => {
-            let preview_id = id.part("preview");
             view! { <with_preview id?=preview_id highlight preview>{list}</with_preview> }
                 .into_any()
         }
         None => list.into_any(),
     };
     view! {
-        <div test_id?=id flex col min_h=0.0 w=px(tokens::PICKER_WIDTH)
+        <div flex col min_h=0.0 w=px(tokens::PICKER_WIDTH)
              max_w=pct(100.0) gap=Space::X2 p=Space::X2 when:autofocus=focus_root
              when:tab_index=(focus_root, -1)
              on_key_down={move |event| {
@@ -717,7 +718,7 @@ fn search_root(
 
 #[component]
 fn with_preview(
-    id: Option<String>,
+    id: Option<Prop<String>>,
     children: impl View,
     highlight: Memo<Option<usize>>,
     preview: Preview,
@@ -770,9 +771,9 @@ fn results(
         }
     });
     let rows = view! {
-        <virtual_list count={move || entries.with(Vec::len)} row_height=tokens::ROW_HEIGHT let:position
-             row_identity={move |position| RowKey::new(entries.with(|rows| rows[position]), revision.get())}
-             measure_rows={|| 0} underlay=spotlight(spot, snap) handle=list max_h=list_height>
+        <virtual_list rows={entries.keyed_by(|row| *row).revised(move |_| revision.get())}
+             row_height=tokens::ROW_HEIGHT let:position
+             measure_rows underlay=spotlight(spot, snap) handle=list max_h=list_height>
             {
                 let row = entries.with_untracked(|rows| rows[position]);
                 let index = row.index();
