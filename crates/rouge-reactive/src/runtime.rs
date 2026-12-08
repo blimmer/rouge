@@ -37,8 +37,10 @@ struct Node {
     state: State,
     value: Option<Value>,
     compute: Option<Compute>,
-    sources: Vec<NodeId>,
-    previous: Vec<NodeId>,
+    sources: Vec<(NodeId, u64)>,
+    previous: Vec<(NodeId, u64)>,
+    version: u64,
+    checked: u64,
     computing: bool,
     subscribers: IndexSet<NodeId>,
     owner: Option<NodeId>,
@@ -47,6 +49,52 @@ struct Node {
     contexts: HashMap<TypeId, Rc<dyn Any>>,
     #[cfg(debug_assertions)]
     created_at: Option<Site>,
+}
+
+impl Node {
+    fn is_memo(&self) -> bool {
+        self.compute.is_some() && self.value.is_some()
+    }
+
+    fn is_linked(&self) -> bool {
+        !self.is_memo() || !self.subscribers.is_empty()
+    }
+
+    fn is_current(&self, epoch: u64) -> bool {
+        self.state == State::Clean && (self.is_linked() || self.computing || self.checked == epoch)
+    }
+
+    fn reads(&self, source: NodeId) -> bool {
+        self.sources.iter().rev().any(|(id, _)| *id == source)
+    }
+}
+
+fn link(nodes: &mut SlotMap<NodeId, Node>, subscriber: NodeId, source: NodeId) {
+    let Some(node) = nodes.get_mut(source) else {
+        return;
+    };
+    let linked = node.is_linked();
+    if node.subscribers.insert(subscriber) && !linked {
+        let sources = take(&mut node.sources);
+        for (next, _) in &sources {
+            link(nodes, source, *next);
+        }
+        nodes[source].sources = sources;
+    }
+}
+
+fn unlink(nodes: &mut SlotMap<NodeId, Node>, subscriber: NodeId, source: NodeId) {
+    let Some(node) = nodes.get_mut(source) else {
+        return;
+    };
+    if node.subscribers.swap_remove(&subscriber) && !node.is_linked() {
+        let (sources, previous) = (take(&mut node.sources), take(&mut node.previous));
+        for (next, _) in sources.iter().chain(&previous) {
+            unlink(nodes, source, *next);
+        }
+        let node = &mut nodes[source];
+        (node.sources, node.previous) = (sources, previous);
+    }
 }
 
 pub(crate) type Site = &'static Location<'static>;
@@ -64,6 +112,7 @@ pub(crate) struct Graph {
     owner: Cell<Option<NodeId>>,
     pending_effects: RefCell<Vec<NodeId>>,
     marks: RefCell<Vec<(NodeId, State, NodeId)>>,
+    epoch: Cell<u64>,
     batch_depth: Cell<u32>,
     flushing: Cell<bool>,
     pub(crate) executor: Executor,
@@ -271,6 +320,13 @@ impl Graph {
         self.nodes.borrow().contains_key(id)
     }
 
+    pub(crate) fn is_observed(&self, id: NodeId) -> bool {
+        self.nodes
+            .borrow()
+            .get(id)
+            .is_some_and(|node| !node.subscribers.is_empty())
+    }
+
     pub(crate) fn current_owner(&self) -> Option<NodeId> {
         self.owner.get()
     }
@@ -282,7 +338,7 @@ impl Graph {
         {
             let mut nodes = self.nodes.borrow_mut();
             let node = nodes.get(id)?;
-            if node.state == State::Clean {
+            if node.is_current(self.epoch.get()) {
                 let value = node.value.clone();
                 if tracked {
                     self.track_in(&mut nodes, id);
@@ -331,14 +387,12 @@ impl Graph {
         let node = {
             let mut nodes = self.nodes.borrow_mut();
             let Some(node) = nodes.remove(id) else { return };
-            for source in node.sources.iter().chain(&node.previous) {
-                if let Some(s) = nodes.get_mut(*source) {
-                    s.subscribers.swap_remove(&id);
-                }
+            for (source, _) in node.sources.iter().chain(&node.previous) {
+                unlink(&mut nodes, id, *source);
             }
             for sub in &node.subscribers {
                 if let Some(s) = nodes.get_mut(*sub) {
-                    s.sources.retain(|x| *x != id);
+                    s.sources.retain(|(source, _)| *source != id);
                 }
             }
             if detach_from_owner && let Some(owner) = node.owner.and_then(|o| nodes.get_mut(o)) {
@@ -386,17 +440,19 @@ impl Graph {
         if observer == source {
             return;
         }
-        if !nodes.contains_key(source) {
+        let Some(version) = nodes.get(source).map(|node| node.version) else {
             return;
-        }
+        };
         let Some(obs) = nodes.get_mut(observer) else {
             return;
         };
-        if obs.sources.last() == Some(&source) || obs.sources.contains(&source) {
+        if obs.reads(source) {
             return;
         }
-        obs.sources.push(source);
-        nodes[source].subscribers.insert(observer);
+        obs.sources.push((source, version));
+        if obs.is_linked() {
+            link(nodes, observer, source);
+        }
     }
 
     pub(crate) fn with_owner<T>(&self, owner: Option<NodeId>, f: impl FnOnce() -> T) -> T {
@@ -407,6 +463,10 @@ impl Graph {
 
     pub(crate) fn notify(&self, source: NodeId) {
         self.record(TraceKind::Wrote, source);
+        self.epoch.set(self.epoch.get() + 1);
+        if let Some(node) = self.nodes.borrow_mut().get_mut(source) {
+            node.version += 1;
+        }
         self.mark_subscribers(source);
         self.flush();
     }
@@ -424,7 +484,7 @@ impl Graph {
             let Some(node) = nodes.get_mut(id) else {
                 continue;
             };
-            if node.state >= state || (node.computing && !node.sources.contains(&from)) {
+            if node.state >= state || (node.computing && !node.reads(from)) {
                 continue;
             }
             if let Some(trace) = trace.as_mut()
@@ -441,6 +501,19 @@ impl Graph {
     }
 
     pub(crate) fn update_if_necessary(&self, id: NodeId) {
+        let epoch = self.epoch.get();
+        {
+            let mut nodes = self.nodes.borrow_mut();
+            let Some(node) = nodes.get_mut(id) else {
+                return;
+            };
+            if node.is_current(epoch) {
+                return;
+            }
+            if node.state == State::Clean {
+                node.state = State::Check;
+            }
+        }
         if self.state(id) == Some(State::Check) {
             let mut index = 0;
             loop {
@@ -448,9 +521,18 @@ impl Graph {
                     Some(node) => node.sources.get(index).copied(),
                     None => return,
                 };
-                let Some(source) = source else { break };
+                let Some((source, seen)) = source else { break };
                 self.update_if_necessary(source);
-                if self.state(id) != Some(State::Check) {
+                let mut nodes = self.nodes.borrow_mut();
+                let version = nodes.get(source).map(|source| source.version);
+                let Some(node) = nodes.get_mut(id) else {
+                    return;
+                };
+                if node.state != State::Check {
+                    break;
+                }
+                if version != Some(seen) {
+                    node.state = State::Dirty;
                     break;
                 }
                 index += 1;
@@ -463,6 +545,9 @@ impl Graph {
         }
         if self.state(id) == Some(State::Dirty) {
             self.run_computation(id);
+        }
+        if let Some(node) = self.nodes.borrow_mut().get_mut(id) {
+            node.checked = epoch;
         }
     }
 
@@ -506,15 +591,17 @@ impl Graph {
                 return;
             };
             node.computing = false;
+            if changed {
+                node.version += 1;
+            }
             let previous = take(&mut node.previous);
             let dropped: Vec<NodeId> = previous
                 .into_iter()
-                .filter(|source| !node.sources.contains(source))
+                .map(|(source, _)| source)
+                .filter(|source| !node.reads(*source))
                 .collect();
             for source in dropped {
-                if let Some(s) = nodes.get_mut(source) {
-                    s.subscribers.swap_remove(&id);
-                }
+                unlink(&mut nodes, id, source);
             }
         }
         self.count(|stats| {

@@ -1,4 +1,5 @@
 use crate::effect::effect;
+use crate::handle::impl_handle;
 use crate::scope::untrack;
 use crate::signal::{Signal, signal};
 use crate::stored::{Stored, stored};
@@ -13,13 +14,7 @@ pub struct Resource<T> {
     queued: Stored<bool>,
 }
 
-impl<T> Clone for Resource<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> Copy for Resource<T> {}
+impl_handle!(Resource<T>);
 
 #[track_caller]
 pub fn resource<T, U: 'static, V: Future<Output = U> + 'static>(

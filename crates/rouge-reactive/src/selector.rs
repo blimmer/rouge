@@ -1,4 +1,5 @@
 use crate::effect::effect;
+use crate::handle::impl_handle;
 use crate::scope::{Scope, batch, on_cleanup, untrack};
 use crate::signal::{ReadSignal, Signal, signal};
 use crate::stored::{Stored, stored};
@@ -20,13 +21,7 @@ struct State<K> {
 
 pub struct Selector<K: 'static>(Stored<State<K>>);
 
-impl<K> Clone for Selector<K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K> Copy for Selector<K> {}
+impl_handle!(Selector<T>);
 
 #[track_caller]
 pub fn selector<K: Eq + Hash + Clone + 'static>(source: impl Fn() -> K + 'static) -> Selector<K> {

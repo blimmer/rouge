@@ -1,5 +1,5 @@
-use rouge_reactive::testing::{counter, in_root};
-use rouge_reactive::{effect, memo, signal};
+use rouge_reactive::testing::{counter, in_root, recorder};
+use rouge_reactive::{Scope, effect, memo, signal};
 
 #[test]
 fn display_formats_the_value_and_tracks_the_read() {
@@ -71,5 +71,61 @@ fn a_bool_signal_toggles_and_picks_between_two_values() {
         on.toggle();
         assert!(on.get());
         assert_eq!(label(), "on");
+    });
+}
+
+#[test]
+fn is_observed_follows_the_live_subscribers_of_a_signal() {
+    in_root(|| {
+        let (s, trigger) = (signal(0), signal(0));
+        assert!(!s.is_observed(), "nothing has read the signal yet");
+        s.get_untracked();
+        assert!(!s.is_observed(), "an untracked read does not subscribe");
+
+        let (seen, record) = recorder::<bool>();
+        let scope = Scope::new();
+        scope.run(|| {
+            effect(move || {
+                trigger.get();
+                record(s.is_observed());
+                s.get();
+            });
+        });
+        assert!(s.is_observed(), "the effect subscribed to the signal");
+        trigger.set(1);
+        assert_eq!(
+            seen.borrow().as_slice(),
+            &[false, true],
+            "the subscription from the first run survives into the re-run"
+        );
+        scope.dispose();
+        assert!(!s.is_observed(), "disposing the effect unsubscribed it");
+
+        let (a, b, use_a) = (signal(1), signal(10), signal(true));
+        let pick = memo(move || if use_a.get() { a.get() } else { b.get() });
+        effect(move || {
+            pick.get();
+        });
+        assert_eq!(pick.get(), 1);
+        assert!(a.is_observed(), "the memo reads `a` on this branch");
+        assert!(!b.is_observed(), "the memo never reached `b`");
+        use_a.set(false);
+        assert_eq!(pick.get(), 10);
+        assert!(b.is_observed(), "the memo now reads `b`");
+        assert!(
+            !a.is_observed(),
+            "the memo dropped its subscription to `a` when the branch changed"
+        );
+
+        let other = Scope::new();
+        let inner = other.run(|| signal(0));
+        effect(move || {
+            inner.get();
+            s.get();
+        });
+        assert!(inner.is_observed());
+        other.dispose();
+        assert!(!inner.is_alive());
+        assert!(!inner.is_observed(), "a disposed signal observes nothing");
     });
 }

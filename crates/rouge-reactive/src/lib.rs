@@ -34,7 +34,7 @@ pub use scope::{
 };
 pub use selector::{Selector, selector};
 pub use sender::SignalSender;
-pub use signal::{ReadSignal, Signal, signal};
+pub use signal::{ReadOnly, ReadSignal, ReadWrite, Signal, signal};
 pub use stats::{ReactiveStats, stats};
 pub use stored::{Callback, Stored, stored};
 #[cfg(not(target_arch = "wasm32"))]

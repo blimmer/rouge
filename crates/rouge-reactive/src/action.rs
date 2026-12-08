@@ -1,3 +1,4 @@
+use crate::handle::impl_handle;
 use crate::signal::{Signal, signal};
 use crate::stored::{Stored, stored};
 use crate::task::spawn;
@@ -14,13 +15,7 @@ pub struct Action<T: 'static, U: 'static> {
     latest: Stored<u64>,
 }
 
-impl<T, U> Clone for Action<T, U> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T, U> Copy for Action<T, U> {}
+impl_handle!(Action<T, U>);
 
 #[track_caller]
 pub fn action<T: 'static, U: 'static, V: Future<Output = U> + 'static>(

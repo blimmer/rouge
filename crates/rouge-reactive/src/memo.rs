@@ -1,5 +1,5 @@
 use crate::runtime::{Compute, Value, with_rt};
-use crate::signal::ReadSignal;
+use crate::signal::{ReadSignal, Signal};
 use std::cell::RefCell;
 use std::panic::Location;
 use std::rc::Rc;
@@ -27,10 +27,10 @@ pub fn memo<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Memo<T> {
     }))
 }
 
-impl<T: 'static> ReadSignal<T> {
+impl<T: 'static, U> Signal<T, U> {
     #[track_caller]
-    pub fn select<U: PartialEq + 'static>(&self, f: impl Fn(&T) -> U + 'static) -> Memo<U> {
-        let source = *self;
+    pub fn select<V: PartialEq + 'static>(&self, f: impl Fn(&T) -> V + 'static) -> Memo<V> {
+        let source = self.read_only();
         memo(move || source.with(&f))
     }
 }

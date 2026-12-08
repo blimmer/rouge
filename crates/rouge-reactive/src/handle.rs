@@ -37,6 +37,10 @@ impl Handle {
         try_with_rt(|rt| rt.is_alive(self.id)).unwrap_or(false)
     }
 
+    pub(crate) fn is_observed(&self) -> bool {
+        try_with_rt(|rt| rt.is_observed(self.id)).unwrap_or(false)
+    }
+
     pub(crate) fn dispose(&self) {
         try_with_rt(|rt| rt.dispose(self.id));
     }
@@ -91,3 +95,42 @@ impl Handle {
         Some(result)
     }
 }
+
+macro_rules! impl_handle {
+    ($name:ident < $($param:ident),+ >) => {
+        impl<$($param),+> Clone for $name<$($param),+> {
+            fn clone(&self) -> Self {
+                *self
+            }
+        }
+
+        impl<$($param),+> Copy for $name<$($param),+> {}
+    };
+    ($name:ident < $($param:ident),+ >, $field:tt) => {
+        $crate::handle::impl_handle!($name<$($param),+>);
+
+        impl<$($param),+> PartialEq for $name<$($param),+> {
+            fn eq(&self, other: &Self) -> bool {
+                self.$field == other.$field
+            }
+        }
+
+        impl<$($param),+> Eq for $name<$($param),+> {}
+
+        impl<$($param),+> std::hash::Hash for $name<$($param),+> {
+            fn hash<V: std::hash::Hasher>(&self, state: &mut V) {
+                self.$field.hash(state);
+            }
+        }
+
+        impl<$($param),+> std::fmt::Debug for $name<$($param),+> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_tuple(stringify!($name))
+                    .field(&self.$field)
+                    .finish()
+            }
+        }
+    };
+}
+
+pub(crate) use impl_handle;
