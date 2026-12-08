@@ -1,6 +1,7 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::{
-    Declaration, Length, Prop, Rect, Slot, StyleDelta, StyleState, Styled, auto, div, pct, px,
+    Declaration, IntoProp, Length, Prop, Rect, Slot, StyleDelta, StyleState, Styled, auto, div,
+    pct, px,
 };
 
 #[rouge_core::test]
@@ -68,6 +69,14 @@ impl Styled for Recorder {
     }
 
     fn restyle(self, _: StyleState, _: StyleDelta) -> Self {
+        self
+    }
+
+    fn test_id<T>(self, _: impl IntoProp<String, T>) -> Self {
+        self
+    }
+
+    fn access_label<T>(self, _: impl IntoProp<String, T>) -> Self {
         self
     }
 }

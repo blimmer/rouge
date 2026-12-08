@@ -12,6 +12,7 @@ pub type Palette = UiPalette<Color>;
 pub enum Fill {
     Color(Color),
     Role(Role),
+    Over(Role, Role),
 }
 
 impl Fill {
@@ -19,6 +20,7 @@ impl Fill {
         match self {
             Fill::Color(color) => color,
             Fill::Role(role) => *palette.get(role),
+            Fill::Over(top, base) => palette.get(top).over(*palette.get(base)),
         }
     }
 
@@ -52,11 +54,12 @@ impl PropFrom<Role> for Fill {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Theme(Signal<Palette>);
+pub struct Theme(Signal<Palette>, ReadSignal<Palette>);
 
 impl Theme {
     pub fn new<T: Into<Color>>(palette: UiPalette<T>) -> Theme {
-        Theme(signal(palette.map(Into::into)))
+        let palette = signal(palette.map(Into::into));
+        Theme(palette, palette.read_only())
     }
 
     pub fn provide<T: Into<Color>>(palette: UiPalette<T>) -> Theme {
@@ -102,6 +105,6 @@ impl Deref for Theme {
     type Target = ReadSignal<Palette>;
 
     fn deref(&self) -> &ReadSignal<Palette> {
-        &self.0
+        &self.1
     }
 }

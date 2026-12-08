@@ -1,30 +1,35 @@
 use crate::access::Semantics;
-use crate::animation::{Pose, Timing};
+use crate::anchor::Anchor;
+use crate::animation::{LayoutTransition, Pose, PoseProp, Timing};
 use crate::canvas::{CanvasData, HitListener};
 use crate::clipboard::{Clipboard, MemoryClipboard};
 use crate::compositor::{Layers, MotionId, SurfaceOp};
+use crate::container::InputKind;
 use crate::event::{Chord, Cursor, DragAxis};
+use crate::focus::FocusHandle;
 use crate::image::ImageSpec;
 use crate::keymap::Keymap;
-use crate::scroll::scroll_key;
+use crate::motion::{Clock, Motion, MotionProp};
+use crate::scroll::ScrollHandle;
 use crate::style::{Declaration, Dirty, Style, base_layout};
 use crate::surface::{StatusSink, SurfaceSpec};
 use crate::text::TextStats;
 use crate::theme::{Palette, Theme};
 use crate::view::Queue;
 use access::Access;
+use edit::Copied;
 use events::Listener;
 use focus::ReplacedFocus;
 use fragment::Fragment;
 use layers::{LayerState, Slot};
 use layout::{LayoutNode, root_layout};
-use paint::{CACHED, Pieces};
-use rouge_reactive::{Memo, ReactiveStats, Signal};
+use rouge_reactive::{Memo, ReactiveStats, ReadSignal};
 use rouge_render::{Color, Edges, Rect, Size, SurfaceId, write_counters};
 use rouge_theme::UiPalette;
 use rustc_hash::FxHashMap;
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 use std::any::{Any, TypeId};
+use std::cell::Cell;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::iter::from_fn;
 use std::mem::replace;
@@ -57,10 +62,12 @@ pub(crate) use focus::FocusSpec;
 pub(crate) use fragment::{FragmentId, Node};
 pub use geometry::PaintRegion;
 pub(crate) use layers::{LayerSpec, Presence};
+pub(crate) use layout::MeasuredRows;
 pub(crate) use paint::PaintCache;
+use paint::Segment;
 pub(crate) use scroll::ScrollSpec;
 use selection::SelectionDrag;
-pub(crate) use selection::{RowSource, SelectionScope};
+pub(crate) use selection::{RowSink, RowSource, SelectionScope};
 
 new_key_type! {
     pub(crate) struct ElementId;
@@ -118,6 +125,7 @@ impl Interaction {
 pub(crate) enum Trigger {
     GroupHover(String),
     When(bool),
+    Input(ReadSignal<InputKind>, InputKind),
 }
 
 #[derive(Default)]
@@ -169,17 +177,18 @@ pub(crate) struct Extras {
     pub text_hover: Option<HitListener>,
     pub text_click: Option<HitListener>,
     pub theme: Option<Theme>,
-    pub size_observer: Option<Signal<Size>>,
-    pub bounds_observer: Option<Signal<Rect>>,
-    pub container: Option<Signal<Rect>>,
+    pub anchors: Vec<Anchor>,
     pub drag_scroll_region: Option<Memo<Option<Rect>>>,
-    pub focus_extension: Option<Signal<Rect>>,
-    pub paint_region: Option<Signal<PaintRegion>>,
+    pub focus_extension: Option<Anchor>,
     pub selection: Option<Box<SelectionScope>>,
     pub edit_scope: Option<Box<EditScope>>,
-    pub select_row: Option<Memo<usize>>,
+    pub virtual_row: Option<Memo<usize>>,
     pub row_source: Option<RowSource>,
+    pub row_sink: Option<RowSink>,
     pub access: Option<Box<Semantics>>,
+    pub transition: Option<Timing>,
+    pub layout_transition: Option<LayoutTransition>,
+    pub motions: Vec<(PoseProp, MotionProp)>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -238,15 +247,6 @@ impl Extras {
             Some(trigger) => self.triggers.get_mut(trigger).map(|(_, variant)| variant),
         }
     }
-
-    fn lays_out(&self) -> bool {
-        let triggers = self.triggers.iter().map(|(_, variant)| variant);
-        self.variants
-            .iter()
-            .chain(triggers)
-            .flatten()
-            .any(Declaration::is_layout)
-    }
 }
 
 struct Element {
@@ -262,12 +262,26 @@ struct Element {
     bounds: Rect,
     painted: Rect,
     border: Edges,
+    order: u32,
+    stamp: u64,
     states: [bool; STATES],
     cursor: Option<Cursor>,
     flags: Flags,
 }
 
 impl Element {
+    fn anchors(&self) -> impl Iterator<Item = (Anchor, Option<Rect>)> {
+        let attached = self.extras().into_iter().flat_map(|extras| &extras.anchors);
+        let ranges = self
+            .kind
+            .canvas()
+            .into_iter()
+            .flat_map(|canvas| &canvas.tracked);
+        attached
+            .map(|&anchor| (anchor, None))
+            .chain(ranges.map(|(&anchor, &rect)| (anchor, Some(rect))))
+    }
+
     fn extras(&self) -> Option<&Extras> {
         self.extras.as_deref()
     }
@@ -298,6 +312,10 @@ impl Element {
 
     fn unseen(&self) -> bool {
         self.hidden() || self.effective_style().invisible
+    }
+
+    fn faded(&self) -> bool {
+        self.layer(Slot::Own).is_none() && self.effective_style().transparent()
     }
 
     fn clips_children(&self) -> bool {
@@ -404,43 +422,53 @@ pub(crate) struct Tree {
     content: FragmentId,
     size: Size,
     time: f64,
+    clock: Rc<Cell<Clock>>,
+    revision: u64,
     dirty: Dirty,
     hover_path: Vec<ElementId>,
     press_path: Vec<ElementId>,
     capture: Option<Vec<ElementId>>,
     pub(crate) stats: FrameStats,
     pub(crate) layers: Layers,
-    pieces: Pieces,
     observers: Vec<ElementId>,
     dirty_styles: Vec<ElementId>,
     themes: Vec<(Theme, Palette)>,
+    inputs: Vec<(ReadSignal<InputKind>, InputKind)>,
     scrolled: Vec<ElementId>,
-    motions: FxHashMap<MotionId, Signal<f32>>,
-    followed: Vec<MotionId>,
+    acked: Vec<(ScrollHandle, u64)>,
+    motions: FxHashMap<MotionId, Motion>,
     focused: Option<ElementId>,
     replaced_focus: Option<ReplacedFocus>,
     focus_visible: bool,
     restore: Vec<(ElementId, Option<ElementId>)>,
     focus_fallback: Option<ElementId>,
-    handles: FxHashMap<u64, (ElementId, Signal<bool>)>,
+    handles: FxHashMap<u64, (ElementId, FocusHandle)>,
+    scroll_handles: FxHashMap<u64, ElementId>,
     overlay: Option<ElementId>,
     clipboard: Box<dyn Clipboard>,
     clipboard_target: Rc<()>,
-    copied: Option<edit::Copied>,
+    copied: Option<Copied>,
     queue: Queue,
     keymap: Option<Keymap>,
+    linked: Vec<ElementId>,
+    relink: bool,
+    settling: Vec<ElementId>,
+    epoch: u64,
     surfaces: Vec<ElementId>,
     surface_ops: Vec<SurfaceOp>,
     surface_sinks: FxHashMap<SurfaceId, StatusSink>,
+    segments: SecondaryMap<ElementId, Vec<Segment>>,
     window_visible: bool,
     selection_scopes: Vec<ElementId>,
+    revealing_edits: Vec<ElementId>,
+    measured_lists: Vec<ElementId>,
     selection_drag: Option<SelectionDrag>,
     access: Option<Box<Access>>,
     probe: Option<Dirty>,
 }
 
 impl Tree {
-    pub(crate) fn new(size: Size, queue: Queue) -> Tree {
+    pub(crate) fn new(size: Size, queue: Queue, clock: Rc<Cell<Clock>>) -> Tree {
         let mut tree = Tree {
             elements: SlotMap::with_key(),
             fragments: SlotMap::with_key(),
@@ -449,36 +477,46 @@ impl Tree {
             content: FragmentId::default(),
             size,
             time: 0.0,
+            clock,
+            revision: 0,
             dirty: Dirty::Layout,
             hover_path: Vec::new(),
             press_path: Vec::new(),
             capture: None,
             stats: FrameStats::default(),
             layers: Layers::new(),
-            pieces: Pieces::default(),
             observers: Vec::new(),
             dirty_styles: Vec::new(),
             themes: Vec::new(),
+            inputs: Vec::new(),
             scrolled: Vec::new(),
+            acked: Vec::new(),
             motions: FxHashMap::default(),
-            followed: Vec::new(),
             focused: None,
             replaced_focus: None,
             focus_visible: false,
             restore: Vec::new(),
             focus_fallback: None,
             handles: FxHashMap::default(),
+            scroll_handles: FxHashMap::default(),
             overlay: None,
             clipboard: Box::new(MemoryClipboard::new()),
             clipboard_target: Rc::new(()),
             copied: None,
             queue,
             keymap: None,
+            linked: Vec::new(),
+            relink: false,
+            settling: Vec::new(),
+            epoch: 0,
             surfaces: Vec::new(),
             surface_ops: Vec::new(),
             surface_sinks: FxHashMap::default(),
+            segments: SecondaryMap::new(),
             window_visible: true,
             selection_scopes: Vec::new(),
+            revealing_edits: Vec::new(),
+            measured_lists: Vec::new(),
             selection_drag: None,
             access: None,
             probe: None,
@@ -489,7 +527,7 @@ impl Tree {
             ..Default::default()
         });
         if let Some(layer) = tree.elements[tree.root].layer(Slot::Own) {
-            tree.layers.set_root(layer.id);
+            tree.layers.write().set_root(layer.id);
         }
         tree.content = tree.fragment(Node::Element(tree.root));
         tree
@@ -553,6 +591,45 @@ impl Tree {
         }
     }
 
+    fn watch_inputs(&mut self, extras: &Extras) {
+        for (trigger, _) in &extras.triggers {
+            if let Trigger::Input(input, _) = trigger
+                && self.inputs.iter().all(|(seen, _)| seen != input)
+            {
+                self.inputs.push((*input, input.get_untracked()));
+            }
+        }
+    }
+
+    pub(crate) fn sync_inputs(&mut self) {
+        let mut changed = false;
+        self.inputs.retain_mut(|(input, kind)| {
+            if !input.is_alive() {
+                return false;
+            }
+            let current = input.get_untracked();
+            changed |= replace(kind, current) != current;
+            true
+        });
+        if !changed {
+            return;
+        }
+        let follows = |element: &Element| {
+            let triggers = element
+                .extras()
+                .map_or_default(|extras| &extras.triggers[..]);
+            (triggers.iter()).any(|(trigger, _)| matches!(trigger, Trigger::Input(..)))
+        };
+        let elements = self.elements.iter();
+        let ids: Vec<_> = (elements.filter(|(_, element)| follows(element)))
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            self.refresh_variant(id);
+        }
+        self.mark(Dirty::Paint);
+    }
+
     pub(crate) fn stats(&self) -> FrameStats {
         let layers = self
             .elements
@@ -589,7 +666,7 @@ impl Tree {
             let layers = self.elements[*id].layers.iter().flatten();
             layers
                 .into_iter()
-                .any(|layer| self.layers.is_layer_moving(layer.id))
+                .any(|layer| self.layers.read().is_layer_moving(layer.id))
         };
         let ids: Vec<ElementId> = self.elements.keys().filter(moving).collect();
         ids.into_iter().map(|id| self.describe(id)).collect()
@@ -606,7 +683,7 @@ impl Tree {
                 layer.dirty = true;
                 return;
             }
-            self.pieces.forget(id);
+            element.stamp = self.epoch;
             (current, inside) = (element.parent, true);
         }
     }
@@ -638,38 +715,47 @@ impl Tree {
                 layer.dirty = true;
             }
         }
-        self.pieces.clear();
+        self.segments.clear();
     }
 
     pub(crate) fn create_element(&mut self, mut spec: ElementSpec) -> ElementId {
         self.stats.elements_created += 1;
-        if let Some(extras) = spec
-            .extras
-            .as_deref_mut()
-            .filter(|extras| extras.lays_out())
-        {
-            extras.layout = Some(Box::new(spec.layout.clone()));
+        if let Some(extras) = spec.extras.as_deref() {
+            self.watch_inputs(extras);
         }
-        let own = spec.layer.take().map(|layer| self.new_layer(layer));
+        let own =
+            (spec.layer.take()).map(|layer| self.new_layer(layer, true, spec.extras.as_deref()));
         let extras = spec.extras.as_deref();
-        let observer = extras
+        let scroll_handles: Vec<_> = extras
             .and_then(|extras| extras.scroll.as_ref())
-            .map(|scroll| scroll.observer);
-        let content = observer.map(|observer| {
-            let layer = self.new_layer(LayerSpec::default());
-            if let Some(state) = observer {
-                self.layers.set_scroll_source(layer.id, scroll_key(state));
-            }
-            layer
-        });
-        let observer = observer.flatten();
-        let watched = observer.is_some()
+            .map_or_default(|scroll| scroll.handles.clone());
+        let mut restored = None;
+        let content = extras
+            .is_some_and(|extras| extras.scroll.is_some())
+            .then(|| {
+                let layer = self.new_layer(LayerSpec::default(), true, None);
+                for handle in &scroll_handles {
+                    restored = restored.or_else(|| handle.bind(layer.id));
+                }
+                if let Some(offset) = restored {
+                    self.layers.write().scroll_to(layer.id, offset);
+                }
+                layer
+            });
+        if let Some(offset) = restored
+            && let Some(scroll) = spec
+                .extras
+                .as_deref_mut()
+                .and_then(|extras| extras.scroll.as_mut())
+        {
+            scroll.pending = Some(offset);
+        }
+        let extras = spec.extras.as_deref();
+        let anchors: Vec<_> = extras.map_or_default(|extras| extras.anchors.clone());
+        let watched = !scroll_handles.is_empty()
+            || !anchors.is_empty()
             || extras.is_some_and(|extras| {
-                extras.size_observer.is_some()
-                    || extras.bounds_observer.is_some()
-                    || extras.container.is_some()
-                    || extras.paint_region.is_some()
-                    || extras.selection.is_some()
+                extras.selection.is_some()
                     || extras
                         .edit_scope
                         .as_ref()
@@ -695,11 +781,16 @@ impl Tree {
             bounds: Rect::ZERO,
             painted: Rect::ZERO,
             border: Edges::ZERO,
+            order: 0,
+            stamp: 0,
             states: [false; STATES],
             cursor: None,
             flags: spec.flags,
         });
         self.layouts.insert(id, LayoutNode::new(spec.layout));
+        for anchor in &anchors {
+            anchor.bind(id);
+        }
         if watched {
             self.observers.push(id);
         }
@@ -709,6 +800,9 @@ impl Tree {
         {
             self.selection_scopes.push(id);
         }
+        if (self.elements[id].extras()).is_some_and(|extras| extras.row_sink.is_some()) {
+            self.measured_lists.push(id);
+        }
         if let Some(attach) = attach {
             if let Some((source, status)) = attach {
                 self.surface_sinks.insert(source.id(), status);
@@ -716,8 +810,17 @@ impl Tree {
             }
             self.surfaces.push(id);
         }
-        if let Some((handle, focused)) = handle {
-            self.handles.insert(handle, (id, focused));
+        if let Some(handle) = handle {
+            self.handles.insert(handle.id(), (id, handle));
+        }
+        if restored.is_some() {
+            self.scrolled.push(id);
+        }
+        if !scroll_handles.is_empty() {
+            for handle in scroll_handles {
+                self.scroll_handles.insert(handle.id(), id);
+            }
+            self.relink();
         }
         id
     }
@@ -815,10 +918,6 @@ impl Tree {
     }
 
     fn restructured(&mut self, parent: ElementId) {
-        let children = &self.elements[parent].children;
-        if children.len() < CACHED {
-            self.pieces.release(parent, children);
-        }
         self.mark_layer(parent, true);
         self.mark_access(parent);
         self.invalidate_layout(parent);
@@ -830,7 +929,6 @@ impl Tree {
             return;
         };
         self.elements[parent].children.retain(|c| *c != child);
-        self.pieces.forget(child);
         self.restructured(parent);
     }
 

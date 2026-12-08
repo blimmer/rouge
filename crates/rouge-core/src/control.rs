@@ -184,20 +184,15 @@ impl<T: 'static, U: Fn() -> Vec<T> + 'static> IntoItems<T, markers::Func> for U 
     }
 }
 
-impl<T: 'static, U: AsRef<[T]> + 'static> IntoItems<T, markers::Reactive> for ReadSignal<U> {
-    fn into_items(self) -> Box<dyn Fn() -> ReadItems<T>> {
+impl<T: AsRef<[V]> + 'static, U, V: 'static> IntoItems<V, markers::Reactive> for Signal<T, U> {
+    fn into_items(self) -> Box<dyn Fn() -> ReadItems<V>> {
+        let source = self.read_only();
         Box::new(move || {
-            self.with(|_| ());
-            Box::new(move |read: &mut dyn FnMut(&[T])| {
-                self.with_untracked(|items| read(items.as_ref()));
+            source.with(|_| ());
+            Box::new(move |read: &mut dyn FnMut(&[V])| {
+                source.with_untracked(|items| read(items.as_ref()));
             })
         })
-    }
-}
-
-impl<T: 'static, U: AsRef<[T]> + 'static> IntoItems<T, markers::Reactive> for Signal<U> {
-    fn into_items(self) -> Box<dyn Fn() -> ReadItems<T>> {
-        self.read_only().into_items()
     }
 }
 

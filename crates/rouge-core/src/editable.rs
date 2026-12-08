@@ -50,18 +50,12 @@ impl From<BlockId> for EditBinding {
     }
 }
 
-impl From<ReadSignal<BlockId>> for EditBinding {
-    fn from(live: ReadSignal<BlockId>) -> Self {
+impl<T> From<Signal<BlockId, T>> for EditBinding {
+    fn from(live: Signal<BlockId, T>) -> Self {
         Self::Block {
             block: live.get_untracked(),
-            live: Some(live),
+            live: Some(live.read_only()),
         }
-    }
-}
-
-impl From<Signal<BlockId>> for EditBinding {
-    fn from(block: Signal<BlockId>) -> Self {
-        block.read_only().into()
     }
 }
 
@@ -159,18 +153,8 @@ impl<T> EditView<T> {
         self
     }
 
-    pub fn test_id(mut self, name: impl Into<String>) -> Self {
-        self.div = self.div.test_id(name.into());
-        self
-    }
-
     pub fn autofocus(mut self) -> Self {
         self.div = self.div.autofocus();
-        self
-    }
-
-    pub fn access_label<U>(mut self, label: impl IntoProp<String, U>) -> Self {
-        self.div = self.div.access_label(label);
         self
     }
 

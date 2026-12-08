@@ -1,11 +1,13 @@
+use crate::animation::PoseProp;
 use crate::length::Length;
+use crate::motion::MotionProp;
 use crate::prop::{IntoProp, Prop};
 use crate::text::{TextStyle, TextWrap};
 use crate::theme::Fill;
 use crate::tree::Interaction;
 use rouge_render::{Color, Corners, Point};
 use std::borrow::Cow;
-use std::fmt::{self, Formatter};
+use std::fmt::{Display as FmtDisplay, Formatter, Result as FmtResult};
 use std::mem::{replace, take};
 use std::rc::Rc;
 use taffy::style_helpers::{evenly_sized_tracks, line, span};
@@ -23,8 +25,8 @@ pub enum Dirty {
     Layout,
 }
 
-impl fmt::Display for Dirty {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+impl FmtDisplay for Dirty {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(match self {
             Dirty::None => "nothing",
             Dirty::Composite => "composite",
@@ -168,7 +170,16 @@ pub enum Declaration {
     Rounded(Corners),
     Shadows(Rc<[BoxShadow]>),
     Invisible(bool),
+    Pose(PoseProp, MotionProp),
 }
+
+pub(crate) const REST: [f32; 5] = [
+    PoseProp::ALL[0].layer().initial(),
+    PoseProp::ALL[1].layer().initial(),
+    PoseProp::ALL[2].layer().initial(),
+    PoseProp::ALL[3].layer().initial(),
+    PoseProp::ALL[4].layer().initial(),
+];
 
 impl Declaration {
     pub(crate) fn is_layout(&self) -> bool {
@@ -186,6 +197,7 @@ impl Declaration {
                 | Declaration::Rounded(_)
                 | Declaration::Shadows(_)
                 | Declaration::Invisible(_)
+                | Declaration::Pose(..)
         )
     }
 
@@ -254,6 +266,7 @@ pub(crate) struct Style {
     pub invisible: bool,
     pub hidden: bool,
     pub clips: bool,
+    pub pose: [f32; 5],
 }
 
 impl Default for Style {
@@ -273,6 +286,7 @@ impl Default for Style {
             invisible: false,
             hidden: false,
             clips: false,
+            pose: REST,
         }
     }
 }
@@ -294,8 +308,17 @@ impl Style {
             Declaration::Rounded(radii) => self.corner_radii = *radii,
             Declaration::Shadows(shadows) => self.shadows = Rc::clone(shadows),
             Declaration::Invisible(invisible) => self.invisible = *invisible,
+            Declaration::Pose(prop, MotionProp::Value(value)) => self.pose[*prop as usize] = *value,
             _ => {}
         }
+    }
+
+    pub(crate) fn rests(&self) -> bool {
+        self.pose == REST || self.transparent()
+    }
+
+    pub(crate) fn transparent(&self) -> bool {
+        self.pose[PoseProp::Opacity as usize] == 0.0
     }
 
     pub(crate) fn same_box(&self, other: &Self) -> bool {
@@ -389,6 +412,18 @@ impl<T: DelegateStyle> Styled for T {
         *target = take(target).restyle(state, delta);
         self
     }
+
+    fn test_id<U>(mut self, id: impl IntoProp<String, U>) -> Self {
+        let target = self.style_target();
+        *target = take(target).test_id(id);
+        self
+    }
+
+    fn access_label<U>(mut self, label: impl IntoProp<String, U>) -> Self {
+        let target = self.style_target();
+        *target = take(target).access_label(label);
+        self
+    }
 }
 
 pub trait Styled: Sized {
@@ -396,6 +431,10 @@ pub trait Styled: Sized {
 
     #[must_use]
     fn restyle(self, state: StyleState, delta: StyleDelta) -> Self;
+
+    fn test_id<T>(self, id: impl IntoProp<String, T>) -> Self;
+
+    fn access_label<T>(self, label: impl IntoProp<String, T>) -> Self;
 
     fn hover(self, f: impl FnOnce(StyleDelta) -> StyleDelta) -> Self {
         self.restyle(Interaction::Hover.into(), f(StyleDelta::default()))
@@ -516,6 +555,15 @@ pub trait Styled: Sized {
         rounded(Corners) => Declaration::Rounded;
         shadow(BoxShadow) => |shadow| Declaration::Shadows(Rc::new([shadow]));
         shadows(Vec<BoxShadow>) => |shadows: Vec<BoxShadow>| Declaration::Shadows(shadows.into());
+        opacity(MotionProp) => |value| Declaration::Pose(PoseProp::Opacity, value);
+        scale(MotionProp) => |value| Declaration::Pose(PoseProp::Scale, value);
+        rotate(MotionProp) => |value| Declaration::Pose(PoseProp::Rotate, value);
+        translate_x(MotionProp) => |value| Declaration::Pose(PoseProp::TranslateX, value);
+        translate_y(MotionProp) => |value| Declaration::Pose(PoseProp::TranslateY, value);
+    }
+
+    fn translate(self, x: f32, y: f32) -> Self {
+        self.translate_x(x).translate_y(y)
     }
 
     lengths! {
@@ -572,10 +620,12 @@ impl From<Interaction> for StyleState {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct StyleDelta {
     pub(crate) declarations: Vec<Prop<Declaration>>,
     pub(crate) states: Vec<(StyleState, StyleDelta)>,
+    pub test_id: Option<Prop<String>>,
+    pub access_label: Option<Prop<String>>,
 }
 
 impl Styled for StyleDelta {
@@ -588,16 +638,35 @@ impl Styled for StyleDelta {
         self.states.push((state, delta));
         self
     }
+
+    fn test_id<T>(mut self, id: impl IntoProp<String, T>) -> Self {
+        self.test_id = Some(id.into_prop());
+        self
+    }
+
+    fn access_label<T>(mut self, label: impl IntoProp<String, T>) -> Self {
+        self.access_label = Some(label.into_prop());
+        self
+    }
 }
 
 impl StyleDelta {
     pub fn apply<T: Styled>(self, target: T) -> T {
         let target = self.declarations.into_iter().fold(target, Styled::declare);
-        self.states
+        let target = self
+            .states
             .into_iter()
             .fold(target, |target, (state, delta)| {
                 target.restyle(state, delta)
-            })
+            });
+        let target = match self.test_id {
+            Some(id) => target.test_id(id),
+            None => target,
+        };
+        match self.access_label {
+            Some(label) => target.access_label(label),
+            None => target,
+        }
     }
 }
 

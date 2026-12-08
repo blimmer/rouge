@@ -20,8 +20,8 @@ fn elements_get_layers_only_when_they_use_compositor_features() {
     });
     assert_eq!(
         ui.stats().layers,
-        4,
-        "the root plus three promoted elements"
+        3,
+        "the root, the faded element and the explicit layer"
     );
 }
 
@@ -124,7 +124,7 @@ fn compositor_properties_move_content_and_hit_testing_without_layout_or_paint() 
     let x = signal(0.0f32);
     let (clicks, click) = counter();
     let mut ui = TestUi::canvas(|| {
-        let target = div().size(20.0).bg(Color::RED).translate_x(x);
+        let target = div().size(20.0).bg(Color::RED).translate_x(x).layer();
         div().size_full().child(target.on_click(move |_| click()))
     });
     assert_eq!(ui.pixel(10, 10)?, RED);

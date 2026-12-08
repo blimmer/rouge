@@ -1,9 +1,10 @@
 use rouge_core::Corners;
+use rouge_core::access::Role;
 use rouge_core::testing::{BLUE, GREEN, RED, TestResult, TestUi, TestUiBuilder};
 use rouge_core::view;
 use rouge_core::{
-    Color, Palette, Point, Rect, Size, Styled, Theme, UiPalette, div, dynamic, editable, rich_text,
-    text,
+    Color, Palette, Point, Rect, Size, StyleDelta, Styled, Theme, UiPalette, div, dynamic,
+    editable, rich_text, text,
 };
 use rouge_reactive::{provide_context, signal};
 
@@ -406,6 +407,28 @@ fn hover_variants_override_layout_until_leave_while_base_changes_still_apply() -
     ui.advance(0.0);
     assert_eq!(size(&mut ui), Some(Size::new(40.0, 30.0)));
     Ok(())
+}
+
+#[rouge_core::test]
+fn a_style_delta_names_the_element_it_styles() -> TestResult {
+    let ui = TestUi::new(|| {
+        let named = StyleDelta::default()
+            .size(10.0)
+            .test_id("box")
+            .access_label("Box");
+        named.apply(div().role(Role::Button))
+    });
+    assert_eq!(
+        ui.outline().find("box").map(ToString::to_string),
+        Some("button#box \"Box\" 0,0 10x10".to_owned())
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+#[should_panic(expected = "cannot set a test id or access label")]
+fn a_state_style_cannot_name_the_element() {
+    TestUi::new(|| div().hover(|style| style.test_id("hovered")));
 }
 
 #[rouge_core::test]

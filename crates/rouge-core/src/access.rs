@@ -22,7 +22,7 @@ pub(crate) struct Semantics {
 
 macro_rules! properties {
     ($($method:ident($variant:ident: $ty:ty) => $setter:ident;)*) => {
-        pub(crate) enum AccessOp { $($variant($ty),)* Hidden(bool) }
+        pub(crate) enum AccessOp { $($variant($ty),)* Label(String), Hidden(bool) }
 
         impl Div { $(
             pub fn $method<T>(self, value: impl IntoProp<$ty, T>) -> Self {
@@ -34,6 +34,7 @@ macro_rules! properties {
             pub(crate) fn apply(&mut self, op: AccessOp) {
                 match op {
                     $(AccessOp::$variant(value) => self.node.$setter(value),)*
+                    AccessOp::Label(label) => self.node.set_label(label),
                     AccessOp::Hidden(hidden) => self.hidden = hidden,
                 }
             }
@@ -42,7 +43,6 @@ macro_rules! properties {
 }
 
 properties! {
-    access_label(Label: String) => set_label;
     access_description(Description: String) => set_description;
     access_value(Value: String) => set_value;
     numeric_value(Numeric: f64) => set_numeric_value;

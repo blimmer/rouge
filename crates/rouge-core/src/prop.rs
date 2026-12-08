@@ -1,13 +1,23 @@
 use crate::Cursor;
 use crate::animation::{LayoutTransition, Spring, Timing, Tween};
 use crate::length::Length;
-use rouge_reactive::{ReadSignal, Signal, memo};
-use rouge_render::{Color, EffectInstance, ShaderEffect};
+use rouge_reactive::{Signal, memo};
+use rouge_render::{BlendMode, Color, EffectInstance, Mask, ShaderEffect};
 use std::borrow::Cow;
+use std::rc::Rc;
 
 pub enum Prop<T> {
     Static(T),
-    Dynamic(Box<dyn Fn() -> T>),
+    Dynamic(Rc<dyn Fn() -> T>),
+}
+
+impl<T: Clone> Clone for Prop<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Prop::Static(value) => Prop::Static(value.clone()),
+            Prop::Dynamic(compute) => Prop::Dynamic(compute.clone()),
+        }
+    }
 }
 
 impl<T: Clone> Prop<T> {
@@ -23,7 +33,7 @@ impl<T: 'static> Prop<T> {
     pub fn map<U>(self, f: impl Fn(T) -> U + 'static) -> Prop<U> {
         match self {
             Prop::Static(value) => Prop::Static(f(value)),
-            Prop::Dynamic(compute) => Prop::Dynamic(Box::new(move || f(compute()))),
+            Prop::Dynamic(compute) => Prop::Dynamic(Rc::new(move || f(compute()))),
         }
     }
 }
@@ -33,8 +43,8 @@ impl<T: Clone + PartialEq + 'static> Prop<T> {
         match self {
             Prop::Static(value) => Prop::Static(value),
             Prop::Dynamic(compute) => {
-                let shared = memo(compute);
-                Prop::Dynamic(Box::new(move || shared.get()))
+                let shared = memo(move || compute());
+                Prop::Dynamic(Rc::new(move || shared.get()))
             }
         }
     }
@@ -116,11 +126,34 @@ impl PropFrom<u32> for Color {
     }
 }
 
-pub struct AnyEffect(pub(crate) EffectInstance);
+impl PropFrom<Mask> for Option<Mask> {
+    fn prop_from(value: Mask) -> Self {
+        Some(value)
+    }
+}
+
+impl PropFrom<BlendMode> for Option<BlendMode> {
+    fn prop_from(value: BlendMode) -> Self {
+        Some(value)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct AnyEffect(pub(crate) Option<EffectInstance>);
+
+impl AnyEffect {
+    pub fn new(effect: impl ShaderEffect) -> Self {
+        AnyEffect(Some(EffectInstance::new(&effect)))
+    }
+
+    pub const fn none() -> Self {
+        AnyEffect(None)
+    }
+}
 
 impl<T: ShaderEffect> PropFrom<T> for AnyEffect {
     fn prop_from(effect: T) -> Self {
-        AnyEffect(EffectInstance::new(&effect))
+        Self::new(effect)
     }
 }
 
@@ -144,19 +177,14 @@ impl<T: PropFrom<U>, U> IntoProp<T, markers::Value> for U {
 
 impl<T: PropFrom<U>, U, V: Fn() -> U + 'static> IntoProp<T, markers::Func> for V {
     fn into_prop(self) -> Prop<T> {
-        Prop::Dynamic(Box::new(move || T::prop_from(self())))
+        Prop::Dynamic(Rc::new(move || T::prop_from(self())))
     }
 }
 
-impl<T: PropFrom<U>, U: Clone + 'static> IntoProp<T, markers::Reactive> for ReadSignal<U> {
-    fn into_prop(self) -> Prop<T> {
-        Prop::Dynamic(Box::new(move || T::prop_from(self.get())))
-    }
-}
-
-impl<T: PropFrom<U>, U: Clone + 'static> IntoProp<T, markers::Reactive> for Signal<U> {
-    fn into_prop(self) -> Prop<T> {
-        self.read_only().into_prop()
+impl<T: Clone + 'static, U, V: PropFrom<T>> IntoProp<V, markers::Reactive> for Signal<T, U> {
+    fn into_prop(self) -> Prop<V> {
+        let source = self.read_only();
+        Prop::Dynamic(Rc::new(move || V::prop_from(source.get())))
     }
 }
 
