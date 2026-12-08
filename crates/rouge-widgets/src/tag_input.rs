@@ -2,8 +2,8 @@ use crate::icon::{Icon, IconName};
 use crate::popover::POPPED;
 use crate::tokens::{GROUP_HEIGHT, HAIRLINE, ICON_SIZE_SMALL, Pace, Radius, Space, TINT_ALPHA};
 use crate::typography::UiStyles;
-use crate::util::{Name, TestId, chrome, entry, entry_frame, labelled};
-use rouge_core::access;
+use crate::util::{TestId, entry, entry_frame};
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
     Apply, BuildCx, Cursor, DelegateStyle, Editable, Key, Role, StyleDelta, Styled, Theme, View,
     component, div, each, focus_handle, text, view,
@@ -13,8 +13,6 @@ use rouge_reactive::{KeyedList, signal};
 pub struct TagInput {
     tags: KeyedList<String, String>,
     placeholder: Option<String>,
-    name: Name,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -23,8 +21,6 @@ pub fn tag_input(tags: KeyedList<String, String>) -> TagInput {
     TagInput {
         tags,
         placeholder: None,
-        name: None,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -36,12 +32,15 @@ impl TagInput {
     }
 }
 
-chrome!(TagInput);
-labelled!(TagInput);
+impl DelegateStyle for TagInput {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for TagInput {
-    fn build(self, cx: &mut BuildCx<'_>) {
-        let (tags, id) = (self.tags, self.test_id);
+    fn build(mut self, cx: &mut BuildCx<'_>) {
+        let (tags, id) = (self.tags, self.style.test_id.clone());
         let (theme, focus) = (Theme::current(), focus_handle());
         let draft = signal(String::new());
         let add = move || {
@@ -60,7 +59,7 @@ impl View for TagInput {
                     let part = |kind: &str| chip_id.part(format_args!("{kind}-{name}"));
                     let removed = name.clone();
                     let remove = view! {
-                        <div test_id?={part("remove")} role=access::Role::Button
+                        <div test_id?={part("remove")} role=AccessRole::Button
                              access_label={format!("Remove {name}")} flex_none cursor=Cursor::Pointer on_click={move |event| {
                             event.stop_propagation();
                             tags.remove(&removed);
@@ -80,7 +79,7 @@ impl View for TagInput {
             </each>
         };
         let fallback = self.placeholder.as_deref().or(Some("Add a tag"));
-        let field = entry(draft, focus, self.name, fallback)
+        let field = entry(draft, focus, self.style.access_label.take(), fallback)
             .on_submit(move |_| add())
             .on_key_down(move |event| {
                 if event.key == Key::Backspace && draft.with_untracked(String::is_empty) {
@@ -96,7 +95,7 @@ impl View for TagInput {
             })
             .when_some(id.part("input"), Editable::test_id);
         let root = view! {
-            <div test_id?=id flex flex_wrap items_center gap=Space::X1 px=Space::X2 py={Space::X1.px() - HAIRLINE} min_h=GROUP_HEIGHT>
+            <div flex flex_wrap items_center gap=Space::X1 px=Space::X2 py={Space::X1.px() - HAIRLINE} min_h=GROUP_HEIGHT>
                 {chips}
                 <div flex_1 min_w=80.0 layout_transition=Pace::Layout>{field}</div>
             </div>

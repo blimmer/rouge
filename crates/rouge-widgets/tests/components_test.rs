@@ -1,14 +1,184 @@
 use crate::common::handheld_test;
 use rouge_core::access::{Action, Role, Toggled};
-use rouge_core::testing::{TestError, TestResult, TestUi, assert_near, counter};
+use rouge_core::testing::{TestError, TestResult, TestUi, TestUiBuilder, assert_near, counter};
 use rouge_core::{
-    Color, Cursor, Div, InputKind, Key, KeyEvent, Point, PointerButton, Rect, Styled, Theme,
-    UiPalette, View, div, show, text, view,
+    AnyView, Color, Cursor, Div, InputKind, Key, KeyEvent, Point, PointerButton, Rect, Size,
+    Styled, Theme, UiPalette, View, anchor, div, dynamic, show, text, view,
 };
 use rouge_reactive::{Runtime, Signal, signal};
 use rouge_widgets::testing::component_test;
-use rouge_widgets::tokens::{Hold, ICON_BUTTON_SIZE, UNIT};
+use rouge_widgets::tokens::{Hold, ICON_BUTTON_SIZE, PRESS_SCALE, UNIT};
 use rouge_widgets::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
+#[rouge_core::test]
+fn idle_controls_cost_no_reactive_nodes_and_no_layers() -> TestResult {
+    type MakeControl = fn(String) -> AnyView;
+    let cases: [(&str, MakeControl); 3] = [
+        ("button", |id| button("Click").test_id(id).into_any()),
+        ("list_row", |id| {
+            list_row().test_id(id).child(text("Item")).into_any()
+        }),
+        ("chip", |id| chip("Tag".to_owned()).test_id(id).into_any()),
+    ];
+    for (name, make) in cases {
+        let (few, many) = (signal(false), signal(false));
+        let mut ui = component_test().size(900.0, 700.0).build(move || {
+            let row = move |count: usize, prefix: &'static str| {
+                let items = (0..count).map(move |index| make(format!("{prefix}-{index}")));
+                div().flex().flex_wrap().children(items)
+            };
+            div()
+                .size_full()
+                .child(show(move || few.get(), move || row(1, "few")))
+                .child(show(move || many.get(), move || row(1000, "many")))
+        });
+        assert_eq!(ui.stats().layers, 1, "{name}: the window is one root layer");
+        let ((), one) = ui.measure(|_| few.set(true))?;
+        let ((), thousand) = ui.measure(|_| many.set(true))?;
+        assert_eq!(
+            thousand.frame.reactive, one.frame.reactive,
+            "{name} adds no signal, memo or effect"
+        );
+        assert_eq!(ui.stats().layers, 1, "{name} adds no layer while it rests");
+        if name == "button" {
+            let rest = ui.rect_of("many-7")?;
+            let (widths, press) = ui.measure(|ui| {
+                ui.pointer_moved(rest.center());
+                ui.pointer_down(PointerButton::Primary);
+                let mut widths = Vec::new();
+                for _ in 0..30 {
+                    ui.advance_frames(1);
+                    widths.push(ui.rect_of("many-7")?.size.width);
+                }
+                let lifted = ui.stats().layers;
+                ui.pointer_up(PointerButton::Primary);
+                ui.pointer_left();
+                ui.wait_for_idle()?;
+                Ok::<_, TestError>((widths, lifted))
+            })?;
+            let (widths, lifted) = widths?;
+            assert_eq!(lifted, 2, "a press lifts one button");
+            let pressed = rest.size.width * PRESS_SCALE;
+            assert!(
+                widths[0] < rest.size.width && widths[1] < widths[0] && widths[1] > pressed,
+                "the press eases in over several frames: {widths:?}"
+            );
+            assert!((widths[29] - pressed).abs() < 0.1, "{widths:?}");
+            press.at_most(&[("layouts", 0), ("reactive.effects_run", 0)])?;
+            assert_eq!(ui.stats().layers, 1);
+            assert_eq!(ui.rect_of("many-7")?, rest);
+        }
+    }
+    Ok(())
+}
+
+#[rouge_core::test]
+fn inherited_icon_repaints_on_hover_without_reactive_work() -> TestResult {
+    let mut ui = component_test().size(200.0, 100.0).build(|| {
+        view! {
+            <div size_full flex items_center justify_center>
+                <icon_button icon=IconName::Search label="Find" test_id="find"/>
+            </div>
+        }
+    });
+    let bounds = ui.rect_of("find")?;
+    let before = ui.render_of("find")?;
+    let ((), work) = ui.measure(|ui| {
+        ui.pointer_moved(bounds.center());
+    })?;
+    let after = ui.render_of("find")?;
+    assert!(
+        !before.diff(&after, 2).is_empty(),
+        "hover repaints the icon"
+    );
+    work.at_most(&[("layouts", 0), ("reactive.effects_run", 0)])?;
+    Ok(())
+}
+
+#[rouge_core::test]
+fn unchecked_checkboxes_hold_no_layer_and_grow_their_mark_without_remounting() -> TestResult {
+    let states: Vec<_> = (0..20).map(|_| signal(false)).collect();
+    let built = states.clone();
+    let mut ui = component_test().size(400.0, 700.0).build(move || {
+        let boxes = built.iter().enumerate().map(|(index, checked)| {
+            checkbox(*checked)
+                .access_label(format!("Option {index}"))
+                .test_id(format!("box-{index}"))
+        });
+        div().flex().col().children(boxes)
+    });
+    assert_eq!(ui.stats().layers, 1);
+    let created = ui.stats().elements_created;
+    ui.click_on("box-3")?;
+    assert!(states[3].get());
+    ui.advance(0.0);
+    assert!(ui.is_animating(), "the tick animates in");
+    ui.run(0.05);
+    assert_eq!(ui.stats().layers, 2, "the mark lifts while it grows in");
+    ui.wait_for_idle()?;
+    assert_eq!(ui.stats().layers, 1);
+    assert_eq!(ui.compositor_frames(1.0)?, 0);
+    assert_eq!(ui.stats().elements_created, created, "no remount");
+    assert_eq!(
+        ui.access_node(Role::CheckBox, "Option 3")?.toggled,
+        Some(Toggled::True)
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_loading_button_keeps_its_width_and_fill_and_ignores_input_while_a_disabled_one_fades()
+-> TestResult {
+    let (disabled, loading) = (signal(false), signal(false));
+    let (clicks, click) = counter();
+    let mut ui = component_test().size(300.0, 100.0).build(move || {
+        view! {
+            <div p=10.0 flex>
+                <button label="Save" test_id="save" variant=ButtonVariant::Primary
+                        disabled=disabled loading=loading on_click=click/>
+            </div>
+        }
+    });
+    let rest = ui.rect_of("save")?;
+    let edge = rest.origin + Point::new(4.0, 8.0);
+    let fill = |ui: &mut TestUi| ui.pixel(edge.x as u32, edge.y as u32);
+    let (layers, filled) = (ui.stats().layers, fill(&mut ui)?);
+    assert!(ui.bounds_of("save-spinner").is_none());
+    assert_eq!(
+        ui.compositor_frames(1.0)?,
+        0,
+        "an idle button draws nothing"
+    );
+
+    loading.set(true);
+    ui.run(0.3);
+    assert_eq!(ui.rect_of("save")?, rest, "the width is kept");
+    assert!(rest.contains(ui.center_of("save-spinner")?));
+    assert!(ui.is_animating(), "the spinner turns");
+    ui.wait_for_idle()?;
+    assert_eq!(fill(&mut ui)?, filled, "a busy button keeps its fill");
+    ui.click_on("save")?;
+    ui.press("tab");
+    ui.press("enter");
+    assert_eq!(clicks.get(), 0, "it cannot be activated while loading");
+    loading.set(false);
+    ui.wait_for_idle()?;
+    assert!(ui.bounds_of("save-spinner").is_none());
+    assert_eq!(ui.stats().layers, layers, "the spinner left nothing behind");
+    ui.click_on("save")?;
+    assert_eq!(clicks.get(), 1);
+
+    disabled.set(true);
+    ui.wait_for_idle()?;
+    assert_ne!(fill(&mut ui)?, filled, "a disabled button is dimmed");
+    assert_eq!(ui.stats().layers, layers + 1);
+    disabled.set(false);
+    ui.wait_for_idle()?;
+    assert_eq!((fill(&mut ui)?, ui.stats().layers), (filled, layers));
+    Ok(())
+}
 
 #[rouge_core::test]
 fn controls_expose_roles_names_and_states() -> TestResult {
@@ -57,6 +227,30 @@ fn controls_expose_roles_names_and_states() -> TestResult {
         ui.access_node(Role::Button, "Advanced")?.expanded,
         Some(true)
     );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn controls_take_a_test_id_and_an_access_label_through_their_style() -> TestResult {
+    let ui = component_test().size(400.0, 300.0).build(|| {
+        view! {
+            <div flex col gap=8.0>
+                <button label="Save" test_id="save" access_label="Save the draft" on_click={|| {}}/>
+                <icon_button icon=IconName::Copy label="Copy" test_id="copy" access_label="Copy link"/>
+                <checkbox checked={signal(false)} tooltip="Offline" test_id="offline"/>
+                <list_row test_id="inbox" access_label="Inbox" on_click={|| {}}><text>"Inbox"</text></list_row>
+                <disclosure expanded=false test_id="more"><text>"More"</text></disclosure>
+            </div>
+        }
+    });
+    let outline = ui.outline();
+    let named = |id: &str| outline.find(id).map(|node| (node.role, node.label.clone()));
+    let expected = |role, label: &str| Some((role, Some(label.to_owned())));
+    assert_eq!(named("save"), expected(Role::Button, "Save the draft"));
+    assert_eq!(named("copy"), expected(Role::Button, "Copy link"));
+    assert_eq!(named("offline"), expected(Role::CheckBox, "Offline"));
+    assert_eq!(named("inbox"), expected(Role::Button, "Inbox"));
+    assert_eq!(named("more"), expected(Role::Button, "More"));
     Ok(())
 }
 
@@ -240,6 +434,25 @@ fn a_labelled_segment_shows_its_label_beside_its_icon_and_holds_a_badge_in_its_c
 }
 
 #[rouge_core::test]
+fn the_segment_indicator_starts_on_the_selection_instead_of_sliding_in() -> TestResult {
+    let mut ui = component_test().size(320.0, 120.0).build(|| {
+        view! {
+            <segmented_control test_id="segments">
+                <segment test_id="first" label="First" w=80.0/>
+                <segment test_id="second" label="Second" w=80.0 selected=true/>
+            </segmented_control>
+        }
+    });
+    ui.advance(0.0);
+    assert_eq!(
+        ui.rect_of("segments-indicator")?,
+        ui.rect_of("second")?,
+        "the first placement is where it belongs, not a slide from the corner"
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
 fn the_segment_indicator_hides_without_a_selection_and_returns_with_one() -> TestResult {
     let selected = signal(Some(0));
     let mut ui = component_test().size(320.0, 120.0).build(move || {
@@ -344,23 +557,6 @@ fn an_icon_button_shrinks_while_pressed_and_takes_an_accent_focus_border() -> Te
 }
 
 #[rouge_core::test]
-fn a_checkbox_mark_grows_in_and_then_idles() -> TestResult {
-    let checked = signal(false);
-    let mut ui = component_test().size(120.0, 120.0).build(move || {
-        view! { <div p=20.0 flex><checkbox test_id="check" checked/></div> }
-    });
-    let created = ui.stats().elements_created;
-    ui.click_on("check")?;
-    assert!(checked.get());
-    ui.advance(0.0);
-    assert!(ui.is_animating(), "the tick animates in");
-    ui.run(1.0);
-    assert_eq!(ui.compositor_frames(1.0)?, 0);
-    assert_eq!(ui.stats().elements_created, created, "no remount");
-    Ok(())
-}
-
-#[rouge_core::test]
 fn a_disclosure_reveals_its_body_and_an_accordion_keeps_one_open() -> TestResult {
     let open = signal(Some(0usize));
     let mut ui = component_test().size(300.0, 300.0).build(move || {
@@ -454,20 +650,14 @@ fn row_actions_appear_on_hover_and_on_keyboard_focus_with_a_pointer() -> TestRes
         archive.max().x <= row.max().x && archive.origin.x > row.center().x,
         "actions sit at the trailing edge: {archive:?} in {row:?}"
     );
-    let inked = |ui: &mut TestUi| -> Result<bool, TestError> {
-        let (y, page) = (archive.center().y as u32, ui.pixel(2, 2)?);
-        let (from, to) = (archive.origin.x as u32, archive.max().x as u32);
-        for x in from..to {
-            if ui.pixel(x, y)? != page {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
-    assert!(!inked(&mut ui)?, "hidden until the row is hovered");
+    let page = ui.pixel(2, 2)?;
+    assert!(
+        !inked(&mut ui, archive, page)?,
+        "hidden until the row is hovered"
+    );
     ui.hover_on("row")?;
     ui.run(1.0);
-    assert!(inked(&mut ui)?, "hovering reveals them");
+    assert!(inked(&mut ui, archive, page)?, "hovering reveals them");
     ui.click_on("archive")?;
     assert_eq!(log.get(), ["archive"], "an action does not click its row");
     ui.click_at(20.0, row.center().y);
@@ -526,17 +716,11 @@ fn a_trailing_label_keeps_the_row_edge_and_gives_way_to_the_actions_on_hover() -
         "the actions lie over the row instead of reserving room beside the label"
     );
     let page = ui.pixel(2, 2)?;
-    let inked = |ui: &mut TestUi, rect: Rect| -> Result<bool, TestError> {
-        let y = rect.center().y as u32;
-        for x in rect.origin.x as u32..rect.max().x as u32 {
-            if ui.pixel(x, y)? != page {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
-    assert!(inked(&mut ui, age)?, "the label shows at rest");
-    assert!(!inked(&mut ui, archive)?, "the actions are hidden at rest");
+    assert!(inked(&mut ui, age, page)?, "the label shows at rest");
+    assert!(
+        !inked(&mut ui, archive, page)?,
+        "the actions are hidden at rest"
+    );
     ui.hover_on("row")?;
     ui.run(1.0);
     ui.click_on("archive")?;
@@ -721,42 +905,6 @@ fn secondary_and_destructive_buttons_draw_a_hairline_edge_on_a_flat_fill() -> Te
     Ok(())
 }
 
-#[rouge_core::test]
-fn a_loading_button_keeps_its_width_shows_a_spinner_and_ignores_input() -> TestResult {
-    let loading = signal(false);
-    let (clicks, click) = counter();
-    let mut ui = component_test().build(move || {
-        view! {
-            <div p=10.0 flex>
-                <button label="Publish" test_id="publish" variant=ButtonVariant::Primary loading=loading
-                     on_click=click/>
-            </div>
-        }
-    });
-    let rest = ui.rect_of("publish")?;
-    assert!(ui.bounds_of("publish-spinner").is_none());
-    assert_eq!(
-        ui.compositor_frames(1.0)?,
-        0,
-        "an idle button draws nothing"
-    );
-    loading.set(true);
-    ui.run(0.3);
-    assert_eq!(ui.rect_of("publish")?, rest, "the width is kept");
-    assert!(rest.contains(ui.center_of("publish-spinner")?));
-    assert!(ui.is_animating(), "the spinner turns");
-    ui.click_on("publish")?;
-    ui.press("tab");
-    ui.press("enter");
-    assert_eq!(clicks.get(), 0, "it cannot be activated while loading");
-    loading.set(false);
-    ui.run(0.3);
-    assert!(ui.bounds_of("publish-spinner").is_none());
-    ui.click_on("publish")?;
-    assert_eq!(clicks.get(), 1);
-    Ok(())
-}
-
 #[test]
 fn both_confirm_buttons_require_a_hold_by_pointer_or_key() -> TestResult {
     for icon in [false, true] {
@@ -851,32 +999,17 @@ fn a_button_takes_the_touch_size_from_the_presentation_unless_sized_explicitly()
 }
 
 #[rouge_core::test]
-fn modal_covers_the_window_traps_focus_and_dismisses() -> TestResult {
-    let open = signal(true);
-    let (behind, hit_behind) = counter();
-    let (confirmed, confirm) = counter();
-    let mut ui = component_test().size(600.0, 400.0).build(move || {
-        let dialog = move || {
-            let confirm = confirm.clone();
-            view! {
-                <modal test_id="dialog" title="Confirm" on_dismiss={move || open.set(false)}>
-                    <div flex gap=8.0>
-                        <button test_id="cancel" label="Cancel" on_click={move || open.set(false)}/>
-                        <button test_id="ok" label="OK" on_click=confirm/>
-                    </div>
-                </modal>
-            }
-        };
-        view! {
-            <div size_full>
-                <div absolute left=0.0 top=350.0 size=40.0 on_click={move |_| hit_behind()}/>
-                <show when={move || open.get()} children=dialog/>
-            </div>
-        }
-    });
-    ui.run(0.6);
+fn a_modal_traps_focus_turns_into_a_sheet_on_a_narrow_window_fades_and_dismisses() -> TestResult {
+    let ModalFixture {
+        mut ui,
+        open,
+        confirmed,
+        behind,
+    } = modal_test(component_test().size(600.0, 400.0), true);
+    ui.run(1.0);
+    let dimmed = ui.pixel(590, 390)?;
     assert_ne!(
-        ui.pixel(590, 390)?,
+        dimmed,
         UiPalette::light().map(Color::from).canvas.to_rgba8(),
         "the scrim dims the page"
     );
@@ -892,9 +1025,61 @@ fn modal_covers_the_window_traps_focus_and_dismisses() -> TestResult {
         (true, 2),
         "tab wraps inside the dialog"
     );
+
+    let dialog = ui.rect_of("dialog")?;
+    assert!(
+        dialog.origin.x > 0.0 && dialog.max().x < 600.0,
+        "a centered dialog: {dialog:?}"
+    );
+    ui.set_size(Size::new(390.0, 700.0));
+    ui.run(2.0);
+    let sheet = ui.rect_of("dialog")?;
+    assert_eq!(
+        (sheet.origin.x, sheet.size.width),
+        (0.0, 390.0),
+        "a sheet across the narrow window"
+    );
+    ui.click_on("ok")?;
+    assert_eq!(confirmed.get(), 3, "its content was rebuilt live");
+    ui.set_size(Size::new(600.0, 400.0));
+    ui.run(2.0);
+    assert_eq!(ui.rect_of("dialog")?, dialog, "and the same dialog again");
+    assert!(open.get(), "neither switch dismissed it");
+
+    open.set(false);
+    ui.advance(1.0 / 60.0);
+    assert!(ui.is_animating(), "the scrim and the panel animate out");
+    let leaving = ui.pixel(590, 390)?;
+    ui.run(1.0);
+    let page = ui.pixel(590, 390)?;
+    assert!(
+        leaving != page && page != dimmed,
+        "the scrim was still fading: {dimmed:?}, {leaving:?}, then {page:?}"
+    );
+    assert_eq!(ui.bounds_of("dialog"), None);
+    assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
+
+    open.set(true);
+    ui.advance(0.0);
+    assert!(ui.is_animating(), "the scrim and the panel animate in");
+    ui.advance(1.0 / 60.0);
+    let entering = ui.pixel(590, 390)?;
+    ui.run(1.0);
+    let settled = ui.pixel(590, 390)?;
+    let distance = |pixel: [u8; 4]| {
+        (pixel.iter().zip(page))
+            .map(|(a, b)| u32::from(a.abs_diff(b)))
+            .sum::<u32>()
+    };
+    assert!(
+        distance(entering) < distance(settled),
+        "the scrim fades in: {entering:?} then {settled:?}"
+    );
+    assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
     ui.press("escape");
     ui.run(0.6);
     assert!(!open.get(), "escape dismisses");
+
     open.set(true);
     ui.run(0.6);
     ui.click_at(20.0, 370.0);
@@ -908,59 +1093,72 @@ fn modal_covers_the_window_traps_focus_and_dismisses() -> TestResult {
 }
 
 #[rouge_core::test]
-fn a_modal_scales_and_fades_in_then_idles() -> TestResult {
-    let open = signal(false);
+fn a_backdrop_presents_any_panel_over_a_scrim_or_below_an_anchor_and_reports_dismissal()
+-> TestResult {
+    let (open, anchored) = (signal(true), signal(false));
+    let (dismissed, dismiss) = counter();
     let mut ui = component_test().size(600.0, 400.0).build(move || {
-        let dialog =
-            move || view! { <modal test_id="dialog" title="Confirm"><div h=40.0/></modal> };
+        let spot = anchor();
+        let dismiss = dismiss.clone();
+        let panel = || view! { <div test_id="panel" w=120.0 h=80.0/> };
+        let shell = move || {
+            let shell = backdrop(move || open.get(), panel).on_dismiss(dismiss.clone());
+            if anchored.get() {
+                shell.anchor_below(spot)
+            } else {
+                shell.align_top()
+            }
+        };
         view! {
             <div size_full>
-                <show when={move || open.get()} children=dialog/>
+                <div test_id="spot" absolute left=200.0 top=100.0 w=60.0 h=20.0 anchor=spot/>
+                {dynamic(shell)}
             </div>
         }
     });
-    let page = ui.pixel(590, 390)?;
-    open.set(true);
-    ui.advance(0.0);
-    assert!(ui.is_animating(), "the scrim and the panel animate in");
-    ui.advance(1.0 / 60.0);
-    let entering = ui.pixel(590, 390)?;
     ui.run(1.0);
-    let settled = ui.pixel(590, 390)?;
-    let distance = |pixel: [u8; 4]| {
-        pixel
-            .iter()
-            .zip(page)
-            .map(|(a, b)| u32::from(a.abs_diff(b)))
-            .sum::<u32>()
-    };
-    assert!(
-        distance(entering) < distance(settled),
-        "the scrim fades in: {entering:?} then {settled:?}"
+    assert_ne!(ui.pixel(590, 390)?, [0; 4], "the scrim dims the page");
+    let panel = ui.rect_of("panel")?;
+    assert!((panel.center().x - 300.0).abs() < 0.5, "centred: {panel:?}");
+    assert!(panel.origin.y < 200.0, "held to the top: {panel:?}");
+    ui.click_at(panel.center().x, panel.center().y);
+    assert_eq!(dismissed.get(), 0, "a press on the panel is not outside");
+    ui.click_at(590.0, 390.0);
+    ui.press("escape");
+    assert_eq!(
+        dismissed.get(),
+        2,
+        "outside presses and escape ask to dismiss"
     );
-    assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
+
+    anchored.set(true);
+    ui.run(1.0);
+    let (panel, spot) = (ui.rect_of("panel")?, ui.rect_of("spot")?);
+    assert_eq!(panel.origin.x, spot.origin.x);
+    assert!(
+        panel.origin.y >= spot.max().y,
+        "below its anchor: {panel:?}"
+    );
+    assert_eq!(
+        ui.pixel(590, 390)?,
+        [0; 4],
+        "an anchored panel dims nothing"
+    );
+
+    open.set(false);
+    ui.run(1.0);
+    assert!(ui.rect_of("panel").is_err(), "it leaves when it closes");
     Ok(())
 }
 
 #[rouge_core::test]
 fn a_modal_is_a_full_height_sheet_on_a_handheld() -> TestResult {
-    let open = signal(true);
-    let (confirmed, confirm) = counter();
-    let mut ui = handheld_test().build(move || {
-        let dialog = move || {
-            let confirm = confirm.clone();
-            view! {
-                <modal test_id="dialog" title="Confirm" on_dismiss={move || open.set(false)}>
-                    <button test_id="ok" label="OK" on_click=confirm/>
-                </modal>
-            }
-        };
-        view! {
-            <div size_full>
-                <show when={move || open.get()} children=dialog/>
-            </div>
-        }
-    });
+    let ModalFixture {
+        mut ui,
+        open,
+        confirmed,
+        ..
+    } = modal_test(handheld_test(), true);
     ui.run(2.0);
     let sheet = ui.rect_of("dialog")?;
     assert_eq!(
@@ -970,10 +1168,13 @@ fn a_modal_is_a_full_height_sheet_on_a_handheld() -> TestResult {
     );
     ui.tap_on("ok")?;
     assert_eq!(confirmed.get(), 1, "its content is live");
-    ui.press("escape");
-    assert!(open.get(), "it slides away before it reports the dismissal");
+    ui.swipe_over(Point::new(195.0, 200.0), Point::new(195.0, 620.0), 0.2);
+    assert!(!open.get(), "a swipe-dismiss clears open at once");
+    assert!(
+        ui.is_animating() && ui.bounds_of("dialog").is_some(),
+        "the sheet is still animating out"
+    );
     ui.run(2.0);
-    assert!(!open.get());
     assert_eq!(ui.bounds_of("dialog"), None);
     Ok(())
 }
@@ -1034,6 +1235,44 @@ fn wide(variant: ButtonVariant) -> TestUi {
         })
 }
 
+fn inked(ui: &mut TestUi, rect: Rect, page: [u8; 4]) -> Result<bool, TestError> {
+    let row = Rect::new(rect.origin.x, rect.center().y.trunc(), rect.size.width, 1.0);
+    Ok(ui.render()?.any(row, |pixel| pixel != page))
+}
+
 fn edge_row(at: Rect) -> u32 {
     (at.origin.y + 8.0) as u32
+}
+
+struct ModalFixture {
+    ui: TestUi,
+    open: Signal<bool>,
+    confirmed: Rc<Cell<u32>>,
+    behind: Rc<Cell<u32>>,
+}
+
+fn modal_test(builder: TestUiBuilder, initial: bool) -> ModalFixture {
+    let open = signal(initial);
+    let (behind, hit_behind) = counter();
+    let (confirmed, confirm) = counter();
+    let ui = builder.build(move || {
+        let confirm = confirm.clone();
+        view! {
+            <div size_full>
+                <div absolute left=0.0 top=350.0 size=40.0 on_click={move |_| hit_behind()}/>
+                <modal open=open test_id="dialog" title="Confirm">
+                    <div flex gap=8.0>
+                        <button test_id="cancel" label="Cancel" on_click={move || open.set(false)}/>
+                        <button test_id="ok" label="OK" on_click={confirm.clone()}/>
+                    </div>
+                </modal>
+            </div>
+        }
+    });
+    ModalFixture {
+        ui,
+        open,
+        confirmed,
+        behind,
+    }
 }

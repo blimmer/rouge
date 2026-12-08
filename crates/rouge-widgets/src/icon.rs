@@ -148,7 +148,7 @@ impl From<IconName> for Path {
 pub struct Icon {
     path: Path,
     size: f32,
-    color: Prop<Fill>,
+    color: Option<Prop<Fill>>,
 }
 
 impl Icon {
@@ -156,7 +156,15 @@ impl Icon {
         Self {
             path: icon.into(),
             size: ICON_SIZE,
-            color: color.into_prop(),
+            color: Some(color.into_prop()),
+        }
+    }
+
+    pub fn inherit(icon: impl Into<Path>) -> Self {
+        Self {
+            path: icon.into(),
+            size: ICON_SIZE,
+            color: None,
         }
     }
 
@@ -168,10 +176,13 @@ impl Icon {
 
 impl View for Icon {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let color = self.color;
+        let icon = match self.color {
+            Some(color) => icon(self.path).color(color),
+            None => icon(self.path).inherit_color(),
+        };
         view! {
             <div flex_none w=self.size h=self.size>
-                <icon path=self.path color={move || color.get()} stroke_round=2.0 size_full/>
+                {icon.stroke_round(2.0).size_full()}
             </div>
         }
         .build(cx);

@@ -1,8 +1,8 @@
 use crate::snap::Snap;
 use crate::tokens::Radius;
 use crate::typography::UiStyles;
-use crate::util::{Name, TestId, chrome, field_name, labelled};
-use rouge_core::access;
+use crate::util::{TestId, field_name};
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
     Apply, BuildCx, DelegateStyle, Div, DragAxis, Fill, Role, StyleDelta, Styled, View, component,
     div, text, view,
@@ -12,8 +12,6 @@ use rouge_reactive::Signal;
 pub struct Wheel {
     selected: Signal<usize>,
     labels: Vec<String>,
-    name: Name,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -25,18 +23,19 @@ pub fn wheel<T: Into<String>>(
     Wheel {
         selected,
         labels: labels.into_iter().map(Into::into).collect(),
-        name: None,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
 
-chrome!(Wheel);
-labelled!(Wheel);
+impl DelegateStyle for Wheel {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for Wheel {
-    fn build(self, cx: &mut BuildCx<'_>) {
-        let (selected, id) = (self.selected, self.test_id);
+    fn build(mut self, cx: &mut BuildCx<'_>) {
+        let (selected, id) = (self.selected, self.style.test_id.clone());
         let snap = Snap {
             axis: DragAxis::Vertical,
             selected,
@@ -58,7 +57,7 @@ impl View for Wheel {
                     })
                 };
                 view! {
-                    <div test_id?=id.part(format_args!("row-{index}")) role=access::Role::ListBoxOption
+                    <div test_id?=id.part(format_args!("row-{index}")) role=AccessRole::ListBoxOption
                          is_selected={move || selected.get() == index}
                          flex flex_none items_center justify_center h=ROW
                          on_click={move |_| { selected.set_if_changed(index); }}>
@@ -72,12 +71,15 @@ impl View for Wheel {
                  rounded=Radius::Control bg=Role::SurfaceSelected/>
         };
         let root = view! {
-            <div test_id?=id relative flex_none h={ROWS * ROW} min_w=ROW overflow_hidden rounded=Radius::Control/>
+            <div relative flex_none h={ROWS * ROW} min_w=ROW overflow_hidden rounded=Radius::Control/>
         };
         let (root, y) = snap.track(root, || ROW, || true);
         let root = root
-            .when_some(field_name(self.name, Some("Picker")), Div::access_label)
-            .role(access::Role::ListBox)
+            .when_some(
+                field_name(self.style.access_label.take(), Some("Picker")),
+                Div::access_label,
+            )
+            .role(AccessRole::ListBox)
             .access_value(move || spoken.get(selected.get()).cloned().unwrap_or_default());
         let track = view! { <div flex col translate_y=y>{rows}</div> };
         self.style.apply(root.child(band).child(track)).build(cx);

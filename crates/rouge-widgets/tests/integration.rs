@@ -61,6 +61,7 @@ mod tokens_test;
 mod transcript_test;
 mod transient_test;
 mod tree_test;
+mod util_test;
 #[cfg(feature = "webview")]
 mod web_card_test;
 mod wheel_test;

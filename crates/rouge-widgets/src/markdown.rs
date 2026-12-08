@@ -117,14 +117,8 @@ impl From<MarkdownDocument> for MarkdownSource {
     }
 }
 
-impl From<ReadSignal<MarkdownStream>> for MarkdownSource {
-    fn from(stream: ReadSignal<MarkdownStream>) -> Self {
-        MarkdownSource::Stream(stream)
-    }
-}
-
-impl From<Signal<MarkdownStream>> for MarkdownSource {
-    fn from(stream: Signal<MarkdownStream>) -> Self {
+impl<T> From<Signal<MarkdownStream, T>> for MarkdownSource {
+    fn from(stream: Signal<MarkdownStream, T>) -> Self {
         MarkdownSource::Stream(stream.read_only())
     }
 }

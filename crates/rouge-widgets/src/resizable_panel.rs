@@ -69,11 +69,6 @@ impl ResizablePanel {
         self
     }
 
-    pub fn test_id(mut self, id: impl Into<String>) -> Self {
-        self.root = self.root.test_id(id.into());
-        self
-    }
-
     pub fn child(mut self, child: impl View) -> Self {
         self.root = self.root.child(child);
         self

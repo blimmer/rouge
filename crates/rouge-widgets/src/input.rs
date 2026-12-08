@@ -1,5 +1,5 @@
-use crate::tokens::{HAIRLINE, Space};
-use crate::util::{Name, by_touch, chrome, entry, entry_frame, field_height, labelled};
+use crate::tokens::{CONTROL_HEIGHT_LARGE, GROUP_HEIGHT, HAIRLINE, Space};
+use crate::util::{entry, entry_frame};
 use rouge_core::Role;
 use rouge_core::{
     Apply, BuildCx, DelegateStyle, Editable, InputHints, StyleDelta, Styled, View, component, div,
@@ -11,7 +11,6 @@ use std::ops::Range;
 pub struct TextInput {
     value: Signal<String>,
     placeholder: Option<String>,
-    name: Name,
     selection: Option<Signal<Range<usize>>>,
     min_rows: Option<usize>,
     max_rows: Option<usize>,
@@ -19,7 +18,6 @@ pub struct TextInput {
     submit_on_enter: bool,
     hints: InputHints,
     on_submit: Callback<(String,)>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -28,7 +26,6 @@ pub fn text_input(value: Signal<String>) -> TextInput {
     TextInput {
         value,
         placeholder: None,
-        name: None,
         selection: None,
         min_rows: None,
         max_rows: None,
@@ -36,7 +33,6 @@ pub fn text_input(value: Signal<String>) -> TextInput {
         submit_on_enter: false,
         hints: InputHints::default(),
         on_submit: Callback::default(),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -83,8 +79,11 @@ impl TextInput {
     }
 }
 
-chrome!(TextInput);
-labelled!(TextInput);
+impl DelegateStyle for TextInput {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for TextInput {
     fn build(self, cx: &mut BuildCx<'_>) {
@@ -92,7 +91,6 @@ impl View for TextInput {
         let TextInput {
             value,
             placeholder,
-            name,
             selection,
             min_rows,
             max_rows,
@@ -100,29 +98,40 @@ impl View for TextInput {
             submit_on_enter,
             hints,
             on_submit,
-            test_id,
-            style,
+            mut style,
         } = self;
-        let field = entry(value, focus, name, placeholder.as_deref())
-            .submit_on_enter(submit_on_enter)
-            .input_hints(hints)
-            .on_submit(move |text| on_submit.call(text.to_owned()))
-            .when(multiline, Editable::multiline)
-            .when_some(placeholder, |field, hint| {
-                field.placeholder(hint, Role::TextMuted)
-            })
-            .when_some(selection, Editable::selection)
-            .when_some(min_rows, Editable::min_rows)
-            .when_some(max_rows, Editable::max_rows);
+        let field = entry(
+            value,
+            focus,
+            style.access_label.take(),
+            placeholder.as_deref(),
+        )
+        .submit_on_enter(submit_on_enter)
+        .input_hints(hints)
+        .on_submit(move |text| on_submit.call(text.to_owned()))
+        .when(multiline, Editable::multiline)
+        .when_some(placeholder, |field, hint| {
+            field.placeholder(hint, Role::TextMuted)
+        })
+        .when_some(selection, Editable::selection)
+        .when_some(min_rows, Editable::min_rows)
+        .when_some(max_rows, Editable::max_rows);
         let fixed = min_rows.is_some() || max_rows.is_some();
-        let (height, inset) = (field_height(), by_touch(Space::X3, Space::X2));
         let root = view! {
-            <div test_id?=test_id flex px=inset py={Space::X1.px() - HAIRLINE} overflow_hidden
+            <div flex px=Space::X2 py={Space::X1.px() - HAIRLINE} overflow_hidden
                  when:items_start=multiline when:items_center={!multiline}
-                 when:min_h=(multiline && !fixed, 72.0) when:min_h=(!multiline, height)>
+                 when:min_h=(multiline && !fixed, 72.0) when:min_h=(!multiline, GROUP_HEIGHT)>
                 {div().flex_1().min_w(0.0).child(field)}
             </div>
-        };
+        }
+        .touch(move |style| {
+            let style = style.px(Space::X3);
+            if multiline {
+                style
+            } else {
+                style.min_h(CONTROL_HEIGHT_LARGE)
+            }
+        });
         style.apply(entry_frame(root, focus)).build(cx);
     }
 }

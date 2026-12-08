@@ -2,12 +2,12 @@ use crate::material::{Material, MaterialExt};
 use crate::popover::POPPED;
 use crate::tokens::{GRAB_SCALE, Pace, Radius, Space};
 use crate::typography::UiStyles;
-use crate::util::{Name, by_touch, chrome, field_name, focus_ring, labelled, step_actions};
+use crate::util::{TestId, by_touch, field_name, focus_ring, step_actions};
 use rouge_core::Role;
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
-    Apply, BuildCx, Color, Cursor, DelegateStyle, Div, Key, PointerButton, StyleDelta, Styled,
-    View, component, div, pct, show, text, view,
+    Apply, BuildCx, Color, Cursor, DelegateStyle, Div, Key, PointerButton, Prop, StyleDelta,
+    Styled, View, component, div, pct, show, text, view,
 };
 use rouge_reactive::{Signal, signal};
 use std::cell::Cell;
@@ -24,8 +24,6 @@ pub struct Slider {
     range: (f32, f32),
     step: Option<f32>,
     format: Option<Format>,
-    name: Name,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -38,8 +36,6 @@ pub fn slider(value: Signal<f32>) -> Slider {
         range: (0.0, 1.0),
         step: None,
         format: None,
-        name: None,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -61,23 +57,26 @@ impl Slider {
     }
 }
 
-chrome!(Slider);
-labelled!(Slider);
+impl DelegateStyle for Slider {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for Slider {
-    fn build(self, cx: &mut BuildCx<'_>) {
-        let style = self.style;
+    fn build(mut self, cx: &mut BuildCx<'_>) {
         let root = slider_root(
             self.value,
             self.range,
             self.step,
             self.format,
-            self.test_id.as_deref(),
+            self.style.test_id.part("tip"),
         );
-        let root = root.when_some(field_name(self.name, None), Div::access_label);
-        style
-            .apply(root.when_some(self.test_id, Div::test_id))
-            .build(cx);
+        let root = root.when_some(
+            field_name(self.style.access_label.take(), None),
+            Div::access_label,
+        );
+        self.style.apply(root).build(cx);
     }
 }
 
@@ -86,7 +85,7 @@ fn slider_root(
     (min, max): (f32, f32),
     step: Option<f32>,
     format: Option<Format>,
-    test_id: Option<&str>,
+    tip_id: Option<Prop<String>>,
 ) -> Div {
     let (hovered, grabbed) = (signal(false), signal(false));
     let (thumb_size, height) = by_touch((THUMB_TOUCH, HEIGHT_TOUCH), (THUMB, THUMB));
@@ -120,7 +119,6 @@ fn slider_root(
     };
     let spoken = format.clone();
     let tip = format.map(|format| {
-        let tip_id = test_id.map(|id| format!("{id}-tip"));
         let bubble = view! {
             <show when={move || hovered.get() || grabbed.get()} enter=(POPPED, Pace::Enter)
                  exit=(POPPED, Pace::Exit)>
@@ -160,7 +158,7 @@ fn slider_root(
     let step_by = move |by| set(value.get_untracked() + f32::from(by) * nudge);
     step_actions(focus_ring(root), step_by)
         .focusable()
-        .role(access::Role::Slider)
+        .role(AccessRole::Slider)
         .numeric_value(move || f64::from(value.get()))
         .value_range(f64::from(min), f64::from(max))
         .value_step(f64::from(nudge))

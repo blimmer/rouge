@@ -1,18 +1,16 @@
 use crate::tokens::{BAR_HEIGHT, GROUP_HEIGHT, Pace, Radius, Space};
 use crate::typography::UiStyles;
-use crate::util::{Name, TestId, chrome, control_edge, field_name, labelled};
+use crate::util::{TestId, control_edge, field_name};
 use rouge_core::{
-    Apply, BuildCx, Color, Cursor, DelegateStyle, Div, Role, StyleDelta, Styled, View, component,
-    div, editable, focus_handle, text, view,
+    BuildCx, Color, Cursor, DelegateStyle, Role, StyleDelta, Styled, View, component, div,
+    editable, focus_handle, text, view,
 };
 use rouge_reactive::{Callback, Signal, effect};
 
 pub struct CodeInput {
     value: Signal<String>,
     length: usize,
-    name: Name,
     on_complete: Callback<(String,)>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -21,9 +19,7 @@ pub fn code_input(value: Signal<String>, length: usize) -> CodeInput {
     CodeInput {
         value,
         length: length.max(1),
-        name: None,
         on_complete: Callback::default(),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -35,13 +31,16 @@ impl CodeInput {
     }
 }
 
-chrome!(CodeInput);
-labelled!(CodeInput);
+impl DelegateStyle for CodeInput {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for CodeInput {
-    fn build(self, cx: &mut BuildCx<'_>) {
+    fn build(mut self, cx: &mut BuildCx<'_>) {
         let (value, length, on_complete) = (self.value, self.length, self.on_complete);
-        let (focus, id) = (focus_handle(), self.test_id);
+        let (focus, id) = (focus_handle(), self.style.test_id.clone());
         effect(move || {
             let typed = value.get();
             let kept: String = typed
@@ -71,7 +70,7 @@ impl View for CodeInput {
                 </div>
             }
         });
-        let name = field_name(self.name, Some("Code"));
+        let name = field_name(self.style.access_label.take(), Some("Code"));
         let field = view! {
             <editable value=value w_full code color=Color::TRANSPARENT caret_color=Color::TRANSPARENT
                  selection_color=Color::TRANSPARENT track_focus=focus test_id?=id.part("input")
@@ -84,7 +83,7 @@ impl View for CodeInput {
                 <div absolute inset=0.0 overflow_hidden pass_through>{field}</div>
             </div>
         };
-        self.style.apply(root.when_some(id, Div::test_id)).build(cx);
+        self.style.apply(root).build(cx);
     }
 }
 

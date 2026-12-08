@@ -5,8 +5,8 @@ use crate::material::{Material, MaterialExt};
 use crate::tokens::{CONTROL_HEIGHT_LARGE, Space};
 use crate::util::TestId;
 use rouge_core::{
-    AnyView, Apply, BuildCx, PointerEvent, Styled, View, auto, component, div, keyboard_inset,
-    overlay, show, view,
+    AnyView, Apply, BuildCx, DelegateStyle, PointerEvent, StyleDelta, Styled, View, auto,
+    component, div, keyboard_inset, overlay, show, view,
 };
 use rouge_reactive::Callback;
 use rouge_theme::ButtonVariant;
@@ -18,7 +18,7 @@ pub struct KeyboardBar {
     on_done: Callback,
     done_label: String,
     trailing: Option<Rc<dyn Fn() -> AnyView>>,
-    test_id: Option<String>,
+    style: StyleDelta,
 }
 
 #[component]
@@ -29,7 +29,7 @@ pub fn keyboard_bar() -> KeyboardBar {
         on_done: Callback::default(),
         done_label: "Done".to_owned(),
         trailing: None,
-        test_id: None,
+        style: StyleDelta::default(),
     }
 }
 
@@ -54,14 +54,15 @@ impl KeyboardBar {
         self
     }
 
-    pub fn test_id(mut self, id: impl Into<String>) -> Self {
-        self.test_id = Some(id.into());
-        self
-    }
-
     pub fn trailing<T: View>(mut self, trailing: impl Fn() -> T + 'static) -> Self {
         self.trailing = Some(Rc::new(move || trailing().into_any()));
         self
+    }
+}
+
+impl DelegateStyle for KeyboardBar {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
     }
 }
 
@@ -74,8 +75,9 @@ impl View for KeyboardBar {
             on_done,
             done_label,
             trailing,
-            test_id: id,
+            style,
         } = self;
+        let id = style.test_id.clone();
         let bar = move || {
             dock.hold(Tier::Keyboard, move || {
                 keyboard.get() + Space::X2.px() + CONTROL_HEIGHT_LARGE + Space::X2.px()
@@ -91,8 +93,8 @@ impl View for KeyboardBar {
                 .variant(ButtonVariant::Ghost)
                 .on_click(on_done)
                 .when_some(id.part("done"), Button::test_id);
-            view! {
-                <div test_id?={id.clone()} absolute left=BAR_INSET right=BAR_INSET
+            let bar = view! {
+                <div absolute left=BAR_INSET right=BAR_INSET
                      bottom={move || keyboard.get() + Space::X2.px()} flex items_center gap=Space::X1 p=Space::X1
                      material=Material::Glass on_pointer_down=PointerEvent::stop_propagation>
                     {step(IconName::ChevronUp, "Previous field", "previous", on_previous)}
@@ -102,7 +104,8 @@ impl View for KeyboardBar {
                         {finish}
                     </div>
                 </div>
-            }
+            };
+            style.clone().apply(bar)
         };
         overlay(move || show(move || keyboard.get() > 0.0, bar)).build(cx);
     }

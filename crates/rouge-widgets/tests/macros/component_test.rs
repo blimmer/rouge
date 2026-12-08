@@ -3,9 +3,9 @@ use rouge_core::{Styled, div, text, view};
 use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{
-    ButtonVariant, CheckState, ControlSize, IconName, PickerItem, SelectionState, button, checkbox,
-    icon_button, list_row, picker_list, radio, section_header, segment, segmented_control,
-    separator, slider, tabs, text_input, toggle, tree_row,
+    ButtonVariant, CheckState, ControlSize, IconName, PickerItem, SelectionState, Slotted, button,
+    checkbox, icon_button, list_row, picker_list, radio, section_header, segment,
+    segmented_control, separator, slider, tabs, text_input, toggle, tree_row,
 };
 
 #[rouge_core::test]

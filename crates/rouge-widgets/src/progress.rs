@@ -1,7 +1,6 @@
 use crate::tokens::{ICON_SIZE, ICON_SIZE_LARGE, MotionScale, RAIL_WIDTH, Radius};
-use crate::util::chrome;
 use rouge_core::Role;
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
     BuildCx, DelegateStyle, Div, Ease, Fill, IntoProp, Keyframes, Path, Point, Prop, StyleDelta,
     Styled, Theme, View, auto, canvas, component, div, pct, view,
@@ -57,18 +56,18 @@ pub fn rail<T>(ink: impl IntoProp<Fill, T>) -> Div {
 
 #[component]
 pub fn progress<T>(value: impl IntoProp<f32, T>) -> Div {
-    let value = std::rc::Rc::new(value.into_prop());
-    let share = value.clone();
+    let value = value.into_prop();
+    let numeric = value.clone().map(|v| f64::from(v.clamp(0.0, 1.0)));
+    let width = value.map(|v| pct(v.clamp(0.0, 1.0) * 100.0));
     view! {
-        <div role=access::Role::ProgressIndicator value_range=(0.0, 1.0)
-             numeric_value={move || f64::from(share.get().clamp(0.0, 1.0))}
+        <div role=AccessRole::ProgressIndicator value_range=(0.0, 1.0)
+             numeric_value=numeric
              h=4.0 min_w=40.0 rounded=Radius::Full bg=Role::SurfaceSelected overflow_hidden>
-            <div h_full bg=Role::Accent w={move || pct(value.get().clamp(0.0, 1.0) * 100.0)}/>
+            <div h_full bg=Role::Accent w=width/>
         </div>
     }
 }
 
-/// A ring that fills clockwise from the top; it is as large as the box it is given, an icon by default.
 #[component]
 pub fn progress_ring<T, U>(value: impl IntoProp<f32, T>, color: impl IntoProp<Fill, U>) -> Div {
     let (value, color, theme) = (value.into_prop(), color.into_prop(), Theme::current());
@@ -125,7 +124,6 @@ const ORBIT_SECONDS: f32 = 1.2;
 pub struct Spinner {
     track: Prop<Fill>,
     arc: Prop<Fill>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -134,7 +132,6 @@ pub fn spinner() -> Spinner {
     Spinner {
         track: Prop::Static(Fill::Role(Role::Text)),
         arc: Prop::Static(Fill::Role(Role::Accent)),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -151,7 +148,11 @@ impl Spinner {
     }
 }
 
-chrome!(Spinner);
+impl DelegateStyle for Spinner {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for Spinner {
     fn build(self, cx: &mut BuildCx<'_>) {
@@ -176,8 +177,8 @@ impl View for Spinner {
             .ease(Ease::Linear)
             .repeat();
         let rotor = view! {
-            <div role=access::Role::ProgressIndicator access_label="Loading"
-                 flex_none size=ICON_SIZE_LARGE test_id?=self.test_id>{ring}</div>
+            <div role=AccessRole::ProgressIndicator access_label="Loading"
+                 flex_none size=ICON_SIZE_LARGE>{ring}</div>
         };
         let rotor = self.style.apply(rotor);
         if MotionScale::current() == MotionScale::Full {

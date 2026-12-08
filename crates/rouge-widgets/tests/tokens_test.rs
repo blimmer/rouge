@@ -6,7 +6,7 @@ use rouge_reactive::{Runtime, Signal, keyed_list, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::{MotionScale, Pace, Space, UNIT};
 use rouge_widgets::{
-    ButtonVariant, CheckState, ControlSize, IconName, NoticeTone, badge, button, checkbox,
+    ButtonVariant, CheckState, ControlSize, IconName, NoticeTone, Slotted, badge, button, checkbox,
     code_input, field, icon_button, kbd, number_field, progress, radio, segment, segmented_control,
     select, skeleton, slider, tag_input, text_input, toggle,
 };

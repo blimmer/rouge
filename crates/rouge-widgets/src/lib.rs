@@ -95,9 +95,7 @@ pub use components::{
     notification, row_action, section_header, segment, segmented_control,
 };
 pub use composer::{Composer, ComposerDraft, ComposerMessage, composer};
-pub use data_table::{
-    Column, DataTable, IndexedRows, Sort, TableRows, column, data_table, table_rows,
-};
+pub use data_table::{Column, DataTable, Sort, column, data_table};
 pub use date_picker::{Date, DatePicker, date_picker};
 pub use effects::bundled_effects;
 pub use emoji::emoji_picker;
@@ -128,7 +126,7 @@ pub use picker::{
     PickerItem, PickerList, PickerMarker, Preview, SearchPicker, SearchPickerEvent,
     SearchPickerHandle, fuzzy_filter, picker_list, search_picker,
 };
-pub use popover::{Hint, HoverCard, Placement, Popover, Tooltip, hover_card, popover, tooltip};
+pub use popover::{Hint, HoverCard, Popover, Tooltip, hover_card, popover, tooltip};
 pub use profile_card::profile_card;
 pub use progress::{Separator, progress, progress_ring, rail, separator, spinner};
 pub use resizable_panel::{ResizablePanel, Side, panel_toggle, resizable_panel};
@@ -158,7 +156,7 @@ pub use transcript::{Earlier, Message, Transcript, transcript};
 pub use transient::{Transient, transient};
 pub use tree::{TreeRow, indent, tree_row};
 pub use typography::{TypeScale, UiStyles};
-pub use util::{TestId, focus_ring, prop_or};
+pub use util::{Slotted, TestId, focus_ring};
 #[cfg(feature = "webview")]
 pub use web_card::{WebCard, web_card};
 pub use wheel::{Wheel, wheel};

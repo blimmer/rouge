@@ -1,24 +1,19 @@
 use crate::tokens::{
-    CHECKBOX_SIZE, CHECKBOX_SIZE_LARGE, CONTROL_HEIGHT_LARGE, Pace, Radius, Space,
+    CHECKBOX_SIZE, CHECKBOX_SIZE_LARGE, CONTROL_HEIGHT_LARGE, DISABLED_OPACITY, Pace, Radius, Space,
 };
 use crate::typography::UiStyles;
-use crate::util::{
-    Name, TestId, by_touch, chrome, fade_when_disabled, focus_ring, hit_box, labelled,
-};
+use crate::util::{TestId, by_touch, focus_ring, hit_box};
 use rouge_core::Role;
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
-    Apply, BuildCx, Color, DelegateStyle, Div, IntoProp, LayoutTransition, Prop, StyleDelta,
-    Styled, View, component, div, text, view,
+    BuildCx, Color, DelegateStyle, IntoProp, LayoutTransition, Prop, StyleDelta, Styled, View,
+    component, div, text, view,
 };
 use rouge_reactive::{Signal, signal};
-use std::rc::Rc;
 
 pub struct Toggle {
     checked: Signal<bool>,
-    name: Name,
     disabled: Prop<bool>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -26,9 +21,7 @@ pub struct Toggle {
 pub fn toggle(checked: Signal<bool>) -> Toggle {
     Toggle {
         checked,
-        name: None,
         disabled: Prop::Static(false),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -40,12 +33,15 @@ impl Toggle {
     }
 }
 
-chrome!(Toggle);
-labelled!(Toggle);
+impl DelegateStyle for Toggle {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for Toggle {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (checked, disabled) = (self.checked, Rc::new(self.disabled));
+        let checked = self.checked;
         let pressed = signal(false);
         let (track_width, thumb) = by_touch(TOUCH, POINTER);
         let (track_height, reach) = (thumb + 4.0, track_width - 4.0);
@@ -53,7 +49,7 @@ impl View for Toggle {
         let travel = move || {
             if checked.get() { reach - width() } else { 0.0 }
         };
-        let thumb_id = self.test_id.part("thumb");
+        let thumb_id = self.style.test_id.part("thumb");
         let track = view! {
             <div flex_none w=track_width h=track_height rounded=Radius::Full border=1.0 border_color=Color::TRANSPARENT
                  bg=Role::SurfaceSelected>
@@ -64,17 +60,14 @@ impl View for Toggle {
         }
         .checked(|style| style.bg(Role::Accent))
         .is_checked(checked);
-        let track = fade_when_disabled(focus_ring(hit_box(track)), &disabled)
-            .enabled(move || !disabled.get())
+        let track = focus_ring(hit_box(track))
+            .disabled(|style| style.opacity(DISABLED_OPACITY))
+            .enabled(self.disabled.map(|off| !off))
             .on_press(move |down| pressed.set(down))
-            .role(access::Role::Switch)
+            .role(AccessRole::Switch)
             .on_activate(move || checked.toggle())
-            .layer()
             .transition(Pace::Press);
-        let track = track.when_some(self.name, Div::access_label);
-        self.style
-            .apply(track.when_some(self.test_id, Div::test_id))
-            .build(cx);
+        self.style.apply(track).build(cx);
     }
 }
 
@@ -130,32 +123,34 @@ impl<T: Clone + PartialEq + 'static> View for Radio<T> {
         } = self;
         let chosen = value.clone();
         let on = move || selected.with(|current| *current == value);
-        let (ring, mark, height) = by_touch(
-            (CHECKBOX_SIZE_LARGE, 12.0, CONTROL_HEIGHT_LARGE),
-            (CHECKBOX_SIZE, 8.0, 24.0),
-        );
+        let mark = view! {
+            <div size=8.0 rounded=Radius::Full bg=Role::AccentForeground
+                 scale={{
+                     let on = on.clone();
+                     move || if on() { 1.0 } else { 0.0 }
+                 }}
+                 transition=Pace::Press/>
+        }
+        .touch(|style| style.size(12.0));
         let dot = view! {
-            <div flex items_center justify_center flex_none size=ring rounded=Radius::Full border=1.0
+            <div flex items_center justify_center flex_none size=CHECKBOX_SIZE rounded=Radius::Full border=1.0
                  bg=Role::Elevated border_color=Role::Border
                  checked={|style| style.bg(Role::Accent).border_color(Role::Accent)} is_checked=on.clone()>
-                <div size=mark rounded=Radius::Full bg=Role::AccentForeground
-                     scale={{
-                         let on = on.clone();
-                         move || if on() { 1.0 } else { 0.0 }
-                     }}
-                     transition=Pace::Press/>
+                {mark}
             </div>
-        };
+        }
+        .touch(|style| style.size(CHECKBOX_SIZE_LARGE));
         let root = view! {
-            <div flex items_center flex_none h=height gap=Space::X2 rounded=Radius::Control border=1.0 border_color=Color::TRANSPARENT>
+            <div flex items_center flex_none h=24.0 gap=Space::X2 rounded=Radius::Control border=1.0 border_color=Color::TRANSPARENT>
                 {dot}
                 {label.map(|label| view! { <text body primary>{label}</text> })}
             </div>
-        };
-        let disabled = Rc::new(disabled);
-        let root = fade_when_disabled(focus_ring(root), &disabled)
-            .enabled(move || !disabled.get())
-            .role(access::Role::RadioButton)
+        }
+        .touch(|style| style.h(CONTROL_HEIGHT_LARGE));
+        let root = focus_ring(root)
+            .disabled(|style| style.opacity(DISABLED_OPACITY))
+            .enabled(disabled.map(|off| !off))
+            .role(AccessRole::RadioButton)
             .is_checked(on)
             .on_activate(move || {
                 selected.set_if_changed(chosen.clone());

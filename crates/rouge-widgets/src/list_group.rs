@@ -2,16 +2,15 @@ use crate::components::Grouped;
 use crate::icon::{Icon, IconName};
 use crate::tokens::{Radius, Space, TINT_ALPHA};
 use crate::typography::UiStyles;
-use crate::util::chrome;
+use crate::util::Slotted;
 use rouge_core::{
-    AnyView, Apply, BuildCx, DelegateStyle, Div, Role, StyleDelta, Styled, Theme, View, component,
-    div, text, view,
+    AnyView, BuildCx, DelegateStyle, Div, Role, StyleDelta, Styled, Theme, View, component, div,
+    text, view,
 };
 
 pub struct ListGroup {
     title: Option<String>,
-    rows: Vec<AnyView>,
-    test_id: Option<String>,
+    children: Vec<AnyView>,
     style: StyleDelta,
 }
 
@@ -19,8 +18,7 @@ pub struct ListGroup {
 pub fn list_group() -> ListGroup {
     ListGroup {
         title: None,
-        rows: Vec::new(),
-        test_id: None,
+        children: Vec::new(),
         style: StyleDelta::default(),
     }
 }
@@ -30,23 +28,23 @@ impl ListGroup {
         self.title = Some(title.into());
         self
     }
+}
 
-    pub fn child(mut self, child: impl View) -> Self {
-        self.rows.push(child.into_any());
-        self
-    }
-
-    pub fn children<T: View>(mut self, children: impl IntoIterator<Item = T>) -> Self {
-        self.rows.extend(children.into_iter().map(View::into_any));
-        self
+impl DelegateStyle for ListGroup {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
     }
 }
 
-chrome!(ListGroup);
+impl Slotted for ListGroup {
+    fn slots(&mut self) -> &mut Vec<AnyView> {
+        &mut self.children
+    }
+}
 
 impl View for ListGroup {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let rows = self.rows.into_iter().enumerate().map(|(index, row)| {
+        let rows = self.children.into_iter().enumerate().map(|(index, row)| {
             let rule = (index > 0).then(|| {
                 view! {
                     <div absolute top=0.0 left=Space::X3 right=0.0 pass_through border_t=1.0
@@ -72,9 +70,7 @@ impl View for ListGroup {
                 {card}
             </div>
         };
-        self.style
-            .apply(root.when_some(self.test_id, Div::test_id))
-            .build(cx);
+        self.style.apply(root).build(cx);
     }
 }
 

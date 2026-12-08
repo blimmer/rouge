@@ -1,7 +1,7 @@
 use crate::tokens::{Radius, TINT_ALPHA};
 use crate::typography::UiStyles;
-use crate::util::{TestId, chrome};
-use rouge_core::access;
+use crate::util::TestId;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
     BuildCx, Color, DelegateStyle, Div, Fill, Fit, ImageSource, IntoProp, Mask, Point, Prop, Role,
     StyleDelta, Styled, Text, Theme, View, component, div, image, text, view,
@@ -103,7 +103,6 @@ pub struct Avatar {
     presence: Option<Prop<Presence>>,
     size: AvatarSize,
     covered: bool,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -116,7 +115,6 @@ pub fn avatar(#[prop(into)] name: String) -> Avatar {
         presence: None,
         size: AvatarSize::default(),
         covered: false,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -143,7 +141,11 @@ impl Avatar {
     }
 }
 
-chrome!(Avatar);
+impl DelegateStyle for Avatar {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for Avatar {
     fn build(self, cx: &mut BuildCx<'_>) {
@@ -169,8 +171,8 @@ impl View for Avatar {
             _ => name.clone(),
         };
         let shown = move || presence.is_some_and(|presence| presence.get() != Presence::Offline);
-        let dot =
-            presence.map(|presence| presence_dot(presence, size, self.test_id.part("presence")));
+        let dot = presence
+            .map(|presence| presence_dot(presence, size, self.style.test_id.part("presence")));
         let disc = view! {
             <disc size=size text_color={move || ink.get()}
                  bg={move || ink.get().with_alpha(TINT_ALPHA).over(theme.get().canvas)}>
@@ -187,8 +189,7 @@ impl View for Avatar {
             knockout(size, Point::new(center, center), reach)
         });
         let root = view! {
-            <div relative flex_none size={size.px()} role=access::Role::Image access_label=label
-                 test_id?=self.test_id>
+            <div relative flex_none size={size.px()} role=AccessRole::Image access_label=label>
                 {disc}
                 {dot}
             </div>
@@ -223,7 +224,7 @@ pub fn identity_color(id: impl AsRef<str>) -> Memo<Color> {
     })
 }
 
-fn presence_dot(presence: Memo<Presence>, size: AvatarSize, test_id: Option<String>) -> Div {
+fn presence_dot(presence: Memo<Presence>, size: AvatarSize, test_id: Option<Prop<String>>) -> Div {
     let fill = move || match presence.get() {
         Presence::Active => Fill::Role(Role::Positive),
         Presence::DoNotDisturb => Fill::Role(Role::Destructive),
@@ -258,7 +259,6 @@ pub struct AvatarGroup {
     avatars: Vec<Avatar>,
     max: usize,
     size: Option<AvatarSize>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -268,7 +268,6 @@ pub fn avatar_group(avatars: impl IntoIterator<Item = Avatar>) -> AvatarGroup {
         avatars: avatars.into_iter().collect(),
         max: 4,
         size: None,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -285,7 +284,11 @@ impl AvatarGroup {
     }
 }
 
-chrome!(AvatarGroup);
+impl DelegateStyle for AvatarGroup {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for AvatarGroup {
     fn build(self, cx: &mut BuildCx<'_>) {
@@ -294,7 +297,7 @@ impl View for AvatarGroup {
             .size
             .or_else(|| self.avatars.first().map(|first| first.size))
             .unwrap_or_default();
-        let overflow_id = self.test_id.part("overflow");
+        let overflow_id = self.style.test_id.part("overflow");
         let overflow = (hidden > 0).then(|| {
             view! {
                 <disc size=size ml=-size.overlap() bg=Role::SurfaceSelected text_color=Role::TextSecondary
@@ -324,7 +327,7 @@ impl View for AvatarGroup {
                     }
                 });
         let root = view! {
-            <div flex flex_none items_center test_id?=self.test_id>
+            <div flex flex_none items_center>
                 {..avatars}
                 {overflow}
             </div>

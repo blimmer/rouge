@@ -4,7 +4,7 @@ use rouge_core::testing::{TestResult, TestUiBuilder};
 #[cfg(feature = "emoji-font")]
 use rouge_core::text::SpanStyle;
 use rouge_core::text::{TextLayout, TextStyle, TextSystem};
-use rouge_core::{div, text};
+use rouge_core::{Styled, div, text};
 use rouge_theme::UiPalette;
 #[cfg(feature = "emoji-font")]
 use rouge_widgets::CODE_FONT;

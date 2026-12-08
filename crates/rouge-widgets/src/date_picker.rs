@@ -1,9 +1,7 @@
 use crate::tokens::Space;
-use crate::util::{TestId, chrome};
+use crate::util::TestId;
 use crate::wheel::{Wheel, wheel};
-use rouge_core::{
-    Apply, BuildCx, DelegateStyle, Div, StyleDelta, Styled, View, component, div, view,
-};
+use rouge_core::{Apply, BuildCx, DelegateStyle, StyleDelta, Styled, View, component, div, view};
 use rouge_reactive::{Signal, effect, signal};
 use std::ops::RangeInclusive;
 
@@ -47,7 +45,6 @@ impl Date {
 pub struct DatePicker {
     value: Signal<Date>,
     years: RangeInclusive<i32>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -57,7 +54,6 @@ pub fn date_picker(value: Signal<Date>) -> DatePicker {
     DatePicker {
         value,
         years: year - YEARS_AROUND..=year + YEARS_AROUND,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -69,11 +65,15 @@ impl DatePicker {
     }
 }
 
-chrome!(DatePicker);
+impl DelegateStyle for DatePicker {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for DatePicker {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (value, id) = (self.value, self.test_id);
+        let (value, id) = (self.value, self.style.test_id.clone());
         let (first, last) = (
             *self.years.start(),
             (*self.years.end()).max(*self.years.start()),
@@ -116,8 +116,7 @@ impl View for DatePicker {
                 {wheel(year, years).access_label("Year").when_some(id.part("year"), Wheel::test_id).w(YEAR_WIDTH)}
             </div>
         };
-        let root = wheels.when_some(id, Div::test_id);
-        self.style.apply(root).build(cx);
+        self.style.apply(wheels).build(cx);
     }
 }
 

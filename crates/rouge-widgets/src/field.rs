@@ -1,20 +1,18 @@
 use crate::tokens::Space;
 use crate::typography::UiStyles;
-use crate::util::{FieldLabel, Invalid, TestId, chrome};
+use crate::util::{FieldLabel, Invalid, TestId};
 use rouge_core::view;
 use rouge_core::{
     AnyView, BuildCx, DelegateStyle, Fill, IntoProp, Prop, Role, StyleDelta, Styled, View,
     component, div, show, text,
 };
 use rouge_reactive::memo;
-use std::rc::Rc;
 
 pub struct Field {
     label: String,
     control: AnyView,
     hint: Option<String>,
     error: Prop<Option<String>>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -25,7 +23,6 @@ pub fn field(#[prop(into)] label: String, children: impl View) -> Field {
         control: children.into_any(),
         hint: None,
         error: Prop::Static(None),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -42,18 +39,22 @@ impl Field {
     }
 }
 
-chrome!(Field);
+impl DelegateStyle for Field {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for Field {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let error = Rc::new(self.error.memo());
+        let error = self.error.memo();
         let invalid = memo({
             let error = error.clone();
             move || error.get().is_some()
         });
         let noted = self.hint.is_some();
         let hint = self.hint.unwrap_or_default();
-        let note_id = self.test_id.part("note");
+        let note_id = self.style.test_id.part("note");
         let note = view! {
             <show when={move || noted || invalid.get()}>
                 {
@@ -75,7 +76,7 @@ impl View for Field {
             </show>
         };
         let root = view! {
-            <div flex col gap=Space::X1 test_id?=self.test_id>
+            <div flex col gap=Space::X1>
                 <text label color=Role::Text>{self.label.clone()}</text>
                 <div provide=Invalid(invalid) provide=FieldLabel(self.label)>{self.control}</div>
                 {note}

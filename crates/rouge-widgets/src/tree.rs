@@ -1,18 +1,17 @@
-use crate::util::{TestId, chrome};
+use crate::util::{Slotted, TestId};
 use crate::{
-    components::{ListRow, activate, chevron, list_row},
+    components::{activate, chevron, list_row},
     icon::{Icon, IconName},
     tokens::{ICON_SIZE, ROW_HEIGHT, TREE_INDENT},
     typography::UiStyles,
 };
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
     AnyView, Apply, BuildCx, DelegateStyle, Div, Fill, FocusPolicy, IntoProp, Prop, Role,
     StyleDelta, Styled, View, component, div, text, view,
 };
 use rouge_reactive::Callback;
 use rouge_theme::SelectionState;
-use std::rc::Rc;
 
 #[allow(clippy::cast_precision_loss)]
 pub fn indent(depth: usize) -> f32 {
@@ -27,11 +26,10 @@ pub struct TreeRow {
     icon_color: Prop<Fill>,
     label_color: Prop<Fill>,
     leading: Option<AnyView>,
-    trailing: Vec<AnyView>,
+    children: Vec<AnyView>,
     selection: Prop<SelectionState>,
     on_click: Callback,
     on_toggle: Callback,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -45,11 +43,10 @@ pub fn tree_row(#[prop(into)] label: String) -> TreeRow {
         icon_color: Prop::Static(Fill::Role(Role::TextMuted)),
         label_color: Prop::Static(Fill::Role(Role::Text)),
         leading: None,
-        trailing: Vec::new(),
+        children: Vec::new(),
         selection: Prop::Static(SelectionState::None),
         on_click: Callback::default(),
         on_toggle: Callback::default(),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -99,20 +96,19 @@ impl TreeRow {
         self.on_toggle = on_toggle.into();
         self
     }
+}
 
-    pub fn child(mut self, child: impl View) -> Self {
-        self.trailing.push(child.into_any());
-        self
-    }
-
-    pub fn children<T: View>(mut self, children: impl IntoIterator<Item = T>) -> Self {
-        self.trailing
-            .extend(children.into_iter().map(View::into_any));
-        self
+impl DelegateStyle for TreeRow {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
     }
 }
 
-chrome!(TreeRow);
+impl Slotted for TreeRow {
+    fn slots(&mut self) -> &mut Vec<AnyView> {
+        &mut self.children
+    }
+}
 
 impl View for TreeRow {
     fn build(self, cx: &mut BuildCx<'_>) {
@@ -124,14 +120,13 @@ impl View for TreeRow {
             icon_color,
             label_color,
             leading,
-            trailing,
+            children,
             selection,
             on_click,
             on_toggle,
-            test_id,
             style,
         } = self;
-        let selection = Rc::new(selection.memo());
+        let selection = selection.memo();
         let slot = || {
             div()
                 .size(ICON_SIZE)
@@ -142,30 +137,28 @@ impl View for TreeRow {
         };
         let caret = match expanded {
             Some(expanded) => {
-                let toggle = test_id.part("toggle");
-                let enabled = {
-                    let selection = selection.clone();
-                    move || selection.get() != SelectionState::Disabled
-                };
+                let toggle = style.test_id.part("toggle");
+                let enabled = selection
+                    .clone()
+                    .map(|state| state != SelectionState::Disabled);
                 let caret = slot()
                     .when_some(toggle, Div::test_id)
                     .child(chevron(expanded))
                     .enabled(enabled);
                 activate(caret, on_toggle, FocusPolicy::Tab)
-                    .role(access::Role::Button)
+                    .role(AccessRole::Button)
                     .access_label("Toggle")
             }
             None => slot(),
         };
         let icon = icon.map(|icon| Icon::new(icon, icon_color));
-        let label_id = test_id.part("label");
+        let label_id = style.test_id.part("label");
         let row = list_row()
-            .role(access::Role::TreeItem)
+            .role(AccessRole::TreeItem)
             .depth(depth)
-            .selection(move || selection.get())
+            .selection(selection)
             .on_click(on_click)
             .h(ROW_HEIGHT)
-            .when_some(test_id, ListRow::test_id)
             .child(caret)
             .child(leading)
             .child(icon)
@@ -176,7 +169,7 @@ impl View for TreeRow {
                     </text>
                 </div>
             })
-            .children(trailing);
+            .children(children);
         style.apply(row).build(cx);
     }
 }

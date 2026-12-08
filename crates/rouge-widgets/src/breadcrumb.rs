@@ -1,7 +1,7 @@
 use crate::icon::{Icon, IconName};
 use crate::tokens::{ICON_BUTTON_SIZE, ICON_SIZE_SMALL, Radius, Space};
 use crate::typography::UiStyles;
-use crate::util::{TestId, chrome, focus_ring};
+use crate::util::{TestId, focus_ring};
 use rouge_core::{
     Apply, BuildCx, Color, DelegateStyle, Div, Role, StyleDelta, Styled, View, component, div,
     text, view,
@@ -11,7 +11,6 @@ use rouge_reactive::Callback;
 pub struct Breadcrumb {
     links: Vec<(String, Callback)>,
     current: Option<String>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -20,7 +19,6 @@ pub fn breadcrumb() -> Breadcrumb {
     Breadcrumb {
         links: Vec::new(),
         current: None,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -37,11 +35,15 @@ impl Breadcrumb {
     }
 }
 
-chrome!(Breadcrumb);
+impl DelegateStyle for Breadcrumb {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for Breadcrumb {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let test_id = self.test_id;
+        let test_id = self.style.test_id.clone();
         let crumb = || {
             view! {
                 <div flex items_center min_h=ICON_BUTTON_SIZE px=Space::X1 rounded=Radius::Inner border=1.0
@@ -75,7 +77,7 @@ impl View for Breadcrumb {
                 .child(view! { <text body weight=500.0 no_wrap>{current}</text> });
             parts.push(here.into_any());
         }
-        let root = view! { <div flex items_center gap=Space::X1 test_id?=test_id>{..parts}</div> };
+        let root = view! { <div flex items_center gap=Space::X1>{..parts}</div> };
         self.style.apply(root).build(cx);
     }
 }

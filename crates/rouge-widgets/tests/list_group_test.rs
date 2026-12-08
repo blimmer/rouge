@@ -4,7 +4,7 @@ use rouge_core::{InputKind, Styled, div, text};
 use rouge_reactive::signal;
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::UNIT;
-use rouge_widgets::{IconName, icon_tile, list_group, list_row, muted_text, toggle};
+use rouge_widgets::{IconName, Slotted, icon_tile, list_group, list_row, muted_text, toggle};
 
 #[rouge_core::test]
 fn a_group_is_a_titled_card_of_touch_rows_that_stays_on_the_grid() -> TestResult {

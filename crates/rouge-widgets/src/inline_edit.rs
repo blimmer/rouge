@@ -1,20 +1,18 @@
 use crate::{
     tokens::{Radius, Space},
     typography::UiStyles,
-    util::chrome,
 };
 use rouge_core::Role;
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
-    Apply, BuildCx, DelegateStyle, Div, Key, Prop, StyleDelta, Styled, Theme, View, component, div,
-    editable, switch, text,
+    BuildCx, DelegateStyle, Key, Prop, StyleDelta, Styled, Theme, View, component, div, editable,
+    switch, text,
 };
 use rouge_reactive::{Callback, memo, signal};
 
 pub struct InlineEdit {
     value: Prop<String>,
     begun: bool,
-    test_id: Option<String>,
     on_commit: Callback<(String,)>,
     on_cancel: Callback,
     style: StyleDelta,
@@ -26,7 +24,6 @@ pub fn inline_edit(#[prop(reactive)] value: Prop<String>) -> InlineEdit {
     InlineEdit {
         value,
         begun: false,
-        test_id: None,
         on_commit: Callback::default(),
         on_cancel: Callback::default(),
         style: StyleDelta::default(),
@@ -63,14 +60,17 @@ impl InlineEdit {
     }
 }
 
-chrome!(InlineEdit);
+impl DelegateStyle for InlineEdit {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for InlineEdit {
     fn build(self, cx: &mut BuildCx<'_>) {
         let InlineEdit {
             value,
             begun,
-            test_id,
             on_commit,
             on_cancel,
             style,
@@ -112,7 +112,7 @@ impl View for InlineEdit {
             .w_full()
             .min_w(0.0)
             .body()
-            .role(access::Role::Button)
+            .role(AccessRole::Button)
             .access_description("Double-click to edit")
             .on_double_click(move |_| editing.set(true))
             .on_key_down(move |event| {
@@ -122,8 +122,7 @@ impl View for InlineEdit {
                 }
             })
             .when(move || editing.get(), |_| editing_style)
-            .child(content)
-            .when_some(test_id, Div::test_id);
+            .child(content);
         style.apply(root).build(cx);
     }
 }
