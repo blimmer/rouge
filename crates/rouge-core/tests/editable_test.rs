@@ -12,7 +12,7 @@ use rouge_core::testing::{
 use rouge_core::{
     Apply, ClipboardMedia, Color, EditAction, Editable, ImeEvent, Key, MemoryClipboard, Modifiers,
     Point, PointerButton, Rect, SpanStyle, Styled, div, editable, editable_document, scroll,
-    virtual_list,
+    set_apple, virtual_list,
 };
 use rouge_reactive::{Scope, Signal, signal};
 use rouge_render::headless::Image;
@@ -75,6 +75,37 @@ fn clipboard_shortcuts_copy_cut_and_paste() {
         "line one line twoline one line two",
         "newlines are flattened in one line"
     );
+}
+
+#[rouge_core::test]
+fn word_line_and_command_keys_follow_the_apple_flag() {
+    for (apple, keys, edited) in [
+        (true, "alt-left", "one two |three"),
+        (true, "home alt-right", "one| two three"),
+        (true, "alt-backspace", "one two |"),
+        (true, "meta-left", "|one two three"),
+        (true, "home meta-right", "one two three|"),
+        (true, "meta-up", "|one two three"),
+        (true, "meta-a", "|"),
+        (true, "ctrl-a", "one two three|"),
+        (true, "x meta-z", "one two three|"),
+        (true, "x meta-z meta-shift-z", "one two threex|"),
+        (false, "ctrl-left", "one two |three"),
+        (false, "home ctrl-right", "one| two three"),
+        (false, "ctrl-backspace", "one two |"),
+        (false, "alt-left", "one two thre|e"),
+        (false, "meta-left", "one two thre|e"),
+        (false, "ctrl-a", "|"),
+        (false, "meta-a", "one two three|"),
+        (false, "x ctrl-z ctrl-shift-z", "one two threex|"),
+    ] {
+        set_apple(apple);
+        let (value, mut ui) = focused("one two three");
+        ui.press("end");
+        ui.press(keys);
+        ui.type_text("|");
+        assert_eq!(value.get(), edited, "`{keys}` with apple = {apple}");
+    }
 }
 
 #[rouge_core::test]

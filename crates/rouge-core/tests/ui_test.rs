@@ -503,8 +503,8 @@ fn modifiers_track_the_held_keys() {
         div()
     });
     assert_eq!(seen.get_untracked(), Modifiers::NONE);
-    ui.set_modifiers(Modifiers::COMMAND);
-    assert_eq!(seen.get_untracked(), Modifiers::COMMAND);
+    ui.set_modifiers(Modifiers::command_key());
+    assert_eq!(seen.get_untracked(), Modifiers::command_key());
     ui.set_modifiers(Modifiers::NONE);
     assert_eq!(seen.get_untracked(), Modifiers::NONE);
 }

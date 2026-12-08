@@ -11,7 +11,7 @@ fn chords_parse_modifiers_named_keys_and_characters() -> Result<(), ChordError> 
         save,
         Chord::new(
             Key::Character("s".into()),
-            Modifiers::COMMAND.with(Modifiers::SHIFT)
+            Modifiers::command_key().with(Modifiers::SHIFT)
         )
     );
     assert_eq!("ctrl-alt-delete".parse::<Chord>()?.key, Key::Delete);

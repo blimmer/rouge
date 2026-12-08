@@ -184,7 +184,7 @@ fn context_menu_focus_policy_preserves_editor_for_nested_actions_and_callbacks()
             "Commands",
             vec![
                 MenuItem::action("Select All", EditAction::SelectAll)
-                    .shortcut(Chord::new(Key::character("a"), Modifiers::COMMAND)),
+                    .shortcut(Chord::new(Key::character("a"), Modifiers::command_key())),
                 MenuItem::callback("Callback", move || called.set(true)),
             ],
         ))];

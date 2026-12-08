@@ -132,6 +132,8 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        crate::platform::web::detect_apple();
         App {
             windows: Vec::new(),
             menus: Vec::new(),

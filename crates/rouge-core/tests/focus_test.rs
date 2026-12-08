@@ -159,7 +159,7 @@ fn key_bindings_dispatch_typed_actions_along_the_focus_path() -> Result<(), Chor
                     .on_key_down(KeyEvent::stop_propagation),
             )
     });
-    let save = || KeyEvent::new(Key::character("s")).with_modifiers(Modifiers::COMMAND);
+    let save = || KeyEvent::new(Key::character("s")).with_modifiers(Modifiers::command_key());
     assert!(ui.key_down(save()));
     assert!(!ui.key_down(KeyEvent::typed("s")), "modifiers must match");
     ui.click(Point::new(10.0, 10.0));

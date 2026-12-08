@@ -3,9 +3,18 @@ use std::cell::Cell;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 
-pub const APPLE: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+static APPLE: AtomicBool = AtomicBool::new(cfg!(any(target_os = "macos", target_os = "ios")));
+
+pub fn is_apple() -> bool {
+    APPLE.load(Ordering::Relaxed)
+}
+
+pub fn set_apple(apple: bool) {
+    APPLE.store(apple, Ordering::Relaxed);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointerButton {
@@ -30,11 +39,6 @@ impl Modifiers {
     pub const CTRL: Modifiers = Modifiers::new(false, true, false, false);
     pub const ALT: Modifiers = Modifiers::new(false, false, true, false);
     pub const META: Modifiers = Modifiers::new(false, false, false, true);
-    pub const COMMAND: Modifiers = if APPLE {
-        Modifiers::META
-    } else {
-        Modifiers::CTRL
-    };
 
     #[expect(clippy::fn_params_excessive_bools)]
     const fn new(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
@@ -55,12 +59,20 @@ impl Modifiers {
         )
     }
 
+    pub fn command_key() -> Modifiers {
+        if is_apple() {
+            Modifiers::META
+        } else {
+            Modifiers::CTRL
+        }
+    }
+
     pub fn command(&self) -> bool {
-        if APPLE { self.meta } else { self.ctrl }
+        if is_apple() { self.meta } else { self.ctrl }
     }
 
     pub fn word(&self) -> bool {
-        if APPLE { self.alt } else { self.ctrl }
+        if is_apple() { self.alt } else { self.ctrl }
     }
 }
 
@@ -160,7 +172,7 @@ impl Chord {
     }
 
     pub fn display(&self) -> String {
-        let mac = APPLE;
+        let mac = is_apple();
         let mut parts = Vec::new();
         for (enabled, label) in [
             (self.modifiers.ctrl, if mac { "⌃" } else { "Ctrl" }),
@@ -262,7 +274,7 @@ impl FromStr for Chord {
         for part in chord.split('-').map(str::trim) {
             let lower = part.to_lowercase();
             let named = match lower.as_str() {
-                "cmd" | "command" | "secondary" => Err(Modifiers::COMMAND),
+                "cmd" | "command" | "secondary" => Err(Modifiers::command_key()),
                 "shift" => Err(Modifiers::SHIFT),
                 "ctrl" | "control" => Err(Modifiers::CTRL),
                 "alt" | "option" => Err(Modifiers::ALT),

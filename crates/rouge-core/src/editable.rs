@@ -1,6 +1,6 @@
 use crate::clipboard::ClipboardMedia;
 use crate::control::each;
-use crate::event::{APPLE, Cursor, FocusEvent, ImeEvent, Key, KeyEvent, PointerButton};
+use crate::event::{Cursor, FocusEvent, ImeEvent, Key, KeyEvent, PointerButton, is_apple};
 use crate::focus::FocusHandle;
 use crate::prop::IntoProp;
 use crate::theme::Fill;
@@ -332,7 +332,7 @@ impl<T> DelegateStyle for EditView<T> {
 fn key_op(event: &KeyEvent, multiline: bool) -> Option<EditOp> {
     let modifiers = event.modifiers;
     let (extend, word) = (modifiers.shift, modifiers.word());
-    let line = APPLE && modifiers.meta;
+    let line = is_apple() && modifiers.meta;
     let horizontal = |by_word: Movement, by_line: Movement, by_char: Movement| {
         let movement = if word {
             by_word

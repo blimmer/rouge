@@ -9,7 +9,7 @@ use crate::profile::{ProfileSettings, subscribe};
 use js_sys::{Array, Error as JsError, Function, Reflect};
 use rouge_core::{
     Appearance, EditAction, Events, Font, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Pacing,
-    Point, PointerButton, TouchPhase, Ui, WindowCommand, WindowId, mailbox,
+    Point, PointerButton, TouchPhase, Ui, WindowCommand, WindowId, mailbox, set_apple,
 };
 use rouge_reactive::Runtime;
 use rouge_render::{Edges, Gpu, Warmup};
@@ -297,7 +297,6 @@ struct Host {
     canvas: HtmlCanvasElement,
     input: HtmlTextAreaElement,
     probe: Element,
-    mac: bool,
     state: RefCell<State>,
     id: u64,
     waking: Cell<bool>,
@@ -414,7 +413,6 @@ impl Host {
         let observer = ResizeObserver::new(measured.as_ref().unchecked_ref())?;
         let listeners = listeners(&slot, &window, &document, &canvas, &input)?;
         let host = Rc::new(Host {
-            mac: is_mac(&window),
             id,
             waking: Cell::new(false),
             window,
@@ -896,19 +894,15 @@ impl Host {
             return;
         }
         let ui = state.driver.ui();
-        let primary = if self.mac {
-            event.meta_key()
-        } else {
-            event.ctrl_key()
-        };
-        if primary
+        let modifiers = modifiers(event);
+        if modifiers.command()
             && ui.accepts_text()
             && matches!(event.key().to_ascii_lowercase().as_str(), "x" | "c" | "v")
         {
             return;
         }
         let mut key = KeyEvent::new(dom_key(&event.key(), &event.code(), event.shift_key()))
-            .with_modifiers(modifiers(event));
+            .with_modifiers(modifiers);
         key.repeat = event.repeat();
         let handled = if name == "keydown" {
             ui.key_down(key)
@@ -1169,6 +1163,12 @@ fn input_kind(window: &Window) -> InputKind {
         InputKind::Touch
     } else {
         InputKind::Pointer
+    }
+}
+
+pub(crate) fn detect_apple() {
+    if let Some(window) = web_sys::window() {
+        set_apple(is_mac(&window));
     }
 }
 
