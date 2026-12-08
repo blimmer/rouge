@@ -17,12 +17,12 @@ pub(crate) enum Touch {
 }
 
 #[component]
-pub(crate) fn ring_field(todos: Todos, touch: Stored<Touch>, card: Signal<Rect>) -> impl View {
+pub(crate) fn ring_field(todos: Todos, touch: Stored<Touch>, card: Anchor) -> impl View {
     let keys = todos.items.keys();
     let order =
         memo(move || keys.with(|ids| ids.iter().take(RING_LIMIT).copied().collect::<Vec<_>>()));
     let reading = move || {
-        let card = card.get();
+        let card = card.bounds();
         Reading {
             floor: card.origin.y + card.size.height,
         }
@@ -76,7 +76,7 @@ fn ring(todos: Todos, order: Memo<Vec<u64>>, id: u64) -> impl View {
 }
 
 #[component]
-fn waves(todos: Todos, touch: Stored<Touch>, card: Signal<Rect>) -> impl View {
+fn waves(todos: Todos, touch: Stored<Touch>, card: Anchor) -> impl View {
     let theme = Theme::current();
     let wave = transient(Hold::seconds(WAVE_SECONDS));
     if MotionScale::current() == MotionScale::Full {
@@ -86,7 +86,7 @@ fn waves(todos: Todos, touch: Stored<Touch>, card: Signal<Rect>) -> impl View {
                 let origin = match touch.get() {
                     Touch::Press(origin) if before.is_some() => origin,
                     Touch::Card if before.is_some() => {
-                        let card = card.get_untracked();
+                        let card = card.bounds();
                         Point::new(
                             card.origin.x + Space::X8.px(),
                             card.origin.y + Space::X8.px(),

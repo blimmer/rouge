@@ -21,7 +21,7 @@ pub(crate) fn todo_app() -> impl View {
     let todos = Todos::new();
     let has_todos = move || !todos.items.is_empty();
     let touch = stored(Touch::Unused);
-    let card = signal(Rect::ZERO);
+    let card = anchor();
     view! {
         <div size_full relative on_pointer_down={move |event: &PointerEvent| touch.set(Touch::Press(event.position))}>
             <ring_field todos touch card/>
@@ -29,7 +29,7 @@ pub(crate) fn todo_app() -> impl View {
                 <scroll>
                     <div flex col items_center w_full px=Space::X4 pt=Space::X12 pb=Space::X12>
                         <text w_full max_w=CARD_WIDTH display text_size=TITLE_SIZE line_height=TITLE_LINE_HEIGHT primary>"todos"</text>
-                        <div flex col w_full max_w=CARD_WIDTH mt=Space::X6 material=Material::Clear track_bounds=card test_id="card">
+                        <div flex col w_full max_w=CARD_WIDTH mt=Space::X6 material=Material::Clear anchor=card test_id="card">
                             <new_todo todos touch/>
                             <show when=has_todos>
                                 <todo_list todos/>

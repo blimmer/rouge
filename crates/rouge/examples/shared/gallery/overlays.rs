@@ -1,5 +1,5 @@
 use super::{Cell, band, cell, row, section};
-use rouge::core::{Div, Styled, div, show, text, view};
+use rouge::core::{Div, Styled, div, text, view};
 use rouge::reactive::{Signal, signal};
 use rouge::widgets::{
     ButtonVariant, Hint, IconName, MenuItem, NoticeTone, UiStyles, button, context_menu,
@@ -81,15 +81,13 @@ fn modals() -> Cell {
     let open = signal(false);
     let close = move || open.set(false);
     let dialog = view! {
-        <show when={move || open.get()}>
-            <modal title="Remove 3 albums from your library?".to_owned() test_id="dialog"
-                 hint="Downloads are deleted from this device." on_dismiss=close>
-                <div flex justify_end gap=8.0 pt=8.0>
-                    <button label="Keep albums" variant=ButtonVariant::Secondary on_click=close/>
-                    <button label="Remove albums" variant=ButtonVariant::Destructive on_click=close/>
-                </div>
-            </modal>
-        </show>
+        <modal open=open title="Remove 3 albums from your library?".to_owned()
+             test_id="dialog" hint="Downloads are deleted from this device.">
+            <div flex justify_end gap=8.0 pt=8.0>
+                <button label="Keep albums" variant=ButtonVariant::Secondary on_click=close/>
+                <button label="Remove albums" variant=ButtonVariant::Destructive on_click=close/>
+            </div>
+        </modal>
     };
     let content = view! {
         <div flex>

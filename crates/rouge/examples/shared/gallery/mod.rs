@@ -16,8 +16,8 @@ use rouge::core::{
 use rouge::reactive::{Signal, effect, signal};
 use rouge::widgets::tokens::{GRID_COLUMNS, GRID_MARGIN, Radius, Space};
 use rouge::widgets::{
-    CODE_FONT, InterfaceSize, Segment, Toasts, UiStyles, column_grid, grid_cell, grid_overlay,
-    scroll_view, segment, segmented_control, toggle,
+    CODE_FONT, InterfaceSize, Segment, Slotted, Toasts, UiStyles, column_grid, grid_cell,
+    grid_overlay, scroll_view, segment, segmented_control, toggle,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use snapshot::snapshot;

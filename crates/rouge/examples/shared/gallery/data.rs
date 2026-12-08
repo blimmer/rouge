@@ -4,7 +4,7 @@ use rouge::core::{Div, Role, Styled, View, div, text, view};
 use rouge::reactive::{Signal, effect, keyed_list, signal};
 use rouge::widgets::{
     AvatarSize, ButtonVariant, ControlSize, Icon, IconName, InterfaceSize, MenuItem, NoticeTone,
-    PickerItem, SelectionState, Sort, UiStyles, action_bar, avatar, avatar_group, badge,
+    PickerItem, SelectionState, Slotted, Sort, UiStyles, action_bar, avatar, avatar_group, badge,
     breadcrumb, button, column as table_column, context_menu, data_table, disclosure, empty_state,
     inline_edit, muted_text, notification, picker_list, progress, section_header, skeleton,
     sortable, sortable_by, spinner, tabs, tree_row,
@@ -312,7 +312,7 @@ fn table(status: Signal<String>) -> Cell {
     cell(
         "data_table",
         2.0,
-        "Columns are closures over the row type. Rows come from a keyed list or a count, on virtual_list; sort, selection and widths are signals.",
+        "Columns are closures over the row type. Rows come from any virtual list source with items: a keyed list, a signal of a Vec or virtual_items. Sort, selection and widths are signals.",
         content,
     )
 }

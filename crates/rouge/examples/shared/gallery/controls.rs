@@ -3,7 +3,7 @@ use rouge::core::{AnyView, Div, Styled, View, div, text, view};
 use rouge::reactive::{Signal, keyed_list, signal, sleep, spawn};
 use rouge::widgets::tokens::{Hold, ROW_HEIGHT, Space};
 use rouge::widgets::{
-    ButtonVariant, CheckState, ControlSize, IconName, NoticeTone, UiStyles, badge, button,
+    ButtonVariant, CheckState, ControlSize, IconName, NoticeTone, Slotted, UiStyles, badge, button,
     checkbox, code_input, field, icon_button, number_field, radio, segmented_control, select,
     slider, tag_input, text_input, toggle,
 };

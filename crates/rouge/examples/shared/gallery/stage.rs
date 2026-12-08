@@ -5,8 +5,8 @@ use rouge::core::{
 use rouge::reactive::{Signal, memo, signal};
 use rouge::widgets::tokens::{GROUP_HEIGHT, Pace, Radii, Radius, Space};
 use rouge::widgets::{
-    ButtonVariant, Icon, IconName, Material, MaterialExt, UiStyles, button, column_grid, grid_cell,
-    icon_button, segmented_control, slider,
+    ButtonVariant, Icon, IconName, Material, MaterialExt, Slotted, UiStyles, button, column_grid,
+    grid_cell, icon_button, segmented_control, slider,
 };
 
 const TILE: f32 = 112.0;

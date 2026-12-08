@@ -13,8 +13,8 @@ use rouge::widgets::typography::{
     BODY, BODY_STRONG, CAPTION, CODE, DISPLAY, HEADING, LABEL, READING, SMALL, TITLE,
 };
 use rouge::widgets::{
-    ButtonVariant, CODE_FONT, Material, MaterialExt, UiStyles, button, column_grid, grid_cell,
-    segment, segmented_control, slider,
+    ButtonVariant, CODE_FONT, Material, MaterialExt, Slotted, UiStyles, button, column_grid,
+    grid_cell, segment, segmented_control, slider,
 };
 
 const SPECIMEN: f32 = 96.0;

@@ -4,7 +4,8 @@ use rouge::persist::{Persist, persisted};
 use rouge::reactive::{Callback, Memo, Scope, Signal, Stored, memo, signal, stored};
 use rouge::widgets::tokens::Space;
 use rouge::widgets::{
-    SegmentedControl, UiStyles, segment, segmented_control, select, slider, text_input, toggle,
+    SegmentedControl, Slotted, UiStyles, segment, segmented_control, select, slider, text_input,
+    toggle,
 };
 use std::any::Any;
 use std::collections::HashMap;

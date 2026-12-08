@@ -112,6 +112,5 @@ For each story, the check reports these problems, all in one error:
 
 ## Limits
 
-- An overlay attaches to the window, not to the frame. In a Phone frame, a sheet covers the workbench window. Use `--story` with `Stories::frame(Frame::Phone)` to see the overlay at the size of a phone.
 - The stage does not show the element outline or the work counters. Use `ROUGE_SCRIPT` with the `outline` and `work` steps.
 - There is no hot reload. After a change, run the program again; it opens the same story with the same control values.

@@ -2,7 +2,7 @@ use rouge::core::{Role, Styled, View, div, dynamic, input, is_compact, text, vie
 use rouge::reactive::signal;
 use rouge::widgets::tokens::Space;
 use rouge::widgets::{
-    ButtonVariant, ControlSize, IconName, NoticeTone, UiStyles, badge, button, checkbox,
+    ButtonVariant, ControlSize, IconName, NoticeTone, Slotted, UiStyles, badge, button, checkbox,
     icon_button, list_row, nav_bar, notification, pane, popover, progress, slider, spinner,
     split_view, tabs, text_input, toggle,
 };
