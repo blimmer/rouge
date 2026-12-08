@@ -1,7 +1,7 @@
 use super::actor::{CompositorActor, Message};
-use super::link::Mailbox;
+use super::mailbox::Mailbox;
 use rouge_render::{Gpu, Surfaces, Target};
-use std::io;
+use std::io::Error as IoError;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{RecvTimeoutError, Sender};
 use std::thread::{Builder, JoinHandle};
@@ -11,7 +11,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum ThreadError {
     #[error("failed to start the compositor thread: {0}")]
-    Spawn(#[from] io::Error),
+    Spawn(#[from] IoError),
     #[error("the compositor thread panicked")]
     Panicked,
 }

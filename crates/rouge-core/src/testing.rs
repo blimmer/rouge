@@ -1,6 +1,8 @@
 use crate::access::{Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId};
 use crate::animation::{Ease, Tween};
-use crate::compositor::{CompositorActor, Message, Pacing, WindowConfig, WindowId};
+use crate::compositor::{
+    CompositorActor, CompositorEvent, Credit, Message, Pacing, WindowConfig, WindowId,
+};
 use crate::container::InputKind;
 use crate::event::{FileDropPhase, PointerButton, TouchPhase};
 use crate::explain::Explanation;
@@ -18,9 +20,11 @@ use accesskit_consumer::{NodeRef, Tree as AccessTree, TreeChangeHandler, common_
 use rouge_reactive::take_stale_reads;
 use rouge_render::headless::{Image, ImageDiff, headless_gpu};
 use rouge_render::{
-    Color, Command, Point, Rect, RenderMemory, RenderStats, Size, Surfaces, Target, Warmup,
+    Color, Command, Point, Rect, RenderMemory, RenderStats, Size, Surfaces, Target, TextureFormat,
+    Warmup,
 };
 use rouge_theme::UiPalette;
+use std::error::Error;
 use std::future::ready;
 use std::iter::from_fn;
 use std::mem::take;
@@ -51,6 +55,12 @@ pub const BLUE: [u8; 4] = [0, 0, 255, 255];
 pub const WHITE: [u8; 4] = [255, 255, 255, 255];
 pub const BLACK: [u8; 4] = [0, 0, 0, 255];
 pub const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Coast {
+    pub frames: usize,
+    pub quiet: usize,
+}
 
 const STEP: f64 = 0.05;
 const CLICK_PAUSE: f64 = 1.0;
@@ -186,6 +196,7 @@ impl TestUiBuilder {
             interval: self.interval,
             warmup: self.warmup,
             actor: None,
+            credit: Credit::default(),
             clock: 0.0,
             commands: Vec::new(),
             access: None,
@@ -202,6 +213,7 @@ pub struct TestUi {
     interval: f64,
     warmup: Warmup,
     actor: Option<CompositorActor>,
+    credit: Credit,
     clock: f64,
     commands: Vec<WindowCommand>,
     access: Option<AccessTree>,
@@ -263,7 +275,7 @@ impl TestUi {
     }
 
     fn sync(&mut self) -> Result<(), TestError> {
-        let mut commit = self.ui.commit();
+        let mut commit = self.credit.send(self.ui.commit());
         commit.clear = Some(self.clear);
         self.actor()?.handle(Message::Commit(WINDOW, commit));
         Ok(())
@@ -271,8 +283,8 @@ impl TestUi {
 
     fn present(&mut self, at: f64) -> Result<&mut CompositorActor, TestError> {
         self.actor()?.draw(WINDOW, at);
-        let (actor, ui) = (self.actor.as_mut().ok_or(TestError::Closed)?, &mut self.ui);
-        actor.events().for_each(|(_, event)| ui.handle(event));
+        let actor = self.actor.as_mut().ok_or(TestError::Closed)?;
+        receive(actor, &mut self.ui, &mut self.credit);
         Ok(actor)
     }
 
@@ -295,8 +307,8 @@ impl TestUi {
         {
             now = at.max(now);
             let drew = self.actor()?.frame(now);
-            let (actor, ui) = (self.actor.as_mut().ok_or(TestError::Closed)?, &mut self.ui);
-            actor.events().for_each(|(_, event)| ui.handle(event));
+            let actor = self.actor.as_mut().ok_or(TestError::Closed)?;
+            receive(actor, &mut self.ui, &mut self.credit);
             frames += usize::from(drew);
         }
         Ok(frames)
@@ -308,6 +320,19 @@ impl TestUi {
 
     pub fn trim_memory(&mut self) -> Result<(), TestError> {
         self.actor()?.handle(Message::Trim(WINDOW));
+        Ok(())
+    }
+
+    pub fn reconnect_gpu(&mut self) -> Result<(), TestError> {
+        let (width, height) = self.ui.pixel_size();
+        let gpu = headless_gpu()?;
+        let actor = self.actor()?;
+        let target = Target::offscreen_with_format(&gpu, width, height, TextureFormat::Bgra8Unorm);
+        actor.handle(Message::Reconnect(gpu));
+        actor.handle(Message::Attach(WINDOW, target));
+        actor.finish_warmup();
+        self.ui.repaint_all();
+        self.ui.update_at(self.clock);
         Ok(())
     }
 
@@ -493,6 +518,58 @@ impl TestUi {
 
     pub fn swipe(&mut self, from: Point, to: Point) {
         self.swipe_over(from, to, 0.0);
+    }
+
+    pub fn flick(&mut self, delta: Point, over: f64) {
+        let lead = Point::new(
+            if delta.x == 0.0 {
+                0.0
+            } else {
+                10.0_f32.copysign(delta.x)
+            },
+            if delta.y == 0.0 {
+                0.0
+            } else {
+                10.0_f32.copysign(delta.y)
+            },
+        );
+        self.ui.scroll_drag(lead);
+        self.advance(over);
+        self.ui.scroll_drag(delta);
+        self.ui.scroll_release();
+        self.advance(0.0);
+    }
+
+    pub fn coast(&mut self, max_frames: usize) -> Result<Coast, Box<dyn Error>> {
+        self.coast_with(max_frames, |_, _, _| Ok(()))
+    }
+
+    pub fn coast_with(
+        &mut self,
+        max_frames: usize,
+        mut step: impl FnMut(&mut Self, Wake, bool) -> TestResult,
+    ) -> Result<Coast, Box<dyn Error>> {
+        let (mut frames, mut quiet) = (0, 0);
+        while self.is_animating() && frames < max_frames {
+            let wake = self.next_frame();
+            if wake == Wake::Now {
+                return Err(format!("woke every frame: {:?}", self.busy()).into());
+            }
+            let before = self.ui.stats();
+            self.advance(1.0 / 60.0);
+            frames += 1;
+            let slept = wake == Wake::Idle || matches!(wake, Wake::At(at) if at > self.time());
+            if slept {
+                let work = Work {
+                    frame: self.ui.stats() - before,
+                    ..Work::default()
+                };
+                work.at_most(&[("layouts", 0), ("paints", 0), ("reactive.effects_run", 0)])?;
+                quiet += 1;
+            }
+            step(self, wake, slept)?;
+        }
+        Ok(Coast { frames, quiet })
     }
 
     pub fn swipe_over(&mut self, from: Point, to: Point, seconds: f64) {
@@ -973,5 +1050,14 @@ fn access_node(node: &NodeRef<'_>, scale: f32) -> AccessNode {
             .filter(|action| data.supports_action(*action))
             .collect(),
         id,
+    }
+}
+
+fn receive(actor: &mut CompositorActor, ui: &mut Ui, credit: &mut Credit) {
+    for (_, event) in actor.events() {
+        if let CompositorEvent::Presented(frame) = &event {
+            credit.acknowledge(frame);
+        }
+        ui.handle(event);
     }
 }

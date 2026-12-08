@@ -1,5 +1,6 @@
 use rouge_core::{
-    CompositorEvent, Frame, Layers, Message, Pacing, Rect, WindowConfig, WindowId, mailbox, spawn,
+    Color, CompositorEvent, Credit, Frame, Message, Pacing, Size, Styled, Ui, WindowConfig,
+    WindowId, div, mailbox, spawn,
 };
 use rouge_render::Target;
 use rouge_render::headless::headless_gpu;
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 const WINDOW: WindowId = WindowId(3);
 const WAIT: Duration = Duration::from_secs(5);
 
-#[test]
+#[rouge_core::test]
 fn commits_cross_to_the_compositor_thread_and_are_acknowledged() -> Result<(), Box<dyn Error>> {
     let gpu = headless_gpu()?;
     let (messages, mailbox, events) = mailbox();
@@ -26,11 +27,10 @@ fn commits_cross_to_the_compositor_thread_and_are_acknowledged() -> Result<(), B
     };
     let open = Message::Open(WINDOW, Target::offscreen(&gpu, 32, 32), config);
     messages.send(open).map_err(|_| "the thread is gone")?;
-    let mut layers = Layers::new();
-    let root = layers.create_layer();
-    layers.set_root(root);
-    layers.set_frame(root, Rect::new(0.0, 0.0, 32.0, 32.0));
-    let commit = Message::Commit(WINDOW, layers.commit());
+    let mut ui = Ui::new(Size::new(32.0, 32.0), || div().size_full().bg(Color::WHITE));
+    ui.update();
+    let mut credit = Credit::default();
+    let commit = Message::Commit(WINDOW, credit.send(ui.commit()));
     messages.send(commit).map_err(|_| "the thread is gone")?;
 
     wakes.recv_timeout(WAIT)?;
@@ -40,6 +40,7 @@ fn commits_cross_to_the_compositor_thread_and_are_acknowledged() -> Result<(), B
         matches!(
             event,
             CompositorEvent::Presented(Frame {
+                seq: 1,
                 size: (32, 32),
                 composite: Some(_),
             })
