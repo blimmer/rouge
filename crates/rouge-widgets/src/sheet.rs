@@ -3,13 +3,14 @@ use crate::popover::dismiss_layer;
 use crate::snap::dragged;
 use crate::tokens::{Pace, Radius};
 use crate::util::{TestId, focus_ring};
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::view;
 use rouge_core::{
-    AnyView, BuildCx, Color, Container, Cursor, DragAxis, Key, MotionProp, PointerEvent, Role,
-    Size, Styled, View, component, div, motion, on_back, overlay, show,
+    AnyView, BuildCx, Color, Container, Cursor, DelegateStyle, DragAxis, Key, MotionProp,
+    PointerEvent, Role, StyleDelta, Styled, View, anchor, component, div, motion, on_back, overlay,
+    show,
 };
-use rouge_reactive::{Callback, Signal, effect, signal, spawn};
+use rouge_reactive::{Signal, effect, signal, spawn, untrack};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -38,10 +39,11 @@ impl Sheet {
         self.presenter.detents = detents.into_iter().collect();
         self
     }
+}
 
-    pub fn test_id(mut self, id: impl Into<String>) -> Self {
-        self.presenter.test_id = Some(id.into());
-        self
+impl DelegateStyle for Sheet {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.presenter.style
     }
 }
 
@@ -55,8 +57,7 @@ impl View for Sheet {
 pub(crate) struct Presenter {
     pub(crate) open: Signal<bool>,
     pub(crate) detents: Vec<Detent>,
-    pub(crate) test_id: Option<String>,
-    pub(crate) on_closed: Callback,
+    pub(crate) style: StyleDelta,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,8 +73,7 @@ impl Presenter {
         Presenter {
             open,
             detents: Vec::new(),
-            test_id: None,
-            on_closed: Callback::default(),
+            style: StyleDelta::default(),
         }
     }
 
@@ -81,8 +81,7 @@ impl Presenter {
         let Presenter {
             open,
             mut detents,
-            test_id,
-            on_closed,
+            style,
         } = self;
         if detents.is_empty() {
             detents.push(Detent::default());
@@ -98,15 +97,15 @@ impl Presenter {
         let fitted = detents.iter().all(|detent| *detent == Detent::Content);
         let host = Container::overlay_host();
         let (window, safe) = (host.size(), host.safe_area());
-        let (panel, body) = (signal(Size::ZERO), signal(Size::ZERO));
+        let (panel, body) = (anchor(), anchor());
         let y = motion(0.0);
         let (shown, phase) = (signal(false), signal(Phase::Closed));
         let room = move || (window.get().height - safe.get().top - TOP_GAP).max(0.0);
         let height = {
             let detents = detents.clone();
             move |index: usize| match detents.get(index).copied().unwrap_or_default() {
-                Detent::Content if fitted => (panel.get().height - OVERHANG).max(0.0),
-                Detent::Content => (body.get().height + HANDLE).min(room()),
+                Detent::Content if fitted => (panel.size().height - OVERHANG).max(0.0),
+                Detent::Content => (body.size().height + HANDLE).min(room()),
                 Detent::Medium => (window.get().height * MEDIUM).min(room()),
                 Detent::Large => room(),
             }
@@ -146,12 +145,11 @@ impl Presenter {
                     y.animate_to(rest(index), Pace::Gesture);
                 } else if matches!(now, Phase::Open(_) | Phase::Measuring) {
                     phase.set(Phase::Leaving);
-                    let left = y.animate_to(full.max(y.get()), Pace::Exit);
+                    let left = y.animate_to(full.max(untrack(|| y.get())), Pace::Exit);
                     spawn(async move {
                         if left.await && phase.get_untracked() == Phase::Leaving {
                             phase.set(Phase::Closed);
                             shown.set(false);
-                            on_closed.call();
                         }
                     });
                 }
@@ -212,11 +210,11 @@ impl Presenter {
                             }
                         };
                         let scrim = view! {
-                            <div absolute inset=0.0 pass_through bg=Role::Scrim opacity=dim test_id?=test_id.part("scrim")/>
+                            <div absolute inset=0.0 pass_through bg=Role::Scrim opacity=dim test_id?=style.test_id.part("scrim")/>
                         };
                         let grabber = focus_ring(
                             view! {
-                                <div role=access::Role::Splitter access_label="Sheet height"
+                                <div role=AccessRole::Splitter access_label="Sheet height"
                                      flex flex_none items_center justify_center h=HANDLE border=1.0
                                      border_color=Color::TRANSPARENT rounded=Radius::Floating cursor=Cursor::Grab focusable
                                      on_key_down={move |event| {
@@ -227,12 +225,12 @@ impl Presenter {
                                          }
                                          event.stop_propagation();
                                      }}
-                                     test_id?=test_id.part("grabber")>
+                                     test_id?=style.test_id.part("grabber")>
                                     <div w=GRABBER_WIDTH h=GRABBER_HEIGHT rounded=Radius::Full bg=Role::Border/>
                                 </div>
                             },
                         );
-                        let inner = view! { <div flex col track_size=body>{content()}</div> };
+                        let inner = view! { <div flex col anchor=body>{content()}</div> };
                         let inner = if fitted {
                             inner
                         } else {
@@ -245,13 +243,14 @@ impl Presenter {
                         let surface = view! {
                             <div absolute left=0.0 right=0.0 bottom={-OVERHANG} flex col
                                  pb={move || OVERHANG + safe.get().bottom} max_h={move || room() + OVERHANG} overflow_hidden
-                                 material=Material::Glass focus_scope autofocus track_size=panel translate_y=y
-                                 on_pointer_down=PointerEvent::stop_propagation test_id?=test_id.clone()>
+                                 material=Material::Glass focus_scope autofocus anchor=panel translate_y=y
+                                 on_pointer_down=PointerEvent::stop_propagation>
                                 {grabber}
                                 {inner}
                             </div>
                         };
                         let surface = if fitted { surface } else { surface.h(sized) };
+                        let surface = style.clone().apply(surface);
                         let surface =
                             dragged(surface, DragAxis::Vertical, y, || (0.0, f32::INFINITY), settle);
                         dismiss_layer(view! { <div/> }, move || open.set(false))

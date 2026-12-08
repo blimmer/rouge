@@ -1,6 +1,7 @@
 use rouge_core::testing::{TestError, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{
-    Corners, FocusHandle, InputKind, Rect, Styled, View, div, focus_handle, occlusions, text, view,
+    Corners, FocusHandle, InputKind, Rect, Styled, View, anchor, div, focus_handle, occlusions,
+    text, view,
 };
 use rouge_reactive::{memo, signal};
 use rouge_webview::testing::FakeEngine;
@@ -439,10 +440,10 @@ fn a_footer_sits_below_the_page_in_the_card_and_full_screen() -> TestResult {
 fn full_screen_covers_the_window_but_what_it_leaves_in_reach() -> TestResult {
     let engine = FakeEngine::new();
     let (composed, sidebar) = (signal(0), signal(0));
-    let dock = signal(Rect::ZERO);
     let composer_focused = signal(false);
     let sidebar_focused = signal(false);
     let mut ui = stage(&engine, move || {
+        let dock = anchor();
         MotionScale::None.provide();
         view! {
             <div size_full relative>
@@ -452,7 +453,7 @@ fn full_screen_covers_the_window_but_what_it_leaves_in_reach() -> TestResult {
                     <web_card page={pricing()} name="pricing.html" w=480.0 test_id="card"
                               bottom_dock=dock/>
                 </div>
-                <div absolute left=200.0 bottom=0.0 w=600.0 h=100.0 test_id="composer" track_bounds=dock focusable on_focus={move |_| composer_focused.set(true)} on_blur={move |_| composer_focused.set(false)}
+                <div absolute left=200.0 bottom=0.0 w=600.0 h=100.0 test_id="composer" anchor=dock focusable on_focus={move |_| composer_focused.set(true)} on_blur={move |_| composer_focused.set(false)}
                      on_click={move |_| composed.update(|count| *count += 1)}/>
             </div>
         }

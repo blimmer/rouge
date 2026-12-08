@@ -9,7 +9,7 @@ use crate::typography::UiStyles;
 use crate::util::{by_touch, is_touch, tone_icon};
 use rouge_core::access::{self, Live};
 use rouge_core::{
-    BuildCx, Container, Div, DragPhase, Size, Styled, Theme, Timing, View, div, dynamic, each,
+    BuildCx, Container, Div, DragPhase, Styled, Theme, Timing, View, anchor, div, dynamic, each,
     motion, overlay, pct, safe_area, text, view,
 };
 use rouge_reactive::{
@@ -246,8 +246,8 @@ fn card(toasts: Toasts, entry: &Entry, limit: usize, fanned: Signal<bool>) -> Di
     let touch = is_touch();
     let (id, toast, theme) = (entry.id, entry.toast.clone(), Theme::current());
     let banner = toast.banner;
-    let size = signal(Size::ZERO);
-    effect(move || toasts.measure(id, Some(size.get().height)));
+    let size = anchor();
+    effect(move || toasts.measure(id, Some(size.size().height)));
     let timer = Rc::new(Cell::new(None::<Task>));
     let stop = {
         let timer = timer.clone();
@@ -359,7 +359,7 @@ fn card(toasts: Toasts, entry: &Entry, limit: usize, fanned: Signal<bool>) -> Di
         panel
     };
     let card = view! {
-        <div test_id={format!("toast-{id}")} absolute left=0.0 right=0.0 flex col track_size=size
+        <div test_id={format!("toast-{id}")} absolute left=0.0 right=0.0 flex col anchor=size
              translate_y=lift scale=shrink opacity=visible transition=Pace::Move>
             {panel}
         </div>

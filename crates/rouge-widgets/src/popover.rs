@@ -3,16 +3,15 @@ use crate::material::{Material, MaterialExt};
 use crate::sheet::Presenter;
 use crate::tokens::{POP_SCALE, Pace, Radius, Space};
 use crate::typography::UiStyles;
-use crate::util::{Name, labelled};
 use rouge_core::Role;
 use rouge_core::component;
 use rouge_core::view;
 use rouge_core::{
-    AnyView, Apply, BuildCx, Chord, Container, DelegateStyle, Div, IntoChord, IntoProp, Key, Point,
-    PointerEvent, Pose, Prop, Rect, Size, Styled, View, div, dynamic, occlusions, overlay, scroll,
-    show, text,
+    Anchor, AnyView, BuildCx, Chord, Container, DelegateStyle, Div, IntoChord, IntoProp, Key,
+    Placed, Placement, Point, PointerEvent, Pose, Prop, Rect, Size, Styled, View, anchor, div,
+    dynamic, occlusions, overlay, scroll, show, text,
 };
-use rouge_reactive::{Signal, Task, memo, on_cleanup, signal, sleep, spawn};
+use rouge_reactive::{Signal, Task, memo, on_cleanup, signal, sleep, spawn, untrack};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -22,181 +21,122 @@ const GAP: f32 = 4.0;
 pub(crate) const POPPED: Pose = Pose::new().opacity(0.0).scale(POP_SCALE);
 pub(crate) const FADED: Pose = Pose::new().opacity(0.0);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Placement {
-    #[default]
-    Below,
-    Above,
-    Right,
-    Left,
+#[derive(Clone)]
+enum Target {
+    Anchor(Anchor),
+    Rect(Rc<dyn Fn() -> Rect>),
 }
 
-impl Placement {
-    pub(crate) fn place(self, panel: Div, anchor: Signal<Rect>) -> Div {
-        self.place_near(panel, move || anchor.get(), GAP)
-    }
+#[derive(Clone)]
+pub(crate) struct AnchoredOverlay {
+    side: Placement,
+    gap: f32,
+    target: Target,
+}
 
-    pub(crate) fn place_at(self, panel: Div, point: Signal<Point>) -> Div {
-        self.place_near(
-            panel,
-            move || Rect {
-                origin: point.get(),
-                size: Size::ZERO,
-            },
-            0.0,
-        )
-    }
-
-    fn fallbacks(self) -> [Placement; 4] {
-        match self {
-            Placement::Below => [Self::Below, Self::Above, Self::Right, Self::Left],
-            Placement::Above => [Self::Above, Self::Below, Self::Right, Self::Left],
-            Placement::Right => [Self::Right, Self::Left, Self::Below, Self::Above],
-            Placement::Left => [Self::Left, Self::Right, Self::Below, Self::Above],
+impl AnchoredOverlay {
+    pub(crate) fn beside(anchor: Anchor) -> Self {
+        AnchoredOverlay {
+            side: Placement::default(),
+            gap: GAP,
+            target: Target::Anchor(anchor),
         }
     }
 
-    fn place_near(self, panel: Div, anchor: impl Fn() -> Rect + 'static, gap: f32) -> Div {
+    pub(crate) fn near(rect: impl Fn() -> Rect + 'static) -> Self {
+        AnchoredOverlay {
+            side: Placement::default(),
+            gap: GAP,
+            target: Target::Rect(Rc::new(rect)),
+        }
+    }
+
+    pub(crate) fn at(point: Signal<Point>) -> Self {
+        let at = move || Rect {
+            origin: point.get(),
+            size: Size::ZERO,
+        };
+        AnchoredOverlay {
+            gap: 0.0,
+            ..AnchoredOverlay::near(at)
+        }
+    }
+
+    pub(crate) fn side(mut self, side: Placement) -> Self {
+        self.side = side;
+        self
+    }
+
+    pub(crate) fn place(&self, panel: Div) -> Div {
+        let (side, gap) = (self.side, self.gap);
         let host = Container::overlay_host();
         let window = host.size();
-        let measured = signal(Size::ZERO);
-        let anchor = memo(move || host.localize(anchor()));
-        let space = memo(move || PlacementSpace::new(self, anchor.get(), window.get(), gap));
-        let limit = memo(move || space.get().limit());
-        let position = memo(move || {
-            let (size, window) = (measured.get(), window.get());
-            let preferred = space.get().position(size);
-            let covered = occlusions();
-            let clear = |origin: Point| {
-                let panel = Rect { origin, size };
-                covered
-                    .iter()
-                    .all(|page| panel.intersect(&host.localize(*page)).is_empty())
-            };
-            if clear(preferred) {
-                return preferred;
+        let measured = anchor();
+        let solve = move |target: Rect| {
+            let local = untrack(|| host.localize(target));
+            let shift = local.origin - target.origin;
+            let avoid: Vec<Rect> = (occlusions().into_iter())
+                .map(|page| page.translate(shift))
+                .collect();
+            let placed = side.solve(local, measured.size(), window.get(), gap, &avoid);
+            Placed {
+                safe: placed.safe.shift(Point::ZERO - shift),
+                ..placed
             }
-            let inside = |origin: Point| {
-                origin.x >= 0.0
-                    && origin.y >= 0.0
-                    && origin.x + size.width <= window.width
-                    && origin.y + size.height <= window.height
-            };
-            self.fallbacks()
-                .into_iter()
-                .map(|side| PlacementSpace::new(side, anchor.get(), window, gap).on_side(size))
-                .find(|origin| inside(*origin) && clear(*origin))
-                .unwrap_or(preferred)
-        });
+        };
+        let panel = panel.absolute().anchor(measured).left(0.0).top(0.0);
+        let (placed, panel) = match self.target.clone() {
+            Target::Anchor(leader) => {
+                let placed = leader.fenced_memo(move |bounds| {
+                    let placed = solve(bounds);
+                    (placed, placed.safe)
+                });
+                (placed, panel.linked(leader, move || placed.get().link()))
+            }
+            Target::Rect(rect) => {
+                let (target, leader) = (rect.clone(), rect);
+                let placed = memo(move || solve(target()));
+                let link = move || placed.get().link();
+                (placed, panel.linked(move || leader(), link))
+            }
+        };
+        let limit = memo(move || placed.get().max_size);
         panel
-            .absolute()
             .max_w(move || limit.get().width)
             .max_h(move || limit.get().height)
-            .when(
-                move || {
-                    let (size, limit) = (measured.get(), limit.get());
-                    size.width > limit.width || size.height > limit.height
-                },
-                Styled::invisible,
-            )
-            .track_size(measured)
-            .left(0.0)
-            .top(0.0)
-            .translate_x(move || position.get().x)
-            .translate_y(move || position.get().y)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct PlacementSpace {
-    horizontal: bool,
-    prefer_after: bool,
-    main_extent: f32,
-    cross_extent: f32,
-    before: f32,
-    after: f32,
-    cross_start: f32,
-}
-
-impl PlacementSpace {
-    fn new(placement: Placement, anchor: Rect, window: Size, gap: f32) -> Self {
-        let horizontal = matches!(placement, Placement::Left | Placement::Right);
-        let (start, end, cross_start, main_extent, cross_extent) = if horizontal {
-            (
-                anchor.origin.x,
-                anchor.max().x,
-                anchor.origin.y,
-                window.width,
-                window.height,
-            )
-        } else {
-            (
-                anchor.origin.y,
-                anchor.max().y,
-                anchor.origin.x,
-                window.height,
-                window.width,
-            )
-        };
-        Self {
-            horizontal,
-            prefer_after: matches!(placement, Placement::Below | Placement::Right),
-            main_extent,
-            cross_extent,
-            before: (start - gap).clamp(0.0, main_extent),
-            after: (end + gap).clamp(0.0, main_extent),
-            cross_start,
-        }
     }
 
-    fn limit(self) -> Size {
-        let main = self.before.max(self.main_extent - self.after).floor();
-        let cross = self.cross_extent.floor();
-        if self.horizontal {
-            Size::new(main, cross)
-        } else {
-            Size::new(cross, main)
-        }
+    pub(crate) fn hover(
+        self,
+        open: impl Fn() -> bool + 'static,
+        panel: impl Fn() -> Div + 'static,
+    ) -> impl View {
+        floating(open, POPPED, move || self.place(panel()))
     }
 
-    fn position(self, size: Size) -> Point {
-        let main_size = if self.horizontal {
-            size.width
-        } else {
-            size.height
-        };
-        let after_space = self.main_extent - self.after;
-        let use_after = if self.prefer_after {
-            main_size <= after_space || after_space >= self.before
-        } else {
-            main_size > self.before && after_space > self.before
-        };
-        self.place(size, use_after)
-    }
-
-    fn on_side(self, size: Size) -> Point {
-        self.place(size, self.prefer_after)
-    }
-
-    fn place(self, size: Size, use_after: bool) -> Point {
-        let (main_size, cross_size) = if self.horizontal {
-            (size.width, size.height)
-        } else {
-            (size.height, size.width)
-        };
-        let main = if use_after {
-            self.after
-        } else {
-            self.before - main_size
-        };
-        let cross = self
-            .cross_start
-            .clamp(0.0, (self.cross_extent - cross_size).max(0.0));
-        if self.horizontal {
-            Point::new(main, cross)
-        } else {
-            Point::new(cross, main)
-        }
+    pub(crate) fn popup(
+        self,
+        open: Signal<bool>,
+        backdrop: impl Fn(Div) -> Div + 'static,
+        frame: impl Fn(Div) -> Div + 'static,
+        content: impl Fn(Div) -> Div + 'static,
+    ) -> impl View {
+        let (backdrop, frame, content) = (Rc::new(backdrop), Rc::new(frame), Rc::new(content));
+        dynamic(move || {
+            let (backdrop, frame, content) = (backdrop.clone(), frame.clone(), content.clone());
+            if Container::overlay_host().is_compact().get() {
+                Presenter::new(open)
+                    .present(move || content(div()).into_any())
+                    .into_any()
+            } else {
+                let overlay = self.clone();
+                let panel = move || {
+                    let panel = overlay.place(frame(content(scroll())));
+                    dismissable(backdrop(div()), panel, move || open.set(false))
+                };
+                floating(move || open.get(), POPPED, panel).into_any()
+            }
+        })
     }
 }
 
@@ -230,47 +170,18 @@ pub(crate) fn floating(
     })
 }
 
-pub(crate) fn popup(
-    open: Signal<bool>,
-    backdrop: impl Fn(Div) -> Div + 'static,
-    place: impl Fn(Div) -> Div + 'static,
-    content: impl Fn(Div) -> Div + 'static,
-) -> impl View {
-    let (backdrop, place, content) = (Rc::new(backdrop), Rc::new(place), Rc::new(content));
-    view! {
-        <dynamic>
-            {
-                let (backdrop, place, content) = (backdrop.clone(), place.clone(), content.clone());
-                if Container::overlay_host().is_compact().get() {
-                    Presenter::new(open)
-                        .present(move || content(div()).into_any())
-                        .into_any()
-                } else {
-                    floating(
-                        move || open.get(),
-                        POPPED,
-                        move || dismissable(backdrop(view! { <div/> }), place(content(scroll())), move || open.set(false)),
-                    )
-                    .into_any()
-                }
-            }
-        </dynamic>
-    }
-}
-
-fn anchored(target: impl View) -> (Div, Signal<Rect>) {
-    let anchor = signal(Rect::ZERO);
-    (div().track_bounds(anchor).child(target), anchor)
+fn anchored(target: impl View) -> (Div, Anchor) {
+    let spot = anchor();
+    (div().anchor(spot).child(target), spot)
 }
 
 pub struct Popover {
     root: Div,
     open: Signal<bool>,
-    anchor: Signal<Rect>,
+    anchor: Anchor,
     content: Box<dyn Fn() -> AnyView>,
     placement: Placement,
     material: Material,
-    name: Name,
 }
 
 #[component]
@@ -287,11 +198,8 @@ pub fn popover<T: View, U: View>(
         content: Box::new(move || children().into_any()),
         placement: Placement::default(),
         material: Material::default(),
-        name: None,
     }
 }
-
-labelled!(Popover);
 
 impl Popover {
     pub fn placement(mut self, placement: Placement) -> Self {
@@ -316,12 +224,12 @@ impl View for Popover {
         let (anchor, placement, content, material) =
             (self.anchor, self.placement, self.content, self.material);
         let body = move |panel: Div| panel.focus_scope().autofocus().child(content());
-        let place = move |body: Div| placement.place(body.material(material), anchor);
+        let frame = move |body: Div| body.material(material);
         let open = self.open;
+        let overlay = AnchoredOverlay::beside(anchor).side(placement);
         self.root
-            .when_some(self.name, Div::access_label)
             .expanded(move || open.get())
-            .child(popup(open, |layer| layer, place, body))
+            .child(overlay.popup(open, |layer| layer, frame, body))
             .build(cx);
     }
 }
@@ -332,7 +240,7 @@ pub struct Tooltip {
     shortcut: Option<Chord>,
     content: Option<Rc<dyn Fn() -> AnyView>>,
     delay: Duration,
-    anchor: Signal<Rect>,
+    anchor: Anchor,
 }
 
 #[component]
@@ -389,7 +297,7 @@ impl DelegateStyle for Tooltip {
 
 impl View for Tooltip {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (label, delay, anchor) = (Rc::new(self.label), self.delay, self.anchor);
+        let (label, delay, anchor) = (self.label, self.delay, self.anchor);
         let (shortcut, content) = (self.shortcut, self.content);
         let open = signal(false);
         let pending = Rc::new(Cell::new(None::<Task>));
@@ -401,14 +309,12 @@ impl View for Tooltip {
                 }
             }
         });
-        let bubble = floating(
+        let bubble = AnchoredOverlay::beside(anchor).hover(
             move || open.get(),
-            POPPED,
             move || {
                 let body = content.as_ref().map_or_else(
                     || {
-                        let label = label.clone();
-                        view! { <text small color=Role::Text no_wrap>{move || label.get()}</text> }
+                        view! { <text small color=Role::Text no_wrap>{label.clone()}</text> }
                             .into_any()
                     },
                     |content| content(),
@@ -423,7 +329,7 @@ impl View for Tooltip {
                         {keys}
                     </div>
                 };
-                Placement::Below.place(bubble.overflow_hidden(), anchor)
+                bubble.overflow_hidden()
             },
         );
         self.root
@@ -447,21 +353,21 @@ impl View for Tooltip {
 
 pub struct HoverCard {
     open: Box<dyn Fn() -> bool>,
-    anchor: Signal<Rect>,
+    anchor: Prop<Rect>,
     content: Rc<dyn Fn() -> AnyView>,
     placement: Placement,
     material: Material,
 }
 
 #[component]
-pub fn hover_card<T: View>(
+pub fn hover_card<T: View, U>(
     open: impl Fn() -> bool + 'static,
-    anchor: Signal<Rect>,
+    anchor: impl IntoProp<Rect, U>,
     children: impl Fn() -> T + 'static,
 ) -> HoverCard {
     HoverCard {
         open: Box::new(open),
-        anchor,
+        anchor: anchor.into_prop(),
         content: Rc::new(move || children().into_any()),
         placement: Placement::default(),
         material: Material::default(),
@@ -489,13 +395,13 @@ impl View for HoverCard {
             placement,
             material,
         } = self;
-        floating(open, POPPED, move || {
-            let panel = scroll()
+        let overlay = AnchoredOverlay::near(move || anchor.get()).side(placement);
+        let panel = move || {
+            scroll()
                 .material(material)
                 .on_pointer_down(PointerEvent::stop_propagation)
-                .child(content());
-            placement.place(panel, anchor)
-        })
-        .build(cx);
+                .child(content())
+        };
+        overlay.hover(open, panel).build(cx);
     }
 }

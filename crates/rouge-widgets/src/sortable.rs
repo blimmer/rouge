@@ -1,13 +1,14 @@
 use crate::tokens::{Pace, Radius};
-use crate::util::{chrome, focus_ring};
+use crate::util::focus_ring;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
-    BuildCx, Color, Cursor, DelegateStyle, Div, DragEvent, DragPhase, IntoProp, Key, Motion,
-    PaintRegion, Point, Rect, Role, StyleDelta, Styled, View, access, component, div, each, motion,
-    view,
+    Anchor, BuildCx, Color, Cursor, DelegateStyle, Div, DragEvent, DragPhase, IntoProp, Key,
+    Motion, MotionProp, Point, Rect, Role, StyleDelta, Styled, View, anchor, component, div, each,
+    motion, view,
 };
 use rouge_reactive::{
-    Callback, KeyedList, Memo, ReadSignal, Signal, batch, effect, memo, on_cleanup, signal, stored,
-    untrack,
+    Callback, KeyedList, Memo, ReadSignal, Signal, batch, effect, memo, on_cleanup, signal, spawn,
+    stored, untrack,
 };
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -70,7 +71,7 @@ impl SortHandle {
         on_cleanup(move || self.input.call(SortInput::Unbind));
         focus_ring(
             grip.focusable()
-                .role(access::Role::ListItem)
+                .role(AccessRole::ListItem)
                 .cursor(Cursor::Grab)
                 .drag_scroll_within(self.scroll_region)
                 .access_description("Alt and an arrow key moves this item")
@@ -90,15 +91,18 @@ impl SortHandle {
 
 pub struct Sortable {
     build: Box<dyn FnOnce(Div) -> Div>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
-chrome!(Sortable);
+impl DelegateStyle for Sortable {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 impl View for Sortable {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let root = view! { <div relative flex col test_id?=self.test_id/> };
+        let root = view! { <div relative flex col/> };
         (self.build)(self.style.apply(root)).build(cx);
     }
 }
@@ -155,13 +159,10 @@ where
                  translate_y={move || group.preview.with(|p| p.as_ref().map_or(0.0, |p| p.line))}
                  when=(move || group.preview.with(Option::is_none), Styled::invisible)/>
         };
-        root.track_paint_region(group.region)
-            .child(rows)
-            .child(line)
+        root.anchor(group.region).child(rows).child(line)
     };
     Sortable {
         build: Box::new(build),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -169,8 +170,7 @@ where
 #[derive(Clone)]
 struct Session<T> {
     key: T,
-    bounds: Signal<Rect>,
-    offset: Motion,
+    anchor: Anchor,
     position: Point,
     grabbed: f32,
 }
@@ -183,13 +183,15 @@ struct Preview<T> {
     line: f32,
 }
 
-type Slots<T> = Signal<HashMap<T, Signal<Rect>>>;
+type Slots<T> = Signal<HashMap<T, Anchor>>;
 
 struct Group<T: 'static> {
     keys: Memo<Vec<T>>,
     slots: Slots<T>,
-    region: Signal<PaintRegion>,
-    active_frame: Memo<Option<Rect>>,
+    region: Anchor,
+    offset: Motion,
+    carried: Signal<Option<T>>,
+    active_frame: Signal<Option<Rect>>,
     session: Signal<Option<Session<T>>>,
     preview: Signal<Option<Preview<T>>>,
     reorder: Callback<(Reorder<T>,)>,
@@ -204,21 +206,15 @@ impl<T> Clone for Group<T> {
 
 impl<T: Clone + Eq + Hash + 'static> Group<T> {
     fn new(keys: Memo<Vec<T>>, reorder: Callback<(Reorder<T>,)>) -> Self {
-        let region = signal(PaintRegion::default());
-        let session = signal(None::<Session<T>>);
-        let active_frame = memo(move || {
-            session.with(|drag| {
-                let position = drag.as_ref()?.position;
-                region.with(|region| region.bounds.contains(position).then_some(region.frame))
-            })
-        });
         let group = Self {
             keys,
             slots: signal(HashMap::new()),
-            region,
-            session,
+            region: anchor(),
+            offset: motion(0.0),
+            carried: signal(None),
+            session: signal(None),
             preview: signal(None),
-            active_frame,
+            active_frame: signal(None),
             reorder,
         };
         effect(move || {
@@ -228,7 +224,10 @@ impl<T: Clone + Eq + Hash + 'static> Group<T> {
     }
 
     fn follow_drag(self) -> Option<Preview<T>> {
-        let drag = self.session.get()?;
+        let Some(drag) = self.session.get() else {
+            self.active_frame.set_if_changed(None);
+            return None;
+        };
         self.keys.with(|keys| {
             let lost_anchor = self.preview.with_untracked(|p| {
                 p.as_ref()
@@ -236,72 +235,88 @@ impl<T: Clone + Eq + Hash + 'static> Group<T> {
                     .is_some_and(|k| !keys.contains(k))
             });
             let from = keys.iter().position(|key| key == &drag.key);
-            let (Some(from), Some(bounds), false) = (from, drag.bounds.try_get(), lost_anchor)
-            else {
-                self.finish(drag.offset, false);
+            let slot = drag.anchor.layout();
+            let (Some(from), false) = (from, lost_anchor || slot.is_empty()) else {
+                self.active_frame.set_if_changed(None);
+                self.finish(&drag.key, false);
                 return None;
             };
-            drag.offset
-                .set(drag.position.y - drag.grabbed - bounds.origin.y);
-            let frame = self.active_frame.get()?;
+            let region = self.region.paint_region();
+            let lift = region.frame.origin - self.region.layout().origin;
+            let pointer = drag.position.y - lift.y;
+            self.offset.set(pointer - drag.grabbed - slot.origin.y);
+            let frame = region
+                .bounds
+                .contains(drag.position)
+                .then_some(region.frame);
+            self.active_frame.set_if_changed(frame);
+            let origin = frame?.origin.y - lift.y;
             self.slots.with(|slots| {
-                insertion(keys, from, drag.position.y, frame.origin.y, |i| {
-                    slots.get(&keys[i])?.try_get()
+                insertion(keys, from, pointer, origin, |i| {
+                    let rect = slots.get(&keys[i])?.layout();
+                    (!rect.is_empty()).then_some(rect)
                 })
             })
         })
     }
 
     fn slot<U: View>(self, key: T, row: impl FnOnce(SortHandle) -> U) -> Div {
-        let bounds = signal(Rect::ZERO);
+        let spot = anchor();
         self.slots.update(|slots| {
-            slots.insert(key.clone(), bounds);
+            slots.insert(key.clone(), spot);
         });
         let remove = key.clone();
         on_cleanup(move || {
             self.slots.try_update(|slots| slots.remove(&remove));
         });
-        let offset = motion(0.0);
         let handle = SortHandle {
-            input: Callback::from(move |input| self.input(&key, bounds, offset, input)),
-            scroll_region: self.active_frame,
+            input: Callback::from({
+                let key = key.clone();
+                move |input| self.input(&key, spot, input)
+            }),
+            scroll_region: self.active_frame.read_only(),
         };
         let shift = move || {
-            self.preview.with(|p| {
+            if self.carried.with(|carried| carried.as_ref() == Some(&key)) {
+                return MotionProp::Motion(self.offset);
+            }
+            MotionProp::Value(self.preview.with(|p| {
                 p.as_ref()
-                    .filter(|p| p.crossed.contains(&bounds.get().center().y))
+                    .filter(|p| p.crossed.contains(&spot.layout().center().y))
                     .map_or(0.0, |p| p.shift)
-            })
+            }))
         };
         let content = row(handle);
         view! {
-            <div track_bounds=bounds flex_none>
-                <div translate_y=shift transition=Pace::Layout layout_transition=Pace::Layout>
-                    <div translate_y=offset>{content}</div>
-                </div>
+            <div anchor=spot flex_none translate_y=shift transition=Pace::Layout
+                 layout_transition=Pace::Layout>
+                {content}
             </div>
         }
     }
 
-    fn input(self, key: &T, bounds: Signal<Rect>, offset: Motion, input: SortInput) {
+    fn input(self, key: &T, spot: Anchor, input: SortInput) {
         match input {
             SortInput::Drag(event) => match event.phase {
-                DragPhase::Start => self.session.set(Some(Session {
-                    key: key.clone(),
-                    bounds,
-                    offset,
-                    position: event.position,
-                    grabbed: event.position.y - bounds.get_untracked().origin.y,
-                })),
+                DragPhase::Start => batch(|| {
+                    self.offset.set(0.0);
+                    self.carried.set(Some(key.clone()));
+                    self.session.set(Some(Session {
+                        key: key.clone(),
+                        anchor: spot,
+                        position: event.position,
+                        grabbed: event.position.y - spot.bounds().origin.y,
+                    }));
+                }),
                 DragPhase::Move => self.session.update(|drag| {
-                    if let Some(drag) = drag.as_mut().filter(|drag| drag.offset == offset) {
+                    if let Some(drag) = drag.as_mut().filter(|drag| &drag.key == key) {
                         drag.position = event.position;
                     }
                 }),
-                DragPhase::End => self.finish(offset, true),
-                DragPhase::Cancel => self.finish(offset, false),
+                DragPhase::End => self.finish(key, true),
+                DragPhase::Cancel => self.finish(key, false),
             },
-            SortInput::Unbind => self.finish(offset, false),
+            SortInput::Unbind => self.finish(key, false),
             SortInput::Step(by) => {
                 let change = self.keys.with_untracked(|keys| {
                     let from = keys.iter().position(|other| other == key)?;
@@ -314,18 +329,26 @@ impl<T: Clone + Eq + Hash + 'static> Group<T> {
         }
     }
 
-    fn finish(self, offset: Motion, commit: bool) {
+    fn finish(self, key: &T, commit: bool) {
         if !self
             .session
-            .with_untracked(|s| s.as_ref().is_some_and(|s| s.offset == offset))
+            .with_untracked(|s| s.as_ref().is_some_and(|s| &s.key == key))
         {
             return;
         }
         batch(|| {
             let preview = self.preview.try_update(Option::take).flatten();
             self.session.set(None);
-            if offset.get() != 0.0 {
-                offset.animate_to(0.0, Pace::Layout);
+            if untrack(|| self.offset.get()) == 0.0 {
+                self.carried.set(None);
+            } else {
+                let settled = self.offset.animate_to(0.0, Pace::Layout);
+                let (carried, key) = (self.carried, key.clone());
+                spawn(async move {
+                    if settled.await {
+                        carried.try_update(|carried| carried.take_if(|held| *held == key));
+                    }
+                });
             }
             if commit && let Some(preview) = preview {
                 self.reorder.call(preview.change);

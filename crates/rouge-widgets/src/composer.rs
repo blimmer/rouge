@@ -1,5 +1,5 @@
 use crate::completion::{Token, Trigger};
-use crate::components::{ControlSize, IconButton, Pointer, activate, icon_button, variant_fill};
+use crate::components::{ControlSize, IconButton, activate, icon_button, variant_fill};
 use crate::effects::{self, Sheen};
 use crate::fonts::FontRole;
 use crate::icon::{Icon, IconName};
@@ -13,7 +13,8 @@ use crate::tokens::{
 };
 use crate::transient::{Transient, transient};
 use crate::typography::UiStyles;
-use crate::util::{TestId, by_touch, chrome, entry, is_touch};
+use crate::util::{TestId, by_touch, entry, is_touch};
+use rouge_core::access::Role as AccessRole;
 use rouge_core::editor::{
     ATOM_STR, AtomSpec, Attrs, BlockId, Document, EditError, Editor, Fragment, HistoryMode, KindId,
     Mark, MarkId, MarkSpec, ReplicaId, Selection, Transaction, ViewId,
@@ -22,8 +23,8 @@ use rouge_core::{
     AnyView, Apply, BackgroundShape, BuildCx, Color, Cursor, DelegateStyle, Div, Ease, Editable,
     EditableDocument, Fill, FocusHandle, FocusPolicy, IntoProp, Key, KeyEvent, Keyframes,
     Modifiers, Motion, Pose, Prop, Role, SpanStyle, StyleDelta, Styled, Theme, Tween, Underline,
-    View, access, component, div, dynamic, editable, editable_document, focus_handle, motion, pct,
-    scroll, show, switch, text, view,
+    View, component, div, dynamic, editable, editable_document, focus_handle, motion, pct, scroll,
+    show, switch, text, view,
 };
 use rouge_markdown::RichText;
 use rouge_reactive::{Callback, Memo, Signal, Stored, batch, effect, memo, signal, spawn, stored};
@@ -208,7 +209,6 @@ pub struct Composer {
     on_send: Callback<(ComposerMessage,)>,
     on_stop: Callback,
     on_escape: Callback,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -229,7 +229,6 @@ pub fn composer(draft: ComposerDraft) -> Composer {
         on_send: Callback::default(),
         on_stop: Callback::default(),
         on_escape: Callback::default(),
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -301,7 +300,11 @@ impl Composer {
     }
 }
 
-chrome!(Composer);
+impl DelegateStyle for Composer {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -384,11 +387,11 @@ struct LinkPrompt {
 
 impl View for Composer {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let id = self.test_id;
+        let id = self.style.test_id.clone();
         if let Some(reason) = self.read_only {
             let root = view! {
                 <div flex items_center gap=Space::X2 min_h=COMPOSER_MIN_HEIGHT px=Space::X4
-                     material=self.material test_id?=id>
+                     material=self.material>
                     {Icon::new(IconName::Lock, Role::TextMuted)}
                     <text body muted>{reason}</text>
                 </div>
@@ -520,7 +523,7 @@ impl View for Composer {
             material => body.material(material),
         };
         let root = view! {
-            <div relative flex col test_id?=id.clone()>
+            <div relative flex col>
                 {menu.view(id.part("completions"))}
                 {body}
             </div>
@@ -657,7 +660,7 @@ fn send_button(
     empty: Memo<bool>,
     on_stop: Callback,
     launch: Launch,
-    id: Option<String>,
+    id: Option<Prop<String>>,
     send: impl Fn() + Copy + 'static,
 ) -> impl View {
     let action = memo(move || {
@@ -674,25 +677,7 @@ fn send_button(
             !empty.get()
         }
     });
-    let pointer = Pointer::new();
-    let face = memo(move || {
-        let filled = busy.get() || enabled.get() || launch.settling.is_shown();
-        let pressed = enabled.get() && pointer.pressed.get();
-        let highlighted = pressed || (enabled.get() && pointer.hovered.get());
-        Face {
-            opacity: if filled { 1.0 } else { 0.0 },
-            highlighted,
-            scale: if !filled {
-                GHOST_SCALE
-            } else if pressed {
-                PRESSED_SCALE
-            } else if highlighted {
-                HOVER_SCALE
-            } else {
-                1.0
-            },
-        }
-    });
+    let filled = memo(move || busy.get() || enabled.get() || launch.settling.is_shown());
     let act = move || {
         if busy.get_untracked() {
             on_stop.call();
@@ -702,21 +687,23 @@ fn send_button(
     };
     let control = by_touch(ControlSize::Large, ControlSize::Medium);
     let (side, _) = control.metrics();
+    let ghost = move || if filled.get() { 1.0 } else { GHOST_SCALE };
     let root = view! {
-        <div relative flex_none size=side scale={move || face.get().scale} transition=Pace::Pop>
+        <div relative flex_none size=side scale=ghost transition=Pace::Pop group=SEND_GROUP>
             <div absolute inset=0.0 pass_through scale=launch.pop>
-                {disc(action, face, side, control.glyph())}
-                {sheen(face)}
+                {disc(action, filled, side, control.glyph())}
+                {sheen(filled)}
             </div>
         </div>
     };
-    let root = pointer
-        .track(root)
+    let root = root
+        .hover(|style| style.scale(HOVER_SCALE))
+        .active(|style| style.scale(PRESSED_SCALE))
         .enabled(move || enabled.get())
-        .role(access::Role::Button)
+        .role(AccessRole::Button)
         .access_label(move || action.get().label.to_owned())
         .when_some(id, |root, id| {
-            root.test_id(move || format!("{id}-{}", action.get().part))
+            root.test_id(move || format!("{}-{}", id.get(), action.get().part))
         });
     activate(root, act.into(), FocusPolicy::None).tooltip(move || action.get().label.to_owned())
 }
@@ -741,24 +728,13 @@ impl Action {
     };
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Face {
-    opacity: f32,
-    highlighted: bool,
-    scale: f32,
-}
-
-fn disc(action: Memo<Action>, face: Memo<Face>, side: f32, glyph_size: f32) -> impl View {
+fn disc(action: Memo<Action>, filled: Memo<bool>, side: f32, glyph_size: f32) -> impl View {
     let rest = variant_fill(ButtonVariant::Primary, InteractionState::Rest, false);
     let hover = variant_fill(ButtonVariant::Primary, InteractionState::Hovered, false);
-    let fill = move || {
-        let face = face.get();
-        let color = if face.highlighted { hover() } else { rest() };
-        color.with_alpha(color.a * face.opacity)
-    };
+    let fill = move || if filled.get() { rest } else { Fill::default() };
     let glyphs = switch(
         move || action.get(),
-        move |action| glyph(action, face, glyph_size),
+        move |action| glyph(action, filled, glyph_size),
     )
     .enter(
         Pose::new().translate_y(side * GLYPH_RISE).opacity(0.0),
@@ -774,28 +750,29 @@ fn disc(action: Memo<Action>, face: Memo<Face>, side: f32, glyph_size: f32) -> i
             {glyphs}
         </div>
     }
+    .group_hover(SEND_GROUP, |style| style.bg(hover))
 }
 
-fn glyph(action: Action, face: Memo<Face>, size: f32) -> impl View {
+fn glyph(action: Action, filled: Memo<bool>, size: f32) -> impl View {
     let ink = Theme::control_style(ButtonVariant::Primary, ControlState::default()).foreground;
     view! {
         <div absolute inset=0.0 flex items_center justify_center pass_through>
             {Icon::new(action.icon, Fill::Role(Role::TextMuted)).size(size)}
             <div absolute inset=0.0 flex items_center justify_center pass_through
-                 opacity={move || face.get().opacity} transition=Pace::Press>
+                 opacity={move || if filled.get() { 1.0 } else { 0.0 }} transition=Pace::Press>
                 {Icon::new(action.icon, ink).size(size)}
             </div>
         </div>
     }
 }
 
-fn sheen(face: Memo<Face>) -> Div {
+fn sheen(filled: Memo<bool>) -> Div {
     effects::overlay(Radius::Full)
         .effect(Sheen {
             light: Color::WHITE.with_alpha(SHEEN_LIGHT),
             shade: Color::BLACK.with_alpha(SHEEN_SHADE),
         })
-        .opacity(move || face.get().opacity)
+        .opacity(move || if filled.get() { 1.0 } else { 0.0 })
         .transition(Pace::Press)
 }
 
@@ -855,6 +832,7 @@ impl Launch {
     }
 }
 
+const SEND_GROUP: &str = "composer-send";
 const GHOST_SCALE: f32 = 0.86;
 const HOVER_SCALE: f32 = 1.06;
 const PRESSED_SCALE: f32 = 0.9;
@@ -991,7 +969,7 @@ impl Menu {
         true
     }
 
-    fn view(self, test_id: Option<String>) -> impl View {
+    fn view(self, test_id: Option<Prop<String>>) -> impl View {
         let menu = move || {
             search_picker(self.picker)
                 .passive()
@@ -1029,7 +1007,7 @@ fn caret_token(model: &Editor, view: ViewId, triggers: &[Trigger]) -> Option<Tok
 fn toolbar(
     draft: ComposerDraft,
     use_tool: impl Fn(Tool) + Copy + 'static,
-    id: Option<String>,
+    id: Option<Prop<String>>,
 ) -> Div {
     let marks = memo(move || draft.active_marks());
     let kind = memo(move || draft.active_kind());
@@ -1066,7 +1044,7 @@ fn link_field(
     draft: ComposerDraft,
     prompt: LinkPrompt,
     field: FocusHandle,
-    id: Option<String>,
+    id: Option<Prop<String>>,
 ) -> impl View {
     let close = move || {
         batch(|| {

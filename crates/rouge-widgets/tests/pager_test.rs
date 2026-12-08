@@ -5,7 +5,7 @@ use rouge_core::{InputKind, Point, Styled, div};
 use rouge_reactive::{Signal, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::Space;
-use rouge_widgets::{page_dots, pager};
+use rouge_widgets::{Slotted, page_dots, pager};
 
 #[rouge_core::test]
 fn a_pager_reports_its_page_and_turns_by_accessibility_actions() -> TestResult {

@@ -4,15 +4,15 @@ use crate::icon::{Icon, IconName};
 use crate::material::{Material, MaterialExt};
 use crate::tokens::{BAR_HEIGHT, CONTROL_HEIGHT_LARGE, Pace, Radius, Space, TINT_ALPHA};
 use crate::typography::UiStyles;
-use crate::util::{TestId, focus_ring, follower};
+use crate::util::{COVER, TestId, focus_ring, follower};
 use rouge_core::Role;
-use rouge_core::access;
+use rouge_core::access::Role as AccessRole;
 use rouge_core::{
-    AnyView, Apply, BuildCx, Color, Cursor, DelegateStyle, Div, Fill, IntoProp, Key, Pose, Prop,
-    Rect, Styled, Text, Theme, View, auto, component, div, each, input, is_compact, keyboard_inset,
-    pct, safe_area, show, text, view,
+    Anchor, AnyView, Apply, BuildCx, Color, Cursor, DelegateStyle, Div, IntoProp, Key, Link, Pose,
+    Prop, Size, StyleDelta, Styled, Text, Theme, View, anchor, auto, component, div, each, input,
+    is_compact, keyboard_inset, pct, safe_area, show, text, view,
 };
-use rouge_reactive::{Signal, memo, signal};
+use rouge_reactive::{Selector, Signal, memo, selector};
 use std::rc::Rc;
 
 type Content = Rc<dyn Fn() -> AnyView>;
@@ -21,29 +21,27 @@ type Content = Rc<dyn Fn() -> AnyView>;
 struct Label {
     text: String,
     icon: Option<IconName>,
-    badge: Option<Rc<Prop<usize>>>,
-    dot: Option<Rc<Prop<bool>>>,
+    badge: Option<Prop<usize>>,
+    dot: Option<Prop<bool>>,
 }
 
 pub struct Tabs {
-    root: Div,
     selected: Signal<usize>,
     #[expect(clippy::struct_field_names)]
     tabs: Vec<(Label, Content)>,
     accessory: Option<Content>,
     bar: bool,
-    test_id: Option<String>,
+    style: StyleDelta,
 }
 
 #[component]
 pub fn tabs(selected: Signal<usize>) -> Tabs {
     Tabs {
-        root: view! { <div relative flex col/> },
         selected,
         tabs: Vec::new(),
         accessory: None,
         bar: false,
-        test_id: None,
+        style: StyleDelta::default(),
     }
 }
 
@@ -83,21 +81,16 @@ impl Tabs {
         self
     }
 
-    pub fn test_id(mut self, id: impl Into<String>) -> Self {
-        self.test_id = Some(id.into());
-        self
-    }
-
     pub fn badge<T>(mut self, count: impl IntoProp<usize, T>) -> Self {
         if let Some((label, _)) = self.tabs.last_mut() {
-            label.badge = Some(Rc::new(count.into_prop()));
+            label.badge = Some(count.into_prop());
         }
         self
     }
 
     pub fn dot<T>(mut self, on: impl IntoProp<bool, T>) -> Self {
         if let Some((label, _)) = self.tabs.last_mut() {
-            label.dot = Some(Rc::new(on.into_prop()));
+            label.dot = Some(on.into_prop());
         }
         self
     }
@@ -110,7 +103,7 @@ impl Tabs {
 
 impl DelegateStyle for Tabs {
     fn style_target(&mut self) -> &mut (impl Styled + Default) {
-        &mut self.root
+        &mut self.style
     }
 }
 
@@ -125,18 +118,19 @@ enum Form {
 struct Rail {
     labels: Rc<[Label]>,
     selected: Signal<usize>,
+    active: Selector<usize>,
     accessory: Option<Content>,
-    test_id: Option<String>,
+    test_id: Option<Prop<String>>,
 }
 
 impl Rail {
-    fn header(&self, index: usize, spot: Signal<Rect>) -> Div {
+    fn header(&self, index: usize, spot: Anchor) -> Div {
         let (selected, count) = (self.selected, self.labels.len().max(1));
         view! {
-            <div test_id?=self.test_id.part(format_args!("tab-{index}")) role=access::Role::Tab
-                 access_label={self.labels[index].text.clone()} is_selected={move || selected.get() == index}
+            <div test_id?=self.test_id.part(format_args!("tab-{index}")) role=AccessRole::Tab
+                 access_label={self.labels[index].text.clone()} is_selected={self.active.is(index)}
                  relative border=1.0
-                 border_color=Color::TRANSPARENT rounded=Radius::Inner focusable track_bounds=spot
+                 border_color=Color::TRANSPARENT rounded=Radius::Inner focusable anchor=spot
                  cursor=Cursor::Pointer on_click={move |_| selected.set(index)}
                  on_key_down={move |event| {
                      let current = selected.get_untracked().min(count - 1);
@@ -150,30 +144,24 @@ impl Rail {
         }
     }
 
-    fn spots(&self) -> Rc<[Signal<Rect>]> {
-        self.labels.iter().map(|_| signal(Rect::ZERO)).collect()
+    fn spots(&self) -> Rc<[Anchor]> {
+        self.labels.iter().map(|_| anchor()).collect()
     }
 
     fn headers(
         &self,
-        spots: &[Signal<Rect>],
+        spots: &[Anchor],
         on: Role,
         floating: bool,
         layout: fn(Div) -> Div,
         scale: fn(Text) -> Text,
     ) -> impl Iterator<Item = Div> {
-        let selected = self.selected;
         self.labels.iter().enumerate().map(move |(index, label)| {
-            let ink = move || {
-                Fill::Role(if selected.get() == index {
-                    on
-                } else {
-                    Role::TextMuted
-                })
-            };
-            let caption = scale(view! { <text no_wrap color=ink>{label.text.clone()}</text> });
+            let caption = scale(view! { <text no_wrap>{label.text.clone()}</text> });
             let header = layout(self.header(index, spots[index]))
-                .child(label.icon.map(|icon| Icon::new(icon, ink)))
+                .text_color(Role::TextMuted)
+                .selected(move |style| style.text_color(on))
+                .child(label.icon.map(Icon::inherit))
                 .child(caption)
                 .child(self.marker(index, label, floating));
             focus_ring(header)
@@ -181,32 +169,19 @@ impl Rail {
     }
 
     fn strip(self) -> Div {
-        let (strip, spots, selected) = (signal(Rect::ZERO), self.spots(), self.selected);
+        let (spots, selected) = (self.spots(), self.selected);
         let underline = follower(
-            strip,
             {
                 let spots = spots.clone();
-                move || {
-                    let at = spots.get(selected.get())?.get();
-                    Some(Rect::new(
-                        at.origin.x,
-                        at.max().y - UNDERLINE,
-                        at.size.width,
-                        UNDERLINE,
-                    ))
-                }
+                move || spots.get(selected.get()).copied()
             },
+            |tab| Size::new(tab.width, UNDERLINE),
+            Link::Align { x: 0.0, y: 1.0 },
             || false,
-            {
-                let id = self.test_id.part("indicator");
-                move |layer| {
-                    layer
-                        .bg(Role::Accent)
-                        .rounded(Radius::Full)
-                        .when_some(id, Div::test_id)
-                }
-            },
-        );
+        )
+        .bg(Role::Accent)
+        .rounded(Radius::Full)
+        .when_some(self.test_id.part("indicator"), Div::test_id);
         let headers = self.headers(
             &spots,
             Role::Text,
@@ -216,7 +191,7 @@ impl Rail {
         );
         let accessory = self.slot(view! { <div ml=auto() px=Space::X3/> });
         view! {
-            <div relative flex flex_none h=BAR_HEIGHT border_b=1.0 border_color=Role::BorderSubtle track_bounds=strip>
+            <div relative flex flex_none h=BAR_HEIGHT border_b=1.0 border_color=Role::BorderSubtle>
                 {..headers}
                 {accessory}
                 {underline}
@@ -226,25 +201,24 @@ impl Rail {
 
     fn bar(self, dock: Dock) -> Div {
         let safe = safe_area();
-        let (bar, spots) = (signal(Rect::ZERO), self.spots());
+        let (bar, spots) = (anchor(), self.spots());
         dock.hold(Tier::Tabs, move || {
-            let height = bar.get().size.height;
+            let height = bar.size().height;
             if height > 0.0 {
                 height + BAR_INSET + safe.get().bottom
             } else {
                 0.0
             }
         });
-        let (headers, pill) = self.stacked(bar, &spots, |header| {
-            header.flex_1().h(CONTROL_HEIGHT_LARGE)
-        });
+        let (headers, pill) =
+            self.stacked(&spots, |header| header.flex_1().h(CONTROL_HEIGHT_LARGE));
         let accessory = self.slot(view! {
             <div flex_none min_h=CONTROL_HEIGHT_LARGE px=Space::X2 border_b=1.0 border_color=Role::BorderSubtle/>
         });
         view! {
             <div test_id?=self.test_id.part("bar") absolute left=BAR_INSET right=BAR_INSET
                  bottom={move || BAR_INSET + safe.get().bottom} flex col gap=Space::X1 p=Space::X1
-                 material=Material::Glass track_bounds=bar>
+                 material=Material::Glass anchor=bar>
                 {accessory}
                 <div flex items_center gap=Space::X1>{headers}</div>
                 {pill}
@@ -257,7 +231,7 @@ impl Rail {
             return None;
         }
         let (badge, dot) = (label.badge.clone(), label.dot.clone());
-        let count = move || badge.as_ref().map_or(0, |count| count.get());
+        let count = move || badge.as_ref().map_or(0, Prop::get);
         let id = self.test_id.part(format_args!("tab-{index}-badge"));
         let (counted, labelled, pill_id) = (count.clone(), count.clone(), id.clone());
         let pill = show(
@@ -265,7 +239,7 @@ impl Rail {
             move || count_badge(labelled.clone()).when_some(pill_id.clone(), CountBadge::test_id),
         );
         let bare = show(
-            move || count() == 0 && dot.as_ref().is_some_and(|dot| dot.get()),
+            move || count() == 0 && dot.as_ref().is_some_and(Prop::get),
             move || unread_dot().when_some(id.clone(), Div::test_id),
         );
         let marker = view! { <div flex flex_none pass_through>{pill}{bare}</div> };
@@ -280,30 +254,27 @@ impl Rail {
         })
     }
 
-    fn pill(&self, container: Signal<Rect>, spots: &Rc<[Signal<Rect>]>) -> impl View + use<> {
+    fn pill(&self, spots: &Rc<[Anchor]>) -> Div {
         let (theme, selected, spots) = (Theme::current(), self.selected, spots.clone());
-        let id = self.test_id.part("indicator");
         follower(
-            container,
-            move || Some(spots.get(selected.get())?.get()),
+            move || spots.get(selected.get()).copied(),
+            |tab| tab,
+            COVER,
             || false,
-            move |layer| {
-                layer
-                    .pass_through()
-                    .bg(move || theme.get().accent.with_alpha(TINT_ALPHA))
-                    .rounded(Radius::Control)
-                    .when_some(id, Div::test_id)
-            },
         )
+        .pass_through()
+        .bg(move || theme.get().accent.with_alpha(TINT_ALPHA))
+        .rounded(Radius::Control)
+        .when_some(self.test_id.part("indicator"), Div::test_id)
     }
 
     fn rail(self) -> Div {
-        let (rail, spots) = (signal(Rect::ZERO), self.spots());
-        let (headers, pill) = self.stacked(rail, &spots, |header| header.flex_none().h(RAIL_ITEM));
+        let spots = self.spots();
+        let (headers, pill) = self.stacked(&spots, |header| header.flex_none().h(RAIL_ITEM));
         view! {
             <div test_id?=self.test_id.part("rail") relative flex col flex_none gap=Space::X1 p=Space::X1
                  w=RAIL_WIDTH border_r=1.0
-                 border_color=Role::BorderSubtle bg=Role::Chrome track_bounds=rail>
+                 border_color=Role::BorderSubtle bg=Role::Chrome>
                 {headers}
                 {pill}
             </div>
@@ -323,12 +294,7 @@ impl Rail {
         Some(slot.when_some(self.test_id.part("accessory"), Div::test_id))
     }
 
-    fn stacked(
-        &self,
-        container: Signal<Rect>,
-        spots: &Rc<[Signal<Rect>]>,
-        size: fn(Div) -> Div,
-    ) -> (Vec<Div>, impl View + use<>) {
+    fn stacked(&self, spots: &Rc<[Anchor]>, size: fn(Div) -> Div) -> (Vec<Div>, impl View + use<>) {
         let headers = self.headers(
             spots,
             Role::Accent,
@@ -343,22 +309,23 @@ impl Rail {
             },
             UiStyles::caption,
         );
-        (headers.map(size).collect(), self.pill(container, spots))
+        (headers.map(size).collect(), self.pill(spots))
     }
 }
 
 impl View for Tabs {
-    fn build(self, cx: &mut BuildCx<'_>) {
+    fn build(mut self, cx: &mut BuildCx<'_>) {
         let (selected, floats) = (self.selected, self.bar);
         let (labels, contents): (Vec<_>, Vec<_>) = self.tabs.into_iter().unzip();
         let contents: Rc<[Content]> = contents.into();
         let rail = Rail {
             labels: labels.into(),
             selected,
+            active: selector(move || selected.get()),
             accessory: self.accessory,
-            test_id: self.test_id,
+            test_id: self.style.test_id.take(),
         };
-        let (root, dock) = (self.root, Dock::current());
+        let dock = Dock::current();
         let (input, compact, keyboard) = (input(), is_compact(), keyboard_inset());
         let form = memo(move || match (floats, compact.get()) {
             (true, true) => Form::Bar,
@@ -400,7 +367,13 @@ impl View for Tabs {
                 </div>
             </div>
         };
-        root.child(strip).child(middle).child(bar).build(cx);
+        let root = view! { <div relative flex col/> };
+        self.style
+            .apply(root)
+            .child(strip)
+            .child(middle)
+            .child(bar)
+            .build(cx);
     }
 }
 

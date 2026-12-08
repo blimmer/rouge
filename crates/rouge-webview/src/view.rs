@@ -3,10 +3,9 @@ use crate::error::WebViewError;
 use crate::page::WebPage;
 use rouge_core::access::Role;
 use rouge_core::{
-    AnyView, BuildCx, DelegateStyle, Div, FocusHandle, IntoProp, PaintRegion, Prop, Rect, Size,
-    Styled, View, component, device_scale, div, zoom,
+    AnyView, BuildCx, DelegateStyle, Div, FocusHandle, IntoProp, Prop, Rect, Size, Styled, View,
+    anchor, component, device_scale, div, zoom,
 };
-use rouge_reactive::signal;
 
 type Fallback = Box<dyn FnOnce(WebViewError) -> AnyView>;
 
@@ -75,11 +74,6 @@ impl WebView {
         self.div = self.div.role(Role::Group).access_label(label.into());
         self
     }
-
-    pub fn test_id(mut self, name: impl Into<String>) -> Self {
-        self.div = self.div.test_id(name.into());
-        self
-    }
 }
 
 impl DelegateStyle for WebView {
@@ -97,30 +91,29 @@ impl View for WebView {
                 .build(cx);
             return;
         }
-        let region = signal(PaintRegion::default());
+        let region = anchor();
         let (window_zoom, device_scale) = (zoom(), device_scale());
         page.attach(self.exclusive, move || {
             let opacity = self.page_opacity.get().clamp(0.0, 1.0);
-            region.with(|region| {
-                let mut placement = Placement::from_region(
-                    region,
-                    window_zoom.get(),
-                    device_scale.get(),
-                    match &self.page_size {
-                        Some(size) => PageScale::Fit(size.get()),
-                        None => PageScale::Zoom(self.page_zoom.get()),
-                    },
-                    self.interactive.get() && opacity == 1.0,
-                );
-                placement.opacity = opacity;
-                let bounds = if placement.visible() {
-                    region.bounds
-                } else {
-                    Rect::ZERO
-                };
-                (placement, bounds)
-            })
+            let region = region.paint_region();
+            let mut placement = Placement::from_region(
+                &region,
+                window_zoom.get(),
+                device_scale.get(),
+                match &self.page_size {
+                    Some(size) => PageScale::Fit(size.get()),
+                    None => PageScale::Zoom(self.page_zoom.get()),
+                },
+                self.interactive.get() && opacity == 1.0,
+            );
+            placement.opacity = opacity;
+            let bounds = if placement.visible() {
+                region.bounds
+            } else {
+                Rect::ZERO
+            };
+            (placement, bounds)
         });
-        self.div.track_paint_region(region).build(cx);
+        self.div.anchor(region).build(cx);
     }
 }

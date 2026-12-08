@@ -1,6 +1,8 @@
 use rouge_core::testing::{TestResult, TestUi};
 use rouge_core::view;
-use rouge_core::{Point, PointerButton, ScrollState, Scrollable, Styled, Wake, div, scroll, text};
+use rouge_core::{
+    Point, PointerButton, ScrollHandle, Scrollable, Styled, Wake, div, scroll, scroll_handle, text,
+};
 use rouge_reactive::{KeyedList, Signal, keyed_list, signal};
 use rouge_widgets::testing::component_test;
 use rouge_widgets::{Reorder, sortable, sortable_by};
@@ -10,6 +12,13 @@ fn dragging_a_row_past_its_neighbours_reorders_the_list_on_release() -> TestResu
     let (mut ui, queue) = queue();
     let order = move || queue.keys().get();
     let (first, third) = (ui.center_of("one")?, ui.rect_of("three")?);
+    let layers = ui.stats().layers;
+    queue.extend(["four", "five"]);
+    ui.wait_for_idle()?;
+    assert_eq!(ui.stats().layers, layers, "a resting row takes no layer");
+    queue.remove(&"four");
+    queue.remove(&"five");
+    ui.wait_for_idle()?;
     ui.pointer_moved(first);
     ui.pointer_down(PointerButton::Primary);
     ui.pointer_moved(first + Point::new(0.0, 30.0));
@@ -29,6 +38,11 @@ fn dragging_a_row_past_its_neighbours_reorders_the_list_on_release() -> TestResu
         (ui.rect_of("three")?.origin.y - (third.origin.y - 30.0)).abs() < 0.5,
         "the rows it passed make room"
     );
+    assert_eq!(
+        ui.stats().layers,
+        layers + 4,
+        "the dragged row, the two it displaced and the drop line"
+    );
     ui.pointer_up(PointerButton::Primary);
     assert_eq!(order(), ["two", "three", "one"]);
     ui.advance(0.0);
@@ -37,6 +51,7 @@ fn dragging_a_row_past_its_neighbours_reorders_the_list_on_release() -> TestResu
     assert!((ui.rect_of("one")?.origin.y - third.origin.y).abs() < 0.5);
     assert!((ui.rect_of("two")?.center().y - first.y).abs() < 0.5);
     assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
+    assert_eq!(ui.stats().layers, layers, "every row is flat again");
     Ok(())
 }
 
@@ -114,15 +129,16 @@ fn holding_at_a_viewport_edge_retargets_under_a_stationary_pointer() -> TestResu
     ui.wait_for_idle()?;
     let edge = Point::new(
         ui.center_of("grip-a")?.x,
-        model.scroll.get().viewport.height - 2.0,
+        model.scroll.extent().viewport.height - 2.0,
     );
     begin_drag(&mut ui, "grip-a", edge)?;
     ui.advance(0.0);
     assert_ne!(ui.next_frame(), Wake::Idle);
     ui.run(1.5);
-    let state = model.scroll.get();
-    assert!(state.offset.y > 0.0);
-    assert_eq!(state.offset, state.max_offset());
+    let extent = model.scroll.extent();
+    let offset = model.scroll.offset();
+    assert!(offset.y > 0.0);
+    assert_eq!(offset, extent.max_offset());
     assert_eq!(
         ui.next_frame(),
         Wake::Idle,
@@ -167,7 +183,7 @@ fn reorder_validates_keys_before_mutating() {
 struct Model {
     keys: Signal<Vec<char>>,
     moves: Signal<Vec<Reorder<char>>>,
-    scroll: Signal<ScrollState>,
+    scroll: ScrollHandle,
 }
 
 fn begin_drag(ui: &mut TestUi, grip: &str, to: Point) -> TestResult {
@@ -183,7 +199,7 @@ fn controlled() -> (TestUi, Model) {
         let model = Model {
             keys: signal(vec!['a', 'b', 'c']),
             moves: signal(Vec::new()),
-            scroll: signal(ScrollState::default()),
+            scroll: scroll_handle(),
         };
         let rows = sortable_by(
             model.keys,
@@ -200,7 +216,7 @@ fn controlled() -> (TestUi, Model) {
         )
         .gap(4.0);
         (
-            scroll().size_full().scroll_state(model.scroll).child(rows),
+            scroll().size_full().scroll_handle(model.scroll).child(rows),
             model,
         )
     })

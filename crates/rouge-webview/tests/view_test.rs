@@ -9,6 +9,7 @@ use rouge_webview::{
     PageCommand, PageState, Placement, WebContent, WebPage, WebViewError, WebViewEvent,
     WebViewOptions, web_page, web_view,
 };
+use std::rc::Rc;
 
 const SITE: &str = "https://example.com/";
 
@@ -112,7 +113,7 @@ fn hiding_a_web_view_hides_its_page() -> TestResult {
     let hidden = signal(false);
     let (engine, mut ui) = stage(move || {
         view! {
-            <div size_full declare={Prop::Dynamic(Box::new(move || Declaration::Invisible(hidden.get())))}>
+            <div size_full declare={Prop::Dynamic(Rc::new(move || Declaration::Invisible(hidden.get())))}>
                 <web_view page={site()} w=300.0 h=200.0/>
             </div>
         }

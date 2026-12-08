@@ -60,32 +60,48 @@ fn tabs_mount_only_the_selected_panel_and_switch_by_click_and_arrows() -> TestRe
 }
 
 #[rouge_core::test]
-fn one_underline_slides_to_the_selected_tab_and_then_idles() -> TestResult {
+fn one_underline_slides_without_layout_turns_back_mid_slide_and_idles() -> TestResult {
     let (mut ui, selected) = three_tabs();
     ui.run(0.5);
     let created = ui.stats().elements_created;
     let first = ui.rect_of("tabs-tab-0")?;
-    let under = ui.rect_of("tabs-indicator")?;
+    let start = ui.rect_of("tabs-indicator")?;
     assert_eq!(
-        (under.origin.x, under.size.width, under.size.height),
+        (start.origin.x, start.size.width, start.size.height),
         (first.origin.x, first.size.width, 2.0)
     );
-    assert_eq!(under.max().y, first.max().y, "it sits on the strip's edge");
+    assert_eq!(start.max().y, first.max().y, "it sits on the strip's edge");
     selected.set(2);
     ui.advance(0.0);
     assert!(ui.is_animating(), "the underline slides");
-    ui.run(1.0);
-    let third = ui.rect_of("tabs-tab-2")?;
-    let under = ui.rect_of("tabs-indicator")?;
-    assert_eq!(
-        (under.origin.x, under.size.width),
-        (third.origin.x, third.size.width)
-    );
-    assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
     assert!(
         ui.stats().elements_created <= created + 1,
         "only the incoming panel is built"
     );
+    let (_, sliding) = ui.measure(|ui| ui.advance(0.05))?;
+    sliding.at_most(&[("layouts", 0)])?;
+    let turning = ui.rect_of("tabs-indicator")?;
+    let third = ui.rect_of("tabs-tab-2")?;
+    assert!(
+        turning.origin.x > start.origin.x && turning.origin.x < third.origin.x,
+        "part of the way: {turning:?}"
+    );
+    selected.set(1);
+    ui.advance(0.0);
+    let turned = ui.rect_of("tabs-indicator")?;
+    assert!(
+        (turned.origin.x - turning.origin.x).abs() < 0.01
+            && (turned.size.width - turning.size.width).abs() < 0.01,
+        "it turns back from where it is: {turned:?} {turning:?}"
+    );
+    let ((), settling) = ui.measure(|ui| ui.run(1.0))?;
+    settling.at_most(&[("layouts", 0)])?;
+    let (second, under) = (ui.rect_of("tabs-tab-1")?, ui.rect_of("tabs-indicator")?);
+    assert_eq!(
+        (under.origin.x, under.size.width, under.max().y),
+        (second.origin.x, second.size.width, second.max().y)
+    );
+    assert_eq!(ui.compositor_frames(1.0)?, 0, "nothing animates at rest");
     Ok(())
 }
 

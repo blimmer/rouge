@@ -4,10 +4,10 @@ use crate::popover::{FADED, dismiss_layer};
 use crate::resizable_panel::{Side, Sizing};
 use crate::snap::PROJECTION;
 use crate::tokens::Pace;
-use crate::util::{TestId, chrome};
+use crate::util::TestId;
 use rouge_core::{
     AnyView, Apply, BoxShadow, BuildCx, COMPACT_WIDTH, DelegateStyle, Div, DragAxis, DragPhase,
-    Key, LayoutTransition, Motion, Rect, Role, Size, StyleDelta, Styled, Timing, Tween, View,
+    Key, LayoutTransition, Motion, Prop, Role, StyleDelta, Styled, Timing, Tween, View, anchor,
     component, container_size, div, motion, on_back, show, switch, view,
 };
 use rouge_reactive::{
@@ -29,7 +29,7 @@ pub struct Pane {
     open: Option<Signal<bool>>,
     presented: Option<Signal<bool>>,
     home: bool,
-    test_id: Option<String>,
+    style: StyleDelta,
 }
 
 #[component]
@@ -83,7 +83,7 @@ impl Pane {
             open: None,
             presented: None,
             home: false,
-            test_id: None,
+            style: StyleDelta::default(),
         }
     }
 
@@ -111,10 +111,11 @@ impl Pane {
         self.home = true;
         self
     }
+}
 
-    pub fn test_id(mut self, id: impl Into<String>) -> Self {
-        self.test_id = Some(id.into());
-        self
+impl DelegateStyle for Pane {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
     }
 }
 
@@ -126,7 +127,7 @@ pub fn pane_place() -> Option<Memo<PanePlace>> {
 }
 
 pub fn pane_nav(test_id: Option<String>) -> Option<AnyView> {
-    PaneNav::button(test_id)
+    PaneNav::button(test_id.map(Prop::Static))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,7 +151,7 @@ pub(crate) struct PaneNav {
 }
 
 impl PaneNav {
-    pub(crate) fn button(test_id: Option<String>) -> Option<AnyView> {
+    pub(crate) fn button(test_id: Option<Prop<String>>) -> Option<AnyView> {
         let nav = use_context::<PaneNav>()?;
         let button = move |to: NavTo| {
             let (icon, name) = match to {
@@ -173,7 +174,6 @@ pub struct SplitView {
     stack_below: f32,
     leading: Option<Pane>,
     trailing: Option<Pane>,
-    test_id: Option<String>,
     style: StyleDelta,
 }
 
@@ -185,7 +185,6 @@ pub fn split_view<T: View>(children: impl FnOnce() -> T + 'static) -> SplitView 
         stack_below: COMPACT_WIDTH,
         leading: None,
         trailing: None,
-        test_id: None,
         style: StyleDelta::default(),
     }
 }
@@ -212,7 +211,11 @@ impl SplitView {
     }
 }
 
-chrome!(SplitView);
+impl DelegateStyle for SplitView {
+    fn style_target(&mut self) -> &mut (impl Styled + Default) {
+        &mut self.style
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Placed {
@@ -272,10 +275,10 @@ fn split_layout(
 
 impl View for SplitView {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (space, id) = (signal(Size::ZERO), self.test_id);
+        let (space, id) = (anchor(), self.style.test_id.clone());
         let (stack_below, min_primary) = (self.stack_below, self.min_primary);
         let outer = container_size();
-        let span = memo(move || match space.get().width {
+        let span = memo(move || match space.size().width {
             0.0 => outer.get().width,
             measured => measured,
         });
@@ -388,7 +391,7 @@ impl View for SplitView {
         let leading = leading.map(|(placed, pane)| side(pane, placed, Side::Left, span));
         let trailing = trailing.map(|(placed, pane)| side(pane, placed, Side::Right, span));
         let root = view! {
-            <div test_id?=id relative flex size_full overflow_hidden track_size=space>
+            <div relative flex size_full overflow_hidden anchor=space>
                 {primary}
                 {scrim}
                 {leading}
@@ -406,7 +409,7 @@ fn side(pane: Pane, placed: Placed, side: Side, span: Memo<f32>) -> Div {
         min,
         max,
         home,
-        test_id,
+        style,
         ..
     } = pane;
     let Placed {
@@ -457,9 +460,9 @@ fn side(pane: Pane, placed: Placed, side: Side, span: Memo<f32>) -> Div {
     let handle = Sizing::new(side, width, min, max)
         .handle()
         .when(move || place.get() != PanePlace::Beside, Styled::hidden);
-    let (bounds, armed, origin) = (signal(Rect::ZERO), signal(false), signal(0.0));
+    let (armed, origin) = (signal(false), signal(0.0));
     let panel = view! {
-        <div test_id?=test_id absolute top=0.0 bottom=0.0 w={move || extent.get()} flex col bg=Role::Canvas
+        <div absolute top=0.0 bottom=0.0 w={move || extent.get()} flex col bg=Role::Canvas
              translate_x=x contain
              when=(move || place.get() == PanePlace::Drawer, |style| style.shadow(BoxShadow::lg()))
              when=(move || settled.get(), Styled::hidden)
@@ -475,15 +478,13 @@ fn side(pane: Pane, placed: Placed, side: Side, span: Memo<f32>) -> Div {
     }
     .when_some(nav, Div::provide)
     .provide(Placement(place))
-    .track_bounds(bounds)
     .drag_axis(DragAxis::Horizontal)
     .on_drag(move |event| match event.phase {
         DragPhase::Start => {
-            let bounds = bounds.get_untracked();
             let from_edge = if side == Side::Left {
-                bounds.max().x - event.start.x
+                event.size.width - event.local_start.x
             } else {
-                event.start.x - bounds.origin.x
+                event.local_start.x
             };
             armed.set(place.get_untracked() != PanePlace::Beside && from_edge <= EDGE);
             origin.set(x.get());
@@ -503,11 +504,12 @@ fn side(pane: Pane, placed: Placed, side: Side, span: Memo<f32>) -> Div {
         DragPhase::Cancel if armed.get_untracked() => x.set(0.0),
         DragPhase::Move | DragPhase::End | DragPhase::Cancel => {}
     });
-    if side == Side::Left {
+    let panel = if side == Side::Left {
         panel.left(0.0)
     } else {
         panel.right(0.0)
-    }
+    };
+    style.apply(panel)
 }
 
 fn slide(x: Motion, settled: Signal<bool>, visible: bool, glides: bool, closed: f32) {

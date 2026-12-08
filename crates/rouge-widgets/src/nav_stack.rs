@@ -2,8 +2,8 @@ use crate::snap::PROJECTION;
 use crate::tokens::Pace;
 use crate::util::TestId;
 use rouge_core::{
-    AnyView, Apply, BoxShadow, BuildCx, DelegateStyle, Div, DragAxis, DragPhase, Key, Motion,
-    MotionProp, Pose, Rect, Role, Styled, Timing, View, component, container_size, div, each,
+    AnyView, BoxShadow, BuildCx, DelegateStyle, Div, DragAxis, DragPhase, Key, Motion, MotionProp,
+    Pose, Prop, Role, StyleDelta, Styled, Timing, View, component, container_size, div, each,
     motion, route, view, window_handle,
 };
 use rouge_reactive::{Callback, Memo, Signal, memo, on_cleanup, signal, untrack};
@@ -56,17 +56,15 @@ struct Entry {
 }
 
 pub struct NavStack {
-    root: Div,
     routes: Vec<Route>,
-    test_id: Option<String>,
+    style: StyleDelta,
 }
 
 #[component]
 pub fn nav_stack() -> NavStack {
     NavStack {
-        root: view! { <div relative overflow_hidden/> },
         routes: Vec::new(),
-        test_id: None,
+        style: StyleDelta::default(),
     }
 }
 
@@ -80,16 +78,9 @@ impl NavStack {
     }
 }
 
-impl NavStack {
-    pub fn test_id(mut self, id: impl Into<String>) -> Self {
-        self.test_id = Some(id.into());
-        self
-    }
-}
-
 impl DelegateStyle for NavStack {
     fn style_target(&mut self) -> &mut (impl Styled + Default) {
-        &mut self.root
+        &mut self.style
     }
 }
 
@@ -153,10 +144,10 @@ impl Deck {
         }
     }
 
-    fn screen(self, entry: &Entry, page: &Page, id: Option<String>) -> Div {
+    fn screen(self, entry: &Entry, page: &Page, id: Option<Prop<String>>) -> Div {
         let (path, window) = (Rc::<str>::from(entry.path.as_str()), container_size());
         let width = move || window.get_untracked().width;
-        let (x, bounds, armed) = (motion(0.0), signal(Rect::ZERO), signal(false));
+        let (x, armed) = (motion(0.0), signal(false));
         let pushed = untrack(|| self.depth(&path)) > 0;
         if pushed && self.settled.get_untracked() {
             x.set(width());
@@ -203,7 +194,7 @@ impl Deck {
         };
         let screen = view! {
             <div test_id?=id.part(format_args!("page-{path}")) absolute inset=0.0 bg=Role::Canvas translate_x=x
-                 track_bounds=bounds when=(buried, Styled::invisible)>
+                 when=(buried, Styled::invisible)>
                 {content}
             </div>
         };
@@ -217,7 +208,7 @@ impl Deck {
             .drag_axis(DragAxis::Horizontal)
             .on_drag(move |event| match event.phase {
                 DragPhase::Start => {
-                    armed.set(event.start.x - bounds.get_untracked().origin.x <= EDGE);
+                    armed.set(event.local_start.x <= EDGE);
                 }
                 DragPhase::Move if armed.get_untracked() => x.set(event.translation.x.max(0.0)),
                 DragPhase::End if armed.get_untracked() => {
@@ -236,7 +227,11 @@ impl Deck {
 
 impl View for NavStack {
     fn build(self, cx: &mut BuildCx<'_>) {
-        let (routes, id, path) = (Rc::<[Route]>::from(self.routes), self.test_id, route());
+        let (routes, id, path) = (
+            Rc::<[Route]>::from(self.routes),
+            self.style.test_id.clone(),
+            route(),
+        );
         let stack = memo({
             let routes = routes.clone();
             move || resolve(&routes, &path.get())
@@ -247,20 +242,18 @@ impl View for NavStack {
             settled: signal(false),
         };
         let away = Pose::new().translate_x(container_size().get_untracked().width);
-        let screens = {
-            let id = id.clone();
-            view! {
-                <each items={move || stack.get()} key={|entry: &Entry| entry.path.clone()} let:entry
-                     exit=(away, Pace::Exit)>
-                    {
-                        let entry = entry.get_untracked();
-                        deck.screen(&entry, &routes[entry.route].page, id.clone())
-                    }
-                </each>
-            }
+        let screens = view! {
+            <each items={move || stack.get()} key={|entry: &Entry| entry.path.clone()} let:entry
+                 exit=(away, Pace::Exit)>
+                {
+                    let entry = entry.get_untracked();
+                    deck.screen(&entry, &routes[entry.route].page, id.clone())
+                }
+            </each>
         };
-        self.root
-            .when_some(id, Div::test_id)
+        let root = view! { <div relative overflow_hidden/> };
+        self.style
+            .apply(root)
             .on_key_down(move |event| {
                 let top =
                     stack.with_untracked(|stack| stack.last().map(|entry| entry.path.clone()));
