@@ -18,6 +18,7 @@ all-features = true
 default = ["all-languages"]
 all-languages = ["rouge-widgets/all-languages", "rouge-syntax?/all-languages", "rouge-markdown?/all-languages"]
 markdown = ["syntax", "rouge-widgets/markdown", "dep:rouge-markdown"]
+notifications = ["dep:notify-rust"]
 open-url = ["dep:block2", "dep:open"]
 syntax = ["rouge-widgets/syntax", "dep:rouge-syntax"]
 emoji-font = ["rouge-widgets/emoji-font"]
@@ -61,7 +62,9 @@ arboard.workspace = true
 image.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+futures-lite = "2"
+notify-rust = { workspace = true, optional = true }
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 accesskit_android = { version = "0.9.1", features = ["embedded-dex"] }
@@ -92,7 +95,7 @@ web-sys = { version = "0.3", features = [
     "AddEventListenerOptions", "Clipboard", "ClipboardEvent", "CompositionEvent", "CssStyleDeclaration",
     "DataTransfer", "Document", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement",
     "HtmlElement", "HtmlTextAreaElement", "InputEvent", "KeyboardEvent", "Location", "MediaQueryList",
-    "MediaQueryListEvent", "Navigator", "Performance", "PointerEvent", "ResizeObserver",
+    "MediaQueryListEvent", "Navigator", "Notification", "NotificationOptions", "NotificationPermission", "Performance", "PointerEvent", "ResizeObserver",
     "ResizeObserverBoxOptions", "ResizeObserverEntry", "ResizeObserverOptions", "ResizeObserverSize",
     "Storage", "UrlSearchParams", "WebGl2RenderingContext", "WheelEvent", "Window", "console",
 ] }
@@ -102,6 +105,7 @@ workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.22.1", default-features = false }
+notify-rust = { workspace = true, optional = true, features = ["preview-macos-un"] }
 objc2 = "0.6.3"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData"] }
@@ -112,7 +116,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-graphics", "CALayer", "CAMetalLayer", "CATransaction"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-rouge = { path = ".", features = ["persist", "updater", "webview"] }
+rouge = { path = ".", features = ["notifications", "persist", "updater", "webview"] }
 rouge-update = { workspace = true, features = ["http", "testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
@@ -121,7 +125,7 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 winit.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-rouge = { path = ".", features = ["persist", "webview"] }
+rouge = { path = ".", features = ["notifications", "persist", "webview"] }
 gloo-timers = { version = "0.4", features = ["futures"] }
 wasm-bindgen-test = "0.3"
 web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ClipboardEventInit", "DataTransfer", "History", "HtmlElement", "ImageData", "MouseEventInit", "PointerEventInit", "WebglLoseContext"] }

@@ -1,4 +1,6 @@
 use super::{App, AppError};
+#[cfg(feature = "notifications")]
+use crate::notification::{MemoryNotifier, provide_notifier};
 use crate::platform::{default_menus, window_root};
 use rouge_core::testing::{TestUiBuilder, Transcript};
 use rouge_reactive::Runtime;
@@ -11,6 +13,8 @@ use std::fs::read_to_string as read_file;
 use std::io::{read_to_string, stdin};
 use std::mem::take;
 use std::path::PathBuf;
+#[cfg(feature = "notifications")]
+use std::rc::Rc;
 
 pub(crate) const SCRIPT: &str = "ROUGE_SCRIPT";
 const SHOTS: &str = "ROUGE_SHOTS";
@@ -45,7 +49,7 @@ impl App {
             .fonts(take(&mut self.fonts))
             .menus(default_menus(take(&mut self.menus)))
             .warm(take(&mut self.warmup))
-            .build(move || window_root(title, bar, false, root, || {}));
+            .build(move || window_root(title, bar, false, root, provide_script_services));
         if let Some(shots) = shots {
             ui.shots_into(shots);
         }
@@ -72,4 +76,9 @@ impl App {
         });
         failed.map_or(Ok(()), Err)
     }
+}
+
+fn provide_script_services() {
+    #[cfg(feature = "notifications")]
+    provide_notifier(Rc::new(MemoryNotifier::default()));
 }

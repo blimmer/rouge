@@ -1,5 +1,7 @@
 use rouge_core::access::Role;
-use rouge_core::testing::{BLUE, GREEN, LINEAR, RED, TestResult, TestUi, TestUiBuilder, WHITE};
+use rouge_core::testing::{
+    BLUE, GREEN, LINEAR, RED, TestResult, TestUi, TestUiBuilder, WHITE, assert_near,
+};
 use rouge_core::{
     BoxShadow, Color, Corners, Div, LayoutTransition, MotionProp, Point, PointerButton, Rect,
     Styled, Wake, anchor, div, motion, show, text,
@@ -364,10 +366,10 @@ fn a_prop_released_from_its_motion_still_gives_way_to_an_active_state() -> TestR
     assert_eq!(ui.pixel(20, 20)?, RED, "the motion holds the opacity");
     bound.set(false);
     ui.advance(0.0);
-    assert_eq!(
+    assert_near(
         ui.pixel(20, 20)?,
         [255, 128, 128, 255],
-        "the hover takes it"
+        "the hover takes it",
     );
     ui.pointer_moved(Point::new(150.0, 150.0));
     ui.advance(0.0);

@@ -3,14 +3,13 @@ use super::pacing::{FramePacing, Pacing};
 use super::{Commit, Compositor, CompositorEvent, SurfaceOp};
 use crate::timing::CompositeTiming;
 #[cfg(not(target_arch = "wasm32"))]
-use rouge_render::GpuError;
-#[cfg(not(target_arch = "wasm32"))]
 use rouge_render::headless::{Image, read_texture};
 use rouge_render::{
-    Acquire, AtlasUploads, Color, Command, Gpu, Pipelines, Presenting, Rect, RenderMemory,
-    RenderStats, Renderer, SurfaceId, SurfaceStatus, Surfaces, Target, TextureFormat, Trim,
-    Viewport,
+    Acquire, AtlasUploads, Color, Gpu, Pipelines, Presenting, Rect, RenderMemory, RenderStats,
+    Renderer, SurfaceId, SurfaceStatus, Surfaces, Target, TextureFormat, Trim, Viewport,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use rouge_render::{Command, GpuError};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -189,6 +188,7 @@ impl CompositorActor {
         Some(read_texture(&self.gpu, open.target.as_ref()?.texture()?))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn commands(&mut self, window: WindowId, now: f64) -> Option<Vec<Command>> {
         let open = find(&mut self.windows, window)?;
         let scene = (open.compositor).scene(None, open.scale, now);

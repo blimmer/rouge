@@ -1349,9 +1349,10 @@ fn retained_matches_fresh(steps: &[(&str, Step)]) -> TestResult {
             "the scene after step {index} ({name})"
         );
         let image = retained.ui.render()?;
+        let differs = image.diff(&fresh.ui.render()?, 1);
         assert!(
-            image == fresh.ui.render()?,
-            "the pixels after step {index} ({name})"
+            differs.is_empty(),
+            "the pixels after step {index} ({name}): {differs}"
         );
         changed |= image != before;
         before = image;

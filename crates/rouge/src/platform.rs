@@ -46,6 +46,8 @@ mod editing;
 mod touch;
 
 use crate::app::{App, AppError, RootFn};
+#[cfg(feature = "notifications")]
+use crate::notification::provide_system_notifier;
 use rouge_core::{AnyView, Cursor, Menu, Styled, View, div, safe_area, window_handle};
 #[cfg(feature = "webview")]
 use rouge_webview::{SystemEngine, WebEngine, provide_web_engine};
@@ -159,6 +161,8 @@ pub(crate) fn window_root(
     provide_engine: impl FnOnce(),
 ) -> AnyView {
     provide_engine();
+    #[cfg(feature = "notifications")]
+    provide_system_notifier();
     let handle = window_handle();
     handle.set_title(title);
     let root = safe_area_root(menu_root(menus, root()));

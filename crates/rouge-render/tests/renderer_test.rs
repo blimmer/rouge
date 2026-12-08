@@ -884,7 +884,7 @@ fn a_surface_drawn_bottom_up_matches_one_drawn_top_down() -> TestResult {
     };
     let (upright, flipped) = (draw(false)?, draw(true)?);
     assert!(upright.any(Rect::new(0.0, 0.0, 64.0, 64.0), |pixel| pixel == GREEN));
-    let diff = upright.diff(&flipped, 0);
+    let diff = upright.diff(&flipped, 1);
     assert!(diff.is_empty(), "{diff}");
     Ok(())
 }

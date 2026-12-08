@@ -4,6 +4,8 @@ mod changes;
 #[cfg(devtools)]
 mod devtools;
 mod driver;
+#[cfg(feature = "notifications")]
+pub mod notification;
 #[cfg(feature = "persist")]
 pub mod persist;
 pub mod platform;
@@ -27,6 +29,8 @@ pub use rouge_widgets as widgets;
 
 pub mod prelude {
     pub use crate::app::{App, WindowOptions};
+    #[cfg(feature = "notifications")]
+    pub use crate::notification::{Notification, notify};
     #[cfg(feature = "persist")]
     pub use crate::persist::{app_storage, persisted, provide_storage};
     #[cfg(feature = "updater")]
