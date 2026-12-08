@@ -73,6 +73,27 @@ fn sticky_header_is_pushed_by_the_next_file_and_collapse_keeps_navigation_live()
 }
 
 #[rouge::test]
+fn a_fling_within_a_file_wakes_the_review_only_where_what_it_shows_changes() -> TestResult {
+    let mut ui = review(&patch()?);
+    ui.hover_on("diff-scroll")?;
+    ui.flick(Point::new(0.0, -40.0), 0.05);
+    let coast = ui.coast(600)?;
+    assert!(ui.bounds_of("diff-sticky-file-0").is_some());
+    assert!(
+        coast.frames > 30,
+        "the fling coasted for {} frames",
+        coast.frames
+    );
+    assert!(
+        coast.quiet * 2 > coast.frames,
+        "{} quiet frames of {}",
+        coast.quiet,
+        coast.frames
+    );
+    Ok(())
+}
+
+#[rouge::test]
 fn group_hover_reveals_comment_control_and_editor_submits_a_local_comment() -> TestResult {
     let mut ui = review(&patch()?);
     let clipboard = MemoryClipboard::new();

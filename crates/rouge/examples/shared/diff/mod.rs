@@ -79,7 +79,7 @@ struct Review {
     comments: Signal<Vec<(Selection, String)>>,
     rows: Signal<Range<usize>>,
     presentation: Memo<Rc<Presentation>>,
-    offset: Memo<f32>,
+    scroll: ScrollHandle,
     active_file: Memo<usize>,
     active: Selector<usize>,
 }
@@ -94,9 +94,23 @@ impl Review {
 
         let presentation =
             memo(move || Rc::new(document.with(|d| collapsed.with(|c| d.present(split.get(), c)))));
-        let offset = memo(move || list.scroll_state().with(|state| state.offset.y.round()));
-        let active_file =
-            memo(move || presentation.with(|p| p.file_at(offset.get(), |row| list.row_top(row))));
+        let scroll = list.scroll_handle();
+        let active_file = scroll.fenced_memo(move |offset| {
+            presentation.with(|p| {
+                let file = p.file_at(offset.y, |row| list.row_top(row));
+                let rows = p.file_rows(file);
+                let lo = match file {
+                    0 => f32::NEG_INFINITY,
+                    _ => list.row_top(rows.start),
+                };
+                let hi = if rows.end >= p.len() {
+                    f32::INFINITY
+                } else {
+                    list.row_top(rows.end).next_down()
+                };
+                (file, RectFence::vertical(SpanFence::between(lo, hi)))
+            })
+        });
         let selected = signal(None);
         Review {
             document,
@@ -110,7 +124,7 @@ impl Review {
             comments: signal(Vec::new()),
             rows: signal(0..0),
             presentation,
-            offset,
+            scroll,
             active_file,
             active: selector(move || active_file.get()),
         }
@@ -134,7 +148,7 @@ impl Review {
         let top = self.list.row_top(row);
         self.collapsed
             .update(|collapsed| collapsed[file] = !collapsed[file]);
-        if top < self.offset.get_untracked() {
+        if top < untrack(|| self.scroll.offset().y.round()) {
             self.list.scroll_to_row(row, Align::Top);
         }
     }
@@ -315,13 +329,12 @@ fn sidebar(review: Review) -> Div {
 
 fn diff_pane(review: Review) -> Div {
     let presentation = review.presentation;
-    let rows = virtual_list(
-        move || presentation.with(|p| p.len()),
-        move |index| presentation.with(|p| p.row(index).map_or(0.0, |row| row.height())),
-        move |index| row(review, index),
-    )
-    .handle(review.list)
-    .track_rows(review.rows);
+    let height =
+        move |index: usize| presentation.with(|p| p.row(index).map_or(0.0, |row| row.height()));
+    let rows = move || presentation.with(|p| p.len());
+    let rows = virtual_list(rows, height, move |index| row(review, index))
+        .handle(review.list)
+        .track_rows(review.rows);
     let rows = div()
         .test_id("diff-scroll")
         .absolute()
@@ -331,7 +344,7 @@ fn diff_pane(review: Review) -> Div {
         .bottom(0.0)
         .child(
             scroll_view(rows)
-                .scroll_state(review.list.scroll_state())
+                .scroll_handle(review.list.scroll_handle())
                 .size_full(),
         );
     div()
@@ -351,12 +364,19 @@ fn diff_pane(review: Review) -> Div {
 }
 
 fn sticky_header(review: Review) -> Div {
-    let push = memo(move || {
+    let edge = memo(move || {
         let rows = review
             .presentation
             .with(|p| p.file_rows(review.active_file.get()));
-        let bottom = review.list.row_top(rows.end);
-        (bottom - review.offset.get() - HEADER_HEIGHT).min(0.0)
+        review.list.row_top(rows.end) - HEADER_HEIGHT
+    });
+    let clear = review.scroll.y_below(move || edge.get() - 1.0);
+    let push = memo(move || {
+        if clear.get() {
+            0.0
+        } else {
+            (edge.get() - review.scroll.offset().y.round()).min(0.0)
+        }
     });
     let bar = move || {
         header_bar(review, review.active_file.get())
