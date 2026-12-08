@@ -58,8 +58,8 @@ pub use control::{Each, IntoItems, Show, Switch, dynamic, each, overlay, show, s
 pub use editable::{EditBinding, Editable, EditableDocument, editable, editable_document};
 pub use event::{
     Chord, ChordError, Cursor, DragAxis, DragEvent, DragPhase, FileDropEvent, FileDropPhase,
-    FocusEvent, ImeEvent, IntoChord, Key, KeyEvent, Modifiers, PinchEvent, PointerButton,
-    PointerEvent, ScrollEvent, TouchPhase, is_apple, set_apple,
+    FocusEvent, ImeEvent, IntoChord, Key, KeyConvention, KeyEvent, Modifiers, PinchEvent,
+    PointerButton, PointerEvent, ScrollEvent, TouchPhase, key_convention,
 };
 pub use explain::{Explanation, PatchEvent};
 pub use focus::{FocusHandle, focus_handle};

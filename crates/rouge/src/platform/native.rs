@@ -192,6 +192,7 @@ pub fn modifiers(state: ModifiersState) -> Modifiers {
         ctrl: state.control_key(),
         alt: state.alt_key(),
         meta: state.super_key(),
+        command: false,
     }
 }
 

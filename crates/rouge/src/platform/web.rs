@@ -9,7 +9,6 @@ pub use host::Mounted;
 
 use super::Platform;
 use crate::app::{App, AppError};
-pub(crate) use host::detect_apple;
 use host::{mount, run};
 use rouge_core::Key;
 #[cfg(feature = "open-url")]

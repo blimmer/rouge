@@ -42,7 +42,7 @@ impl Menu {
             .map(|&(action, title, key, shift)| {
                 let modifiers = Modifiers {
                     shift,
-                    ..Modifiers::command_key()
+                    ..Modifiers::COMMAND
                 };
                 MenuItem::action(title, action).shortcut(Chord::new(Key::character(key), modifiers))
             })
@@ -57,7 +57,7 @@ impl Menu {
         }
         items.push(
             MenuItem::callback(format!("Quit {name}"), || window_handle().quit())
-                .shortcut(Chord::new(Key::character("q"), Modifiers::command_key())),
+                .shortcut(Chord::new(Key::character("q"), Modifiers::COMMAND)),
         );
         Menu::new(name, items)
     }
@@ -222,7 +222,7 @@ impl EditAction {
         let Key::Character(key) = &event.key else {
             return None;
         };
-        if !event.modifiers.command() {
+        if !event.command() {
             return None;
         }
         if key == "y" {

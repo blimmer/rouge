@@ -13,8 +13,8 @@ use accesskit_winit::{Adapter, WindowEvent as AccessEvent};
 use pollster::block_on;
 use rouge_core::access::TreeUpdate;
 use rouge_core::{
-    CompositorEvent, Decorations, FileDropPhase, Font, ImeEvent, InputKind, Key, KeyEvent, Menu,
-    Modifiers, Pacing, WindowCommand, WindowId as LinkWindow,
+    CompositorEvent, Decorations, FileDropPhase, Font, ImeEvent, InputKind, Key, KeyConvention,
+    KeyEvent, Menu, Modifiers, Pacing, WindowCommand, WindowId as LinkWindow,
 };
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
@@ -194,6 +194,7 @@ impl Runner {
             } else {
                 InputKind::Pointer
             },
+            convention: KeyConvention::default(),
             menus: &self.menus,
             fonts: &self.fonts,
             system_fonts: self.system_fonts,

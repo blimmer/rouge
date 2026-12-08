@@ -10,8 +10,8 @@ use rouge_core::access::TreeUpdate;
 use rouge_core::text::TextSystem;
 use rouge_core::{
     AnyView, Appearance, Clipboard, Commit, CompositorActor, CompositorEvent, Credit, Events, Font,
-    InputKind, Mailbox, Menu, Message, Pacing, Ui, Wake, WindowCommand, WindowConfig, WindowId,
-    mailbox,
+    InputKind, KeyConvention, Mailbox, Menu, Message, Pacing, Ui, Wake, WindowCommand,
+    WindowConfig, WindowId, mailbox,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use rouge_core::{ThreadError, spawn};
@@ -64,6 +64,7 @@ pub(crate) struct Setup<'a> {
     pub(crate) epoch: Instant,
     pub(crate) appearance: Appearance,
     pub(crate) input: InputKind,
+    pub(crate) convention: KeyConvention,
     pub(crate) menus: &'a [Menu],
     pub(crate) fonts: &'a [Font],
     pub(crate) system_fonts: bool,
@@ -243,6 +244,7 @@ impl Driver {
             epoch,
             appearance,
             input,
+            convention,
             menus,
             fonts,
             system_fonts,
@@ -279,7 +281,7 @@ impl Driver {
         for font in fonts {
             text.add_font(font.clone());
         }
-        let mut ui = Ui::with_input(logical, input, appearance, text, root);
+        let mut ui = Ui::with_input(logical, input, convention, appearance, text, root);
         ui.set_epoch(epoch);
         ui.resize(pixels, scale);
         ui.set_clipboard(clipboard);

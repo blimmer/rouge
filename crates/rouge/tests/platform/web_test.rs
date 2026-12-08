@@ -3,7 +3,8 @@
 use rouge::core::text::TextSystem;
 use rouge::core::view;
 use rouge::core::{
-    Appearance, Cursor, InputKind, Key, Point, Rect, Size, Styled, Ui, div, image, text,
+    Appearance, Cursor, InputKind, Key, KeyConvention, Point, Rect, Size, Styled, Ui, div, image,
+    text,
 };
 use rouge::platform::web::{css_cursor, dom_key};
 use rouge::reactive::Runtime;
@@ -51,6 +52,7 @@ fn bundled_font_shapes_on_the_first_ui_frame() {
     let mut ui = Ui::with_input(
         Size::new(160.0, 40.0),
         InputKind::default(),
+        KeyConvention::default(),
         Appearance::Light,
         fonts,
         || view! { <text font="Inter">"Rouge"</text> },

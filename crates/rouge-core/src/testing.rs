@@ -4,7 +4,7 @@ use crate::compositor::{
     CompositorActor, CompositorEvent, Credit, Message, Pacing, WindowConfig, WindowId,
 };
 use crate::container::InputKind;
-use crate::event::{FileDropPhase, PointerButton, TouchPhase};
+use crate::event::{FileDropPhase, KeyConvention, PointerButton, TouchPhase};
 use crate::explain::Explanation;
 use crate::inspect::{
     Actor, DRAG_STEPS, Gesture, Journal, Missing, Stage, Step, Target as On, drag_pointer,
@@ -81,6 +81,7 @@ pub struct TestUiBuilder {
     clear: Color,
     interval: f64,
     input: InputKind,
+    convention: KeyConvention,
     appearance: Appearance,
     warmup: Warmup,
 }
@@ -98,6 +99,7 @@ impl Default for TestUiBuilder {
             clear: Color::TRANSPARENT,
             interval: STEP,
             input: InputKind::default(),
+            convention: KeyConvention::default(),
             appearance: Appearance::Light,
             warmup: Warmup::default(),
         }
@@ -145,6 +147,11 @@ impl TestUiBuilder {
         self
     }
 
+    pub fn convention(mut self, convention: KeyConvention) -> Self {
+        self.convention = convention;
+        self
+    }
+
     pub fn appearance(mut self, appearance: Appearance) -> Self {
         self.appearance = appearance;
         self
@@ -176,17 +183,24 @@ impl TestUiBuilder {
         for font in self.fonts {
             text.add_font(font);
         }
-        let mut ui = Ui::with_input(self.size, input, self.appearance, text, || {
-            if let Some(palette) = palette {
-                Theme::current().set(palette);
-            }
-            for setup in self.setup {
-                setup();
-            }
-            let (view, value) = root();
-            extra = Some(value);
-            view
-        });
+        let mut ui = Ui::with_input(
+            self.size,
+            input,
+            self.convention,
+            self.appearance,
+            text,
+            || {
+                if let Some(palette) = palette {
+                    Theme::current().set(palette);
+                }
+                for setup in self.setup {
+                    setup();
+                }
+                let (view, value) = root();
+                extra = Some(value);
+                view
+            },
+        );
         ui.pin_clock(0.0);
         ui.set_device_scale(self.scale);
         ui.bind_menus(&self.menus);

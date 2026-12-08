@@ -358,7 +358,7 @@ impl Tool {
         let Key::Character(key) = &event.key else {
             return None;
         };
-        if !event.modifiers.command() || event.modifiers.alt {
+        if !event.command() || event.modifiers.alt {
             return None;
         }
         let pressed = (key.to_ascii_lowercase(), event.modifiers.shift);

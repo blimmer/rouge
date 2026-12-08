@@ -131,8 +131,8 @@ fn pane(room: Room, member: Member, kinds: Kinds) -> impl View {
         .selection_color(member.color().with_alpha(0.35))
         .on_key_down(move |event| {
             let mark = match &event.key {
-                Key::Character(key) if event.modifiers.command() && key == "b" => kinds.bold,
-                Key::Character(key) if event.modifiers.command() && key == "i" => kinds.italic,
+                Key::Character(key) if event.command() && key == "b" => kinds.bold,
+                Key::Character(key) if event.command() && key == "i" => kinds.italic,
                 _ => return,
             };
             toggle_mark(&shortcuts, mark);

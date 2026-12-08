@@ -1,19 +1,59 @@
+use rouge_reactive::expect_context;
 use rouge_render::{Point, Size};
 use std::cell::Cell;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 
-static APPLE: AtomicBool = AtomicBool::new(cfg!(any(target_os = "macos", target_os = "ios")));
-
-pub fn is_apple() -> bool {
-    APPLE.load(Ordering::Relaxed)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyConvention {
+    Apple,
+    Standard,
 }
 
-pub fn set_apple(apple: bool) {
-    APPLE.store(apple, Ordering::Relaxed);
+impl Default for KeyConvention {
+    fn default() -> Self {
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
+            KeyConvention::Apple
+        } else {
+            KeyConvention::Standard
+        }
+    }
+}
+
+impl KeyConvention {
+    pub fn resolve(self, modifiers: Modifiers) -> Modifiers {
+        let physical = Modifiers {
+            command: false,
+            ..modifiers
+        };
+        match (modifiers.command, self) {
+            (false, _) => physical,
+            (true, KeyConvention::Apple) => physical.with(Modifiers::META),
+            (true, KeyConvention::Standard) => physical.with(Modifiers::CTRL),
+        }
+    }
+
+    pub fn command(self, modifiers: Modifiers) -> bool {
+        let modifiers = self.resolve(modifiers);
+        match self {
+            KeyConvention::Apple => modifiers.meta,
+            KeyConvention::Standard => modifiers.ctrl,
+        }
+    }
+
+    pub fn word(self, modifiers: Modifiers) -> bool {
+        let modifiers = self.resolve(modifiers);
+        match self {
+            KeyConvention::Apple => modifiers.alt,
+            KeyConvention::Standard => modifiers.ctrl,
+        }
+    }
+}
+
+pub fn key_convention() -> KeyConvention {
+    expect_context::<KeyConvention>()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,22 +71,25 @@ pub struct Modifiers {
     pub ctrl: bool,
     pub alt: bool,
     pub meta: bool,
+    pub command: bool,
 }
 
 impl Modifiers {
-    pub const NONE: Modifiers = Modifiers::new(false, false, false, false);
-    pub const SHIFT: Modifiers = Modifiers::new(true, false, false, false);
-    pub const CTRL: Modifiers = Modifiers::new(false, true, false, false);
-    pub const ALT: Modifiers = Modifiers::new(false, false, true, false);
-    pub const META: Modifiers = Modifiers::new(false, false, false, true);
+    pub const NONE: Modifiers = Modifiers::new(false, false, false, false, false);
+    pub const SHIFT: Modifiers = Modifiers::new(true, false, false, false, false);
+    pub const CTRL: Modifiers = Modifiers::new(false, true, false, false, false);
+    pub const ALT: Modifiers = Modifiers::new(false, false, true, false, false);
+    pub const META: Modifiers = Modifiers::new(false, false, false, true, false);
+    pub const COMMAND: Modifiers = Modifiers::new(false, false, false, false, true);
 
     #[expect(clippy::fn_params_excessive_bools)]
-    const fn new(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
+    const fn new(shift: bool, ctrl: bool, alt: bool, meta: bool, command: bool) -> Modifiers {
         Modifiers {
             shift,
             ctrl,
             alt,
             meta,
+            command,
         }
     }
 
@@ -56,23 +99,8 @@ impl Modifiers {
             self.ctrl || other.ctrl,
             self.alt || other.alt,
             self.meta || other.meta,
+            self.command || other.command,
         )
-    }
-
-    pub fn command_key() -> Modifiers {
-        if is_apple() {
-            Modifiers::META
-        } else {
-            Modifiers::CTRL
-        }
-    }
-
-    pub fn command(&self) -> bool {
-        if is_apple() { self.meta } else { self.ctrl }
-    }
-
-    pub fn word(&self) -> bool {
-        if is_apple() { self.alt } else { self.ctrl }
     }
 }
 
@@ -114,6 +142,7 @@ pub struct KeyEvent {
     pub modifiers: Modifiers,
     pub text: Option<String>,
     pub repeat: bool,
+    pub(crate) convention: KeyConvention,
     pub(crate) stopped: Cell<bool>,
 }
 
@@ -124,8 +153,27 @@ impl KeyEvent {
             modifiers: Modifiers::NONE,
             text: None,
             repeat: false,
+            convention: KeyConvention::default(),
             stopped: Cell::new(false),
         }
+    }
+
+    pub fn convention(&self) -> KeyConvention {
+        self.convention
+    }
+
+    pub fn command(&self) -> bool {
+        self.convention.command(self.modifiers)
+    }
+
+    pub fn word(&self) -> bool {
+        self.convention.word(self.modifiers)
+    }
+
+    pub(crate) fn with_convention(mut self, convention: KeyConvention) -> Self {
+        self.convention = convention;
+        self.modifiers = convention.resolve(self.modifiers);
+        self
     }
 
     pub fn typed(text: &str) -> Self {
@@ -171,14 +219,15 @@ impl Chord {
         value.parse()
     }
 
-    pub fn display(&self) -> String {
-        let mac = is_apple();
+    pub fn display(&self, convention: KeyConvention) -> String {
+        let mac = convention == KeyConvention::Apple;
+        let modifiers = convention.resolve(self.modifiers);
         let mut parts = Vec::new();
         for (enabled, label) in [
-            (self.modifiers.ctrl, if mac { "⌃" } else { "Ctrl" }),
-            (self.modifiers.alt, if mac { "⌥" } else { "Alt" }),
-            (self.modifiers.shift, if mac { "⇧" } else { "Shift" }),
-            (self.modifiers.meta, if mac { "⌘" } else { "Super" }),
+            (modifiers.ctrl, if mac { "⌃" } else { "Ctrl" }),
+            (modifiers.alt, if mac { "⌥" } else { "Alt" }),
+            (modifiers.shift, if mac { "⇧" } else { "Shift" }),
+            (modifiers.meta, if mac { "⌘" } else { "Super" }),
         ] {
             if enabled {
                 parts.push(label.to_owned());
@@ -211,10 +260,14 @@ impl Chord {
     }
 
     pub fn matches(&self, event: &KeyEvent) -> bool {
+        let (wanted, held) = (
+            event.convention.resolve(self.modifiers),
+            event.convention.resolve(event.modifiers),
+        );
         let typed = matches!(self.key, Key::Character(_));
-        let shift = typed || self.modifiers.shift == event.modifiers.shift;
+        let shift = typed || wanted.shift == held.shift;
         let rest = |m: Modifiers| (m.ctrl, m.alt, m.meta);
-        self.key == event.key && shift && rest(self.modifiers) == rest(event.modifiers)
+        self.key == event.key && shift && rest(wanted) == rest(held)
     }
 }
 
@@ -225,8 +278,10 @@ impl Display for Chord {
             alt,
             shift,
             meta,
+            command,
         } = self.modifiers;
         let held = [
+            (command, "Cmd"),
             (ctrl, "Ctrl"),
             (alt, "Alt"),
             (shift, "Shift"),
@@ -274,7 +329,7 @@ impl FromStr for Chord {
         for part in chord.split('-').map(str::trim) {
             let lower = part.to_lowercase();
             let named = match lower.as_str() {
-                "cmd" | "command" | "secondary" => Err(Modifiers::command_key()),
+                "cmd" | "command" | "secondary" => Err(Modifiers::COMMAND),
                 "shift" => Err(Modifiers::SHIFT),
                 "ctrl" | "control" => Err(Modifiers::CTRL),
                 "alt" | "option" => Err(Modifiers::ALT),

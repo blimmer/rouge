@@ -5,10 +5,10 @@ use rouge_core::testing::{
 };
 use rouge_core::view;
 use rouge_core::{
-    Anchor, Color, DragEvent, DragPhase, Edges, Key, KeyEvent, Menu, MenuItem, Modifiers, Point,
-    PointerButton, Rect, Scrollable, Size, Styled, TouchPhase, Ui, UiPalette, View, anchor, canvas,
-    div, dynamic, keyboard_inset, modifiers, pct, safe_area, scroll, scroll_handle, show, text,
-    window_scope, window_size, zoom,
+    Anchor, Color, DragEvent, DragPhase, Edges, Key, KeyConvention, KeyEvent, Menu, MenuItem,
+    Modifiers, Point, PointerButton, Rect, Scrollable, Size, Styled, TouchPhase, Ui, UiPalette,
+    View, anchor, canvas, div, dynamic, keyboard_inset, modifiers, pct, safe_area, scroll,
+    scroll_handle, show, text, window_scope, window_size, zoom,
 };
 use rouge_reactive::{
     Signal, effect, provide_context, resource, signal, spawn, spawn_blocking, use_context,
@@ -501,14 +501,16 @@ fn the_window_scope_shares_context_between_views_that_have_no_common_provider() 
 #[rouge_core::test]
 fn modifiers_track_the_held_keys() {
     let seen = signal(Modifiers::META);
-    let mut ui = TestUi::new(move || {
-        let held = modifiers();
-        effect(move || seen.set(held.get()));
-        div()
-    });
+    let mut ui = TestUiBuilder::default()
+        .convention(KeyConvention::Standard)
+        .build(move || {
+            let held = modifiers();
+            effect(move || seen.set(held.get()));
+            div()
+        });
     assert_eq!(seen.get_untracked(), Modifiers::NONE);
-    ui.set_modifiers(Modifiers::command_key());
-    assert_eq!(seen.get_untracked(), Modifiers::command_key());
+    ui.set_modifiers(Modifiers::COMMAND);
+    assert_eq!(seen.get_untracked(), Modifiers::CTRL);
     ui.set_modifiers(Modifiers::NONE);
     assert_eq!(seen.get_untracked(), Modifiers::NONE);
 }

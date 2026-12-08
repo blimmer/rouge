@@ -5,8 +5,8 @@ use crate::compositor::{Commit, CompositorEvent, LayerId};
 use crate::container::{Container, InputKind};
 use crate::event::{
     Chord, Cursor, DragAxis, DragEvent, DragPhase, FileDropEvent, FileDropPhase, ImeEvent,
-    IntoChord, Key, KeyEvent, Modifiers, PinchEvent, PointerButton, PointerEvent, ScrollEvent,
-    TouchPhase,
+    IntoChord, Key, KeyConvention, KeyEvent, Modifiers, PinchEvent, PointerButton, PointerEvent,
+    ScrollEvent, TouchPhase,
 };
 use crate::explain::{Explanation, PatchEvent};
 use crate::inspect::{Input, Journal, Session, Snapshot, Target};
@@ -121,6 +121,7 @@ pub struct Ui {
     keyboard_inset: Signal<f32>,
     keyboard: f32,
     input: Signal<InputKind>,
+    convention: KeyConvention,
     back: BackStack,
     device_scale: Signal<f32>,
     zoom: Signal<f32>,
@@ -188,6 +189,7 @@ impl Ui {
         Self::with_input(
             size,
             InputKind::default(),
+            KeyConvention::default(),
             Appearance::Light,
             TextSystem::new(),
             root,
@@ -197,13 +199,14 @@ impl Ui {
     pub fn with_input<T: View>(
         size: Size,
         input: InputKind,
+        convention: KeyConvention,
         appearance: Appearance,
         mut text_system: TextSystem,
         root: impl FnOnce() -> T,
     ) -> Ui {
         let queue = Queue::default();
         let clock = Rc::new(Cell::new(Clock::new(Instant::now())));
-        let mut tree = Tree::new(size, queue.clone(), clock.clone());
+        let mut tree = Tree::new(size, queue.clone(), clock.clone(), convention);
         let scope = Scope::root();
         let viewport = size;
         let device_scale = scope.run(|| signal(1.0));
@@ -237,6 +240,7 @@ impl Ui {
                 );
                 let input = signal(input);
                 InputKind::provide(input.read_only());
+                provide_context(convention);
                 let back = BackStack::provide();
                 provide_context(Occlusions::new());
                 provide_context(UiContext::new(
@@ -283,6 +287,7 @@ impl Ui {
             keyboard_inset,
             keyboard: 0.0,
             input,
+            convention,
             back,
             device_scale,
             zoom,
@@ -665,6 +670,10 @@ impl Ui {
     pub fn set_keyboard_inset(&mut self, inset: f32) {
         self.keyboard = inset.max(0.0);
         self.rescale();
+    }
+
+    pub fn convention(&self) -> KeyConvention {
+        self.convention
     }
 
     pub fn set_input(&mut self, input: InputKind) {
@@ -1117,6 +1126,7 @@ impl Ui {
 
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
         let _turn = self.turn();
+        let modifiers = self.convention.resolve(modifiers);
         if self.modifiers.get_untracked() != modifiers {
             self.modifiers.set(modifiers);
             self.refresh_pointer();
@@ -1167,6 +1177,7 @@ impl Ui {
 
     pub fn key_down(&mut self, event: KeyEvent) -> bool {
         let _turn = self.turn();
+        let event = event.with_convention(self.convention);
         self.lift(Input::Key(&event));
         if event.key == Key::Escape && self.drag.as_ref().is_some_and(|drag| drag.started) {
             self.release_press();
@@ -1215,6 +1226,7 @@ impl Ui {
             ctrl,
             alt,
             meta,
+            ..
         } = event.modifiers;
         event.key == Key::Tab && !(ctrl || alt || meta) && self.focus_next(shift)
     }
@@ -1236,6 +1248,7 @@ impl Ui {
     #[track_caller]
     pub fn press_chord(&mut self, chord: impl IntoChord) -> bool {
         let Chord { key, modifiers } = chord.into_chord();
+        let modifiers = self.convention.resolve(modifiers);
         let typed = match &key {
             Key::Character(text) if modifiers.shift => Some(text.to_uppercase()),
             Key::Character(text) => Some(text.clone()),
@@ -1254,6 +1267,7 @@ impl Ui {
 
     pub fn key_up(&mut self, event: KeyEvent) -> bool {
         let _turn = self.turn();
+        let event = event.with_convention(self.convention);
         self.key_event(&event, On::KeyUp)
     }
 

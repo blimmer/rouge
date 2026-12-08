@@ -20,8 +20,8 @@ use raw_window_handle::{
 use rouge_core::access::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use rouge_core::text::{byte_offset, utf16_offset};
 use rouge_core::{
-    ContentType, EditTransaction, EnterKey, Font, InputKind, Key, KeyEvent, Menu, Modifiers,
-    Pacing, TouchPhase, WindowCommand, WindowId,
+    ContentType, EditTransaction, EnterKey, Font, InputKind, Key, KeyConvention, KeyEvent, Menu,
+    Modifiers, Pacing, TouchPhase, WindowCommand, WindowId,
 };
 use rouge_reactive::Runtime;
 #[cfg(feature = "tokio-rt")]
@@ -502,6 +502,7 @@ impl Host {
             epoch: compositor.epoch,
             appearance: appearance(),
             input: InputKind::Touch,
+            convention: KeyConvention::default(),
             menus: &self.menus,
             fonts: &self.fonts,
             system_fonts: self.system_fonts,
@@ -667,6 +668,7 @@ fn modifiers(meta: MetaState) -> Modifiers {
         ctrl: meta.ctrl_on(),
         alt: meta.alt_on(),
         meta: meta.meta_on(),
+        command: false,
     }
 }
 

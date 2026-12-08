@@ -5,7 +5,7 @@ use crate::canvas::{CanvasData, HitListener};
 use crate::clipboard::{Clipboard, MemoryClipboard};
 use crate::compositor::{Layers, MotionId, SurfaceOp};
 use crate::container::InputKind;
-use crate::event::{Chord, Cursor, DragAxis};
+use crate::event::{Chord, Cursor, DragAxis, KeyConvention};
 use crate::focus::FocusHandle;
 use crate::image::ImageSpec;
 use crate::keymap::Keymap;
@@ -454,6 +454,7 @@ pub(crate) struct Tree {
     relink: bool,
     settling: Vec<ElementId>,
     epoch: u64,
+    convention: KeyConvention,
     surfaces: Vec<ElementId>,
     surface_ops: Vec<SurfaceOp>,
     surface_sinks: FxHashMap<SurfaceId, StatusSink>,
@@ -468,7 +469,12 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    pub(crate) fn new(size: Size, queue: Queue, clock: Rc<Cell<Clock>>) -> Tree {
+    pub(crate) fn new(
+        size: Size,
+        queue: Queue,
+        clock: Rc<Cell<Clock>>,
+        convention: KeyConvention,
+    ) -> Tree {
         let mut tree = Tree {
             elements: SlotMap::with_key(),
             fragments: SlotMap::with_key(),
@@ -509,6 +515,7 @@ impl Tree {
             relink: false,
             settling: Vec::new(),
             epoch: 0,
+            convention,
             surfaces: Vec::new(),
             surface_ops: Vec::new(),
             surface_sinks: FxHashMap::default(),

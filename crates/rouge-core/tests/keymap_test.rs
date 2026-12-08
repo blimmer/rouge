@@ -1,5 +1,7 @@
 use rouge_core::testing::{TestResult, TestUiBuilder};
-use rouge_core::{Chord, Key, Modifiers, Styled, div, set_apple, text, use_binding};
+use rouge_core::{
+    Chord, Key, KeyConvention, Modifiers, Styled, div, key_convention, text, use_binding,
+};
 use rouge_reactive::signal;
 
 #[rouge_core::test]
@@ -9,7 +11,12 @@ fn binding_queries_follow_focus_and_ignore_shadowed_chords() -> TestResult {
     let (mut ui, (binding, close)) = TestUiBuilder::default().build_with(|| {
         let binding = use_binding::<Save>();
         let close = use_binding::<Close>();
-        let label = text(move || binding.get().map_or(String::new(), |chord| chord.display()));
+        let convention = key_convention();
+        let label = text(move || {
+            binding
+                .get()
+                .map_or(String::new(), |chord| chord.display(convention))
+        });
         let view = div()
             .size_full()
             .bind_key(save.clone(), Save)
@@ -71,17 +78,40 @@ fn dispatch_action_uses_the_deepest_handler_without_requiring_a_binding() -> Tes
 }
 
 #[test]
-fn command_aliases_and_labels_follow_the_apple_flag() -> TestResult {
-    for (apple, command, label, shifted) in [
-        (true, Modifiers::META, "⌘S", "⇧⌘S"),
-        (false, Modifiers::CTRL, "Ctrl+S", "Ctrl+Shift+S"),
+fn command_aliases_and_labels_follow_the_key_convention() -> TestResult {
+    let command = Chord::parse("secondary-s")?;
+    assert_eq!(command, Chord::new(Key::character("s"), Modifiers::COMMAND));
+    assert_eq!(command, Chord::parse("cmd-s")?);
+    let shifted = Chord::parse("secondary-shift-s")?;
+    for (convention, label, shifted_label) in [
+        (KeyConvention::Apple, "⌘S", "⇧⌘S"),
+        (KeyConvention::Standard, "Ctrl+S", "Ctrl+Shift+S"),
     ] {
-        set_apple(apple);
-        let chord = Chord::parse("secondary-s")?;
-        assert_eq!(chord, Chord::new(Key::character("s"), command));
-        assert_eq!(chord, Chord::parse("cmd-s")?);
-        assert_eq!(chord.display(), label);
-        assert_eq!(Chord::parse("secondary-shift-s")?.display(), shifted);
+        assert_eq!(command.display(convention), label);
+        assert_eq!(shifted.display(convention), shifted_label);
+    }
+    Ok(())
+}
+
+#[rouge_core::test]
+fn command_bindings_fire_on_the_key_the_convention_names() -> TestResult {
+    for (convention, fires, ignored) in [
+        (KeyConvention::Apple, "meta-s", "ctrl-s"),
+        (KeyConvention::Standard, "ctrl-s", "meta-s"),
+    ] {
+        let saved = signal(0);
+        let mut ui = TestUiBuilder::default()
+            .convention(convention)
+            .build(move || {
+                div()
+                    .size_full()
+                    .bind_key("cmd-s", Save)
+                    .on_action(move |_: &Save| saved.update(|count| *count += 1))
+            });
+        ui.press(ignored);
+        assert_eq!(saved.get(), 0, "`{ignored}` with {convention:?}");
+        ui.press(fires);
+        assert_eq!(saved.get(), 1, "`{fires}` with {convention:?}");
     }
     Ok(())
 }

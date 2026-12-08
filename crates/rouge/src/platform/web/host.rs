@@ -8,8 +8,8 @@ use crate::platform::{LINE_SCROLL, css_cursor, default_menus, warn, web_engine, 
 use crate::profile::{ProfileSettings, subscribe};
 use js_sys::{Array, Error as JsError, Function, Reflect};
 use rouge_core::{
-    Appearance, EditAction, Font, ImeEvent, InputKind, KeyEvent, Menu, Modifiers, Pacing, Point,
-    PointerButton, TouchPhase, Ui, WindowCommand, WindowId, set_apple,
+    Appearance, EditAction, Font, ImeEvent, InputKind, KeyConvention, KeyEvent, Menu, Modifiers,
+    Pacing, Point, PointerButton, TouchPhase, Ui, WindowCommand, WindowId,
 };
 use rouge_reactive::Runtime;
 use rouge_render::{Edges, Gpu, Warmup};
@@ -540,6 +540,7 @@ impl Host {
                 epoch: compositor.epoch,
                 appearance: appearance(&window),
                 input: input_kind(&window),
+                convention: convention(&window),
                 menus,
                 fonts,
                 system_fonts: false,
@@ -1098,7 +1099,7 @@ impl Host {
         }
         let ui = state.driver.ui();
         let modifiers = modifiers(event);
-        if modifiers.command()
+        if ui.convention().command(modifiers)
             && ui.accepts_text()
             && matches!(event.key().to_ascii_lowercase().as_str(), "x" | "c" | "v")
         {
@@ -1364,9 +1365,11 @@ fn input_kind(window: &Window) -> InputKind {
     }
 }
 
-pub(crate) fn detect_apple() {
-    if let Some(window) = web_sys::window() {
-        set_apple(is_mac(&window));
+fn convention(window: &Window) -> KeyConvention {
+    if is_mac(window) {
+        KeyConvention::Apple
+    } else {
+        KeyConvention::Standard
     }
 }
 
@@ -1386,5 +1389,6 @@ fn modifiers(event: &JsValue) -> Modifiers {
         alt: flag("altKey"),
         shift: flag("shiftKey"),
         meta: flag("metaKey"),
+        command: false,
     }
 }

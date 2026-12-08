@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use rouge_core::access::Role;
-use rouge_core::testing::{TestUi, Work, WorkError};
+use rouge_core::testing::{TestUi, TestUiBuilder, Work, WorkError};
 use rouge_core::{
     FrameStats, ImeEvent, Keyframes, Placed, Placement, Point, Rect, Size, Styled, div, editable,
     show, text,
@@ -80,14 +80,22 @@ pub(crate) fn preedit(text: &str, cursor: Option<(usize, usize)>) -> ImeEvent {
 }
 
 pub(crate) fn focused(text: &str) -> (Signal<String>, TestUi) {
+    focused_in(TestUiBuilder::default(), text)
+}
+
+pub(crate) fn focused_in(builder: TestUiBuilder, text: &str) -> (Signal<String>, TestUi) {
     let value = signal(text.to_owned());
-    let mut ui = field(value);
+    let mut ui = field_in(builder, value);
     ui.click(Point::new(20.0, 15.0));
     (value, ui)
 }
 
 pub(crate) fn field(value: Signal<String>) -> TestUi {
-    TestUi::new(move || div().size_full().p(10.0).child(editable(value).w_full()))
+    field_in(TestUiBuilder::default(), value)
+}
+
+pub(crate) fn field_in(builder: TestUiBuilder, value: Signal<String>) -> TestUi {
+    builder.build(move || div().size_full().p(10.0).child(editable(value).w_full()))
 }
 
 pub(crate) fn spin() -> Keyframes {
