@@ -10,7 +10,7 @@ Rouge is heavily inspired by [Leptos](https://leptos.dev/) and [GPUI](https://gp
 
 - **Fast updates.** A component function runs one time. When a signal changes, Rouge changes only the properties that read it. Rouge does not re-render and does not diff.
 - **No work when idle.** When nothing changes, Rouge draws no frames.
-- **Smooth animation.** Springs, tweens and keyframes run in the compositor. They do not cause layout or paint. Rouge has a target of 120 Hz.
+- **Smooth animation.** Springs, tweens and keyframes run in the compositor. Their frames do not cause layout or paint. Rouge has a target of 120 Hz.
 - **Effects are built in.** You can use blur, backdrop blur, liquid glass, shadows, masks and blend modes. You can also write your own effects in WGSL.
 - **One codebase for three platforms.** The same code runs on macOS, on Linux and in the browser (WebAssembly with WebGPU, or WebGL2 where WebGPU is missing).
 - **Two ways to write views.** Use Rust builder chains, or use JSX-style markup with `view!`. Both make the same calls, so you can use them together.
