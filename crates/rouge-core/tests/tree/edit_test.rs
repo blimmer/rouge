@@ -2,7 +2,7 @@ use crate::common::preedit;
 use crate::common::{field, focused};
 use rouge_core::testing::{TestResult, TestUi, TestUiBuilder};
 use rouge_core::{
-    APPLE, EditAction, ImeEvent, Key, KeyEvent, Point, PointerButton, Styled, div, editable,
+    EditAction, ImeEvent, Key, KeyEvent, Point, PointerButton, Styled, div, editable, is_apple,
 };
 use rouge_reactive::signal;
 use std::cell::RefCell;
@@ -40,7 +40,7 @@ fn selection_keys_replace_delete_and_move_by_word() {
     value.set("one two three".into());
     ui.advance(0.0);
     ui.press("end");
-    ui.press(if APPLE {
+    ui.press(if is_apple() {
         "alt-backspace"
     } else {
         "ctrl-backspace"

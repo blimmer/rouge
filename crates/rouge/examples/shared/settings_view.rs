@@ -184,7 +184,7 @@ pub(crate) fn settings() -> impl View {
     };
     view! {
         <div size_full bg=Role::Canvas
-             bind_key=(Chord::new(Key::character("s"), Modifiers::COMMAND), Save)
+             bind_key=(Chord::new(Key::character("s"), Modifiers::command_key()), Save)
              on_action={move |_: &Save| saved.update(|count| *count += 1)}>
             <tabs selected size_full
                   tab=("General", general_tab)

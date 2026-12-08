@@ -1,5 +1,5 @@
 use rouge_core::testing::{TestResult, TestUiBuilder};
-use rouge_core::{APPLE, Chord, Key, Modifiers, Styled, div, text, use_binding};
+use rouge_core::{Chord, Key, Modifiers, Styled, div, set_apple, text, use_binding};
 use rouge_reactive::signal;
 
 #[rouge_core::test]
@@ -71,16 +71,18 @@ fn dispatch_action_uses_the_deepest_handler_without_requiring_a_binding() -> Tes
 }
 
 #[test]
-fn command_aliases_and_platform_labels_are_consistent() -> TestResult {
-    let command = Chord::parse("secondary-s")?;
-    assert_eq!(command, Chord::new(Key::character("s"), Modifiers::COMMAND));
-    assert_eq!(command, Chord::parse("cmd-s")?);
-    assert_eq!(command.display(), if APPLE { "⌘S" } else { "Ctrl+S" });
-    let shifted = Chord::parse("secondary-shift-s")?;
-    assert_eq!(
-        shifted.display(),
-        if APPLE { "⇧⌘S" } else { "Ctrl+Shift+S" }
-    );
+fn command_aliases_and_labels_follow_the_apple_flag() -> TestResult {
+    for (apple, command, label, shifted) in [
+        (true, Modifiers::META, "⌘S", "⇧⌘S"),
+        (false, Modifiers::CTRL, "Ctrl+S", "Ctrl+Shift+S"),
+    ] {
+        set_apple(apple);
+        let chord = Chord::parse("secondary-s")?;
+        assert_eq!(chord, Chord::new(Key::character("s"), command));
+        assert_eq!(chord, Chord::parse("cmd-s")?);
+        assert_eq!(chord.display(), label);
+        assert_eq!(Chord::parse("secondary-shift-s")?.display(), shifted);
+    }
     Ok(())
 }
 
