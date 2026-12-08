@@ -1,6 +1,9 @@
+use crate::anchor::Anchor;
 use crate::tree::ElementId;
-use rouge_reactive::{Memo, ReadSignal, Signal, expect_context, memo, provide_context};
+use rouge_reactive::{Memo, ReadSignal, Scope, expect_context, memo, provide_context, untrack};
 use rouge_render::{Edges, Rect, Size};
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub const COMPACT_WIDTH: f32 = 600.0;
 
@@ -29,12 +32,27 @@ pub fn input() -> ReadSignal<InputKind> {
 }
 
 #[derive(Clone, Copy)]
+struct Window {
+    size: ReadSignal<Size>,
+    safe_area: ReadSignal<Edges>,
+    keyboard_inset: ReadSignal<f32>,
+}
+
+#[derive(Default)]
+struct Slots {
+    last: Cell<Rect>,
+    size: Cell<Option<Memo<Size>>>,
+    compact: Cell<Option<Memo<bool>>>,
+    safe_area: Cell<Option<Memo<Edges>>>,
+    keyboard_inset: Cell<Option<Memo<f32>>>,
+}
+
+#[derive(Clone, Copy)]
 pub struct Container {
-    bounds: ReadSignal<Rect>,
-    size: Memo<Size>,
-    compact: Memo<bool>,
-    safe_area: Memo<Edges>,
-    keyboard_inset: Memo<f32>,
+    window: Window,
+    anchor: Option<Anchor>,
+    owner: Scope,
+    compact_below: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -43,63 +61,40 @@ pub(crate) struct Host {
     pub(crate) element: Option<ElementId>,
 }
 
-#[derive(Clone, Copy)]
-struct Window(Container);
-
 impl Container {
     pub(crate) fn window(
+        owner: Scope,
         size: ReadSignal<Size>,
         safe_area: ReadSignal<Edges>,
         keyboard_inset: ReadSignal<f32>,
-    ) -> Container {
-        let bounds = memo(move || {
-            let size = size.get();
-            Rect::new(0.0, 0.0, size.width, size.height)
-        });
+    ) {
+        provide_context(Rc::new(Slots::default()));
         let window = Container {
-            bounds,
-            size,
-            compact: memo(move || size.get().width < COMPACT_WIDTH),
-            safe_area,
-            keyboard_inset,
+            window: Window {
+                size,
+                safe_area,
+                keyboard_inset,
+            },
+            anchor: None,
+            owner,
+            compact_below: COMPACT_WIDTH,
         };
-        provide_context(Window(window));
         window.provide();
         window.host(None);
-        window
     }
 
-    pub(crate) fn nested(measured: Signal<Rect>, compact_below: f32) -> Container {
-        let window = expect_context::<Window>().0;
-        measured.set(Container::current().bounds.get_untracked());
-        let bounds = measured.read_only();
-        let size = memo(move || bounds.get().size);
-        let gaps = memo(move || {
-            let (inner, outer) = (bounds.get(), window.bounds.get());
-            Edges {
-                top: inner.origin.y - outer.origin.y,
-                right: outer.max().x - inner.max().x,
-                bottom: outer.max().y - inner.max().y,
-                left: inner.origin.x - outer.origin.x,
-            }
-        });
-        let safe_area = memo(move || {
-            let (insets, gaps) = (window.safe_area.get(), gaps.get());
-            Edges {
-                top: (insets.top - gaps.top).max(0.0),
-                right: (insets.right - gaps.right).max(0.0),
-                bottom: (insets.bottom - gaps.bottom).max(0.0),
-                left: (insets.left - gaps.left).max(0.0),
-            }
-        });
-        let keyboard_inset =
-            memo(move || (window.keyboard_inset.get() - gaps.get().bottom).max(0.0));
+    pub(crate) fn nested(owner: Scope, anchor: Anchor, compact_below: f32) -> Container {
+        let parent = Container::current();
+        let last = Cell::new(untrack(|| parent.bounds(true)));
+        provide_context(Rc::new(Slots {
+            last,
+            ..Slots::default()
+        }));
         Container {
-            bounds,
-            size,
-            compact: memo(move || size.get().width < compact_below),
-            safe_area,
-            keyboard_inset,
+            window: parent.window,
+            anchor: Some(anchor),
+            owner,
+            compact_below,
         }
     }
 
@@ -124,44 +119,107 @@ impl Container {
 
     pub fn localize(self, rect: Rect) -> Rect {
         Rect {
-            origin: rect.origin - self.bounds.get().origin,
+            origin: rect.origin - self.bounds(true).origin,
             size: rect.size,
         }
     }
 
-    pub fn bounds(self) -> ReadSignal<Rect> {
-        self.bounds
-    }
-
-    pub fn size(self) -> ReadSignal<Size> {
-        self.size
+    pub fn size(self) -> Memo<Size> {
+        self.cached(|slots| &slots.size, move || self.bounds(false).size)
     }
 
     pub fn is_compact(self) -> Memo<bool> {
-        self.compact
+        self.cached(
+            |slots| &slots.compact,
+            move || self.bounds(false).size.width < self.compact_below,
+        )
     }
 
-    pub fn safe_area(self) -> ReadSignal<Edges> {
-        self.safe_area
+    pub fn safe_area(self) -> Memo<Edges> {
+        self.cached(
+            |slots| &slots.safe_area,
+            move || {
+                let (insets, gaps) = (self.window.safe_area.get(), self.gaps());
+                Edges {
+                    top: (insets.top - gaps.top).max(0.0),
+                    right: (insets.right - gaps.right).max(0.0),
+                    bottom: (insets.bottom - gaps.bottom).max(0.0),
+                    left: (insets.left - gaps.left).max(0.0),
+                }
+            },
+        )
     }
 
-    pub fn keyboard_inset(self) -> ReadSignal<f32> {
-        self.keyboard_inset
+    pub fn keyboard_inset(self) -> Memo<f32> {
+        self.cached(
+            |slots| &slots.keyboard_inset,
+            move || (self.window.keyboard_inset.get() - self.gaps().bottom).max(0.0),
+        )
+    }
+
+    fn cached<T: PartialEq + 'static>(
+        self,
+        slot: impl Fn(&Slots) -> &Cell<Option<Memo<T>>>,
+        compute: impl Fn() -> T + Copy + 'static,
+    ) -> Memo<T> {
+        self.owner
+            .try_run(|| {
+                let slots = expect_context::<Rc<Slots>>();
+                let slot = slot(&slots);
+                if let Some(cached) = slot.get().filter(Memo::is_alive) {
+                    return cached;
+                }
+                let created = memo(compute);
+                slot.set(Some(created));
+                created
+            })
+            .unwrap_or_else(|| memo(compute))
+    }
+
+    fn bounds(self, placed: bool) -> Rect {
+        let Some(anchor) = self.anchor else {
+            let size = self.window.size.get();
+            return Rect::new(0.0, 0.0, size.width, size.height);
+        };
+        let Some(slots) = self.owner.try_run(expect_context::<Rc<Slots>>) else {
+            return Rect::ZERO;
+        };
+        let (previous, size) = (slots.last.get(), anchor.size());
+        if size.width <= 0.0 || size.height <= 0.0 {
+            return previous;
+        }
+        let origin = if placed {
+            anchor.bounds().origin
+        } else {
+            previous.origin
+        };
+        slots.last.set(Rect { origin, size });
+        Rect { origin, size }
+    }
+
+    fn gaps(self) -> Edges {
+        let (inner, outer) = (self.bounds(true), self.window.size.get());
+        Edges {
+            top: inner.origin.y,
+            right: outer.width - inner.max().x,
+            bottom: outer.height - inner.max().y,
+            left: inner.origin.x,
+        }
     }
 }
 
-pub fn container_size() -> ReadSignal<Size> {
-    Container::current().size
+pub fn container_size() -> Memo<Size> {
+    Container::current().size()
 }
 
 pub fn is_compact() -> Memo<bool> {
-    Container::current().compact
+    Container::current().is_compact()
 }
 
-pub fn safe_area() -> ReadSignal<Edges> {
-    Container::current().safe_area
+pub fn safe_area() -> Memo<Edges> {
+    Container::current().safe_area()
 }
 
-pub fn keyboard_inset() -> ReadSignal<f32> {
-    Container::current().keyboard_inset
+pub fn keyboard_inset() -> Memo<f32> {
+    Container::current().keyboard_inset()
 }

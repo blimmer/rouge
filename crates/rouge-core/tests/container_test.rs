@@ -1,11 +1,13 @@
 use rouge_core::testing::{RED, TestResult, TestUi, TestUiBuilder};
 use rouge_core::view;
 use rouge_core::{
-    COMPACT_WIDTH, Color, Container, Edges, InputKind, Rect, Size, Spring, Styled, View,
-    container_size, div, dynamic, input, is_compact, keyboard_inset, motion, overlay, safe_area,
-    text,
+    COMPACT_WIDTH, Color, Container, Edges, InputKind, Point, Rect, ScrollHandle, Scrollable, Size,
+    Spring, Styled, View, Wake, anchor, container_size, div, dynamic, input, is_compact,
+    keyboard_inset, motion, overlay, safe_area, scroll, scroll_handle, show, text,
 };
 use rouge_reactive::{effect, signal};
+use std::cell::Cell;
+use std::rc::Rc;
 
 #[rouge_core::test]
 fn the_window_is_the_outermost_container_and_input_is_reported_apart_from_it() {
@@ -90,14 +92,14 @@ fn a_container_that_turns_compact_settles_before_the_frame_is_painted() -> TestR
 
 #[rouge_core::test]
 fn a_hidden_element_keeps_its_state_and_reports_no_bounds() -> TestResult {
-    let (hide, built, bounds) = (signal(false), signal(0), signal(Rect::ZERO));
+    let (hide, built, target) = (signal(false), signal(0), anchor());
     let mut ui = TestUi::new(move || {
         view! {
             <div flex size_full>
                 <div test_id="pane" w=80.0 h=40.0 when=(move || hide.get(), Styled::hidden)>
                     {dynamic(move || {
                         built.update(|built| *built += 1);
-                        div().size(10.0).track_bounds(bounds)
+                        div().size(10.0).anchor(target)
                     })}
                 </div>
                 <div test_id="next" w=20.0 h=40.0/>
@@ -105,15 +107,15 @@ fn a_hidden_element_keeps_its_state_and_reports_no_bounds() -> TestResult {
         }
     });
     assert_eq!(ui.rect_of("next")?.origin.x, 80.0);
-    assert_eq!(bounds.get_untracked(), Rect::new(0.0, 0.0, 10.0, 10.0));
+    assert_eq!(target.bounds(), Rect::new(0.0, 0.0, 10.0, 10.0));
     hide.set(true);
     ui.advance(0.0);
     assert_eq!(ui.rect_of("next")?.origin.x, 0.0, "it takes no space");
-    assert_eq!(bounds.get_untracked(), Rect::ZERO);
+    assert_eq!(target.bounds(), Rect::ZERO);
     hide.set(false);
     ui.advance(0.0);
     assert_eq!(ui.rect_of("next")?.origin.x, 80.0);
-    assert_eq!(bounds.get_untracked(), Rect::new(0.0, 0.0, 10.0, 10.0));
+    assert_eq!(target.bounds(), Rect::new(0.0, 0.0, 10.0, 10.0));
     assert_eq!(
         built.get_untracked(),
         1,
@@ -250,6 +252,186 @@ fn an_overlay_leaves_its_container_for_the_window_unless_a_frame_hosts_it() -> T
     Ok(())
 }
 
+#[rouge_core::test]
+fn reading_insets_once_or_watching_size_leaves_a_containers_fling_to_the_compositor() -> TestResult
+{
+    let (inside, seen) = (signal(None), signal(Vec::new()));
+    let (mut ui, handle) = flung(0.0, move || {
+        dynamic(move || {
+            let container = Container::current();
+            inside.set(Some(container));
+            let (size, compact) = (container.size(), container.is_compact());
+            effect(move || seen.update(|seen| seen.push((size.get(), compact.get()))));
+        })
+    });
+    ui.run(0.5);
+    let container: Container = inside.get_untracked().ok_or("the container was built")?;
+    assert_eq!(container.safe_area().get_untracked(), Edges::default());
+    ui.swipe_over(Point::new(100.0, 150.0), Point::new(100.0, 50.0), 0.04);
+    let released = handle.offset().y;
+    assert_eq!(ui.next_frame(), Wake::Idle, "{:?}", ui.busy());
+    ui.advance(0.5);
+    assert!(
+        handle.offset().y > released + 20.0,
+        "the fling coasted in the compositor: {released} -> {}",
+        handle.offset().y
+    );
+    assert_eq!(
+        seen.get_untracked(),
+        [
+            (Size::new(200.0, 200.0), true),
+            (Size::new(200.0, 100.0), true)
+        ],
+        "the window's size until it is measured, then its own, and nothing as it scrolls"
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn an_effect_on_a_containers_insets_follows_its_moves_and_the_windows_insets() {
+    let top = signal(0.0);
+    let mut ui = TestUiBuilder::default().size(400.0, 400.0).build(move || {
+        view! {
+            <div size_full pt=top>
+                <div w_full h=100.0 contain>{insets("box")}</div>
+            </div>
+        }
+    });
+    ui.set_safe_area(Edges {
+        top: 40.0,
+        ..Edges::ZERO
+    });
+    assert_eq!(described_as(&mut ui, "box"), "40 0 0");
+    top.set(30.0);
+    assert_eq!(described_as(&mut ui, "box"), "10 0 0");
+    ui.set_keyboard_inset(350.0);
+    assert_eq!(
+        described_as(&mut ui, "box"),
+        "10 0 80",
+        "the keyboard reaches 80 points past the 270 below the container"
+    );
+}
+
+#[rouge_core::test]
+fn an_effect_on_a_containers_insets_follows_its_fling_only_while_it_lives() -> TestResult {
+    let live = signal(true);
+    let (mut ui, _) = flung(60.0, move || {
+        dynamic(move || live.get().then(|| insets("box")))
+    });
+    ui.set_safe_area(Edges {
+        top: 40.0,
+        ..Edges::ZERO
+    });
+    ui.run(0.5);
+    ui.swipe_over(Point::new(100.0, 150.0), Point::new(100.0, 130.0), 0.04);
+    ui.run(0.5);
+    let top: f32 = described_as(&mut ui, "box")
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .parse()?;
+    assert!(top > 0.0, "the container scrolled under the inset: {top}");
+    live.set(false);
+    ui.run(0.5);
+    ui.swipe_over(Point::new(100.0, 150.0), Point::new(100.0, 50.0), 0.04);
+    assert_eq!(ui.next_frame(), Wake::Idle, "{:?}", ui.busy());
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_containers_compactness_is_one_memo_whose_readers_run_only_when_it_flips() -> TestResult {
+    let (wide, seen, same) = (signal(700.0), signal(Vec::new()), Rc::new(Cell::new(false)));
+    let shared = same.clone();
+    let mut ui = TestUiBuilder::default().size(1000.0, 400.0).build(move || {
+        let cells = (0..40).map(|_| div().w(100.0).h(4.0).compact(|s| s.w(40.0)));
+        let probe = dynamic(move || {
+            let container = Container::current();
+            shared.set(container.is_compact() == container.is_compact());
+            let compact = is_compact();
+            effect(move || seen.update(|seen| seen.push(compact.get())));
+        });
+        div()
+            .w(wide)
+            .h_full()
+            .contain()
+            .child(probe)
+            .children(cells)
+    });
+    assert!(same.get(), "two reads return the same memo");
+    let ((), resized) = ui.measure(|_| wide.set(650.0))?;
+    resized.at_most(&[("reactive.memos_run", 1), ("reactive.nodes_created", 0)])?;
+    for width in [400.0, 350.0, 700.0, 680.0] {
+        wide.set(width);
+        ui.advance(0.0);
+    }
+    assert_eq!(
+        seen.get_untracked(),
+        [false, true, false],
+        "an effect on compactness runs again only when it flips"
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_container_nobody_reads_creates_no_memo() -> TestResult {
+    let (plain, contained) = (signal(false), signal(false));
+    let mut ui = TestUiBuilder::default().size(1000.0, 400.0).build(move || {
+        let rows = |contain: bool| {
+            let row = move |_| {
+                let row = div().w(100.0).h(4.0);
+                if contain { row.contain() } else { row }
+            };
+            move || div().children((0..40).map(row))
+        };
+        div()
+            .child(show(move || plain.get(), rows(false)))
+            .child(show(move || contained.get(), rows(true)))
+    });
+    let ((), plain) = ui.measure(|_| plain.set(true))?;
+    let ((), contained) = ui.measure(|_| contained.set(true))?;
+    assert_eq!(
+        contained.get("reactive.nodes_created"),
+        Some(
+            plain
+                .get("reactive.nodes_created")
+                .ok_or("missing node count")?
+                + 40 * 2
+        ),
+        "only the anchor and child scope for each contained row"
+    );
+    Ok(())
+}
+
+#[rouge_core::test]
+fn reading_a_disposed_nested_container_falls_back_to_zero_bounds() -> TestResult {
+    let (mounted, captured) = (signal(true), signal(None));
+    let mut ui = TestUiBuilder::default().size(1000.0, 400.0).build(move || {
+        let inner = move || {
+            let probe = dynamic(move || captured.set(Some(Container::current())));
+            div()
+                .ml(20.0)
+                .mt(10.0)
+                .w(300.0)
+                .h(100.0)
+                .contain()
+                .child(probe)
+        };
+        div().size_full().child(show(move || mounted.get(), inner))
+    });
+    ui.advance(0.0);
+    let container = captured.get_untracked().ok_or("missing container")?;
+    assert_eq!(container.size().get_untracked(), Size::new(300.0, 100.0));
+    mounted.set(false);
+    ui.advance(0.0);
+    let target = Rect::new(50.0, 60.0, 10.0, 10.0);
+    assert_eq!(container.size().get_untracked(), Size::ZERO);
+    assert!(container.is_compact().get_untracked());
+    assert_eq!(container.safe_area().get_untracked(), Edges::ZERO);
+    assert_eq!(container.keyboard_inset().get_untracked(), 0.0);
+    assert_eq!(container.localize(target), target);
+    Ok(())
+}
+
 fn described(id: &'static str) -> impl View {
     dynamic(move || {
         let (input, compact, size) = (input(), is_compact(), container_size());
@@ -286,4 +468,20 @@ fn floating(id: &'static str) -> impl View {
 fn described_as(ui: &mut TestUi, id: &str) -> String {
     ui.advance(0.0);
     ui.text_of(id).unwrap_or_default()
+}
+
+fn flung<T: View>(top: f32, child: impl FnOnce() -> T + 'static) -> (TestUi, ScrollHandle) {
+    let handle = scroll_handle();
+    let ui = TestUiBuilder::default()
+        .size(200.0, 200.0)
+        .input(InputKind::Touch)
+        .build(move || {
+            let content = view! {
+                <div w_full h=2000.0>
+                    <div w_full h=100.0 mt=top contain>{child()}</div>
+                </div>
+            };
+            scroll().scroll_handle(handle).size_full().child(content)
+        });
+    (ui, handle)
 }

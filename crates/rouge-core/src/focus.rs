@@ -1,46 +1,51 @@
+use crate::handle::{Demand, Handle};
 use crate::motion::UiContext;
-use crate::view::{Patch, Queue};
-use rouge_reactive::{Signal, expect_context, signal};
+use crate::view::Patch;
+use rouge_reactive::expect_context;
+use std::cell::Cell;
+
+#[derive(Default)]
+struct Shared {
+    focused: Cell<bool>,
+    seen: Demand<bool>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FocusHandle {
-    id: u64,
-    focused: Signal<bool>,
-    queue: Signal<Queue>,
+    shared: Handle<Shared>,
 }
 
 #[track_caller]
 pub fn focus_handle() -> FocusHandle {
     let context = expect_context::<UiContext>();
     FocusHandle {
-        id: context.next_id(),
-        focused: signal(false),
-        queue: signal(context.queue()),
+        shared: Handle::new(Some(context), Shared::default()),
     }
 }
 
 impl FocusHandle {
-    pub(crate) fn binding(&self) -> (u64, Signal<bool>) {
-        (self.id, self.focused)
+    pub(crate) fn id(&self) -> u64 {
+        self.shared.id()
     }
 
-    fn request(&self, focus: bool) {
-        if self.queue.is_alive() {
-            let id = self.id;
-            self.queue
-                .with_untracked(|queue| queue.push(Patch::Focus(id, focus)));
-        }
+    pub(crate) fn publish(&self, focused: bool) {
+        self.shared.with(|shared| {
+            shared.focused.set(focused);
+            shared.seen.publish(|| focused);
+        });
     }
 
     pub fn focus(&self) {
-        self.request(true);
+        self.shared.push(Patch::Focus(self.id(), true));
     }
 
     pub fn blur(&self) {
-        self.request(false);
+        self.shared.push(Patch::Focus(self.id(), false));
     }
 
+    #[track_caller]
     pub fn is_focused(&self) -> bool {
-        self.focused.is_alive() && self.focused.get()
+        self.shared
+            .demand(|shared| &shared.seen, |shared| shared.focused.get())
     }
 }

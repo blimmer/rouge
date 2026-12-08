@@ -1,42 +1,63 @@
 use crate::animation::{Decay, Timing};
-use crate::compositor::MotionId;
+use crate::compositor::{LayerModel, MotionId};
+use crate::handle::{Demand, Handle, Optimistic};
 use crate::prop::PropFrom;
 use crate::view::{Patch, Queue};
-use rouge_reactive::{Signal, expect_context, on_cleanup, signal};
+use rouge_reactive::{expect_context, on_cleanup};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::task::{Context, Poll, Waker};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
-#[derive(Clone)]
-pub(crate) struct UiContext {
-    queue: Queue,
-    next_id: Signal<u64>,
+#[derive(Clone, Copy)]
+pub(crate) struct Clock {
+    pub(crate) epoch: Instant,
+    pub(crate) pinned: Option<f64>,
 }
 
-impl UiContext {
-    pub(crate) fn new(queue: Queue) -> Self {
-        UiContext {
-            queue,
-            next_id: signal(0),
+impl Clock {
+    pub(crate) fn new(epoch: Instant) -> Self {
+        Clock {
+            epoch,
+            pinned: None,
         }
     }
 
-    pub(crate) fn queue(&self) -> Queue {
-        self.queue.clone()
+    pub(crate) fn now(self) -> f64 {
+        self.pinned
+            .unwrap_or_else(|| self.epoch.elapsed().as_secs_f64())
     }
+}
 
-    pub(crate) fn next_id(&self) -> u64 {
-        let id = self.next_id.get_untracked();
-        self.next_id.set(id + 1);
-        id
+#[derive(Clone)]
+pub(crate) struct UiContext {
+    pub(crate) queue: Queue,
+    pub(crate) layers: Weak<RefCell<LayerModel>>,
+    pub(crate) clock: Rc<Cell<Clock>>,
+}
+
+impl UiContext {
+    pub(crate) fn new(
+        queue: Queue,
+        layers: Weak<RefCell<LayerModel>>,
+        clock: Rc<Cell<Clock>>,
+    ) -> Self {
+        UiContext {
+            queue,
+            layers,
+            clock,
+        }
     }
 }
 
 pub(crate) enum MotionOp {
-    Create(Signal<f32>),
-    Set(f32),
+    Create(Motion),
+    Set(u64, f32),
     Animate {
         target: f32,
         velocity: Option<f32>,
@@ -49,81 +70,92 @@ pub(crate) enum MotionOp {
         done: Completion,
     },
     Stop,
-    Follow,
     Remove,
 }
 
+#[derive(Default)]
 struct Shared {
-    value: Signal<f32>,
-    queue: Queue,
-    followed: Cell<bool>,
+    value: Demand<f32>,
+    pending: Optimistic<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Motion {
-    id: MotionId,
-    shared: Signal<Shared>,
+    shared: Handle<Shared>,
 }
 
 #[track_caller]
 pub fn motion(initial: f32) -> Motion {
     let context = expect_context::<UiContext>();
-    let (id, queue) = (MotionId(context.next_id()), context.queue());
-    let value = signal(initial);
-    queue.push(Patch::Motion(id, MotionOp::Create(value)));
-    let removed = queue.clone();
-    on_cleanup(move || removed.push(Patch::Motion(id, MotionOp::Remove)));
-    Motion {
-        id,
-        shared: signal(Shared {
-            value,
-            queue,
-            followed: Cell::new(false),
-        }),
-    }
+    let queue = context.queue.clone();
+    let handle = Motion {
+        shared: Handle::new(Some(context), Shared::default()),
+    };
+    handle.shared.with(|shared| shared.pending.hold(initial));
+    let id = handle.id();
+    queue.push(Patch::Motion(id, MotionOp::Create(handle)));
+    on_cleanup(move || queue.push(Patch::Motion(id, MotionOp::Remove)));
+    handle
 }
 
 impl Motion {
     pub(crate) fn id(&self) -> MotionId {
-        self.id
+        MotionId(self.shared.id())
     }
 
-    fn command(&self, op: MotionOp, publish: Option<f32>) {
-        if !self.shared.is_alive() {
-            return;
-        }
-        let id = self.id;
-        self.shared.with_untracked(|shared| {
-            if let Some(value) = publish {
-                shared.value.set(value);
+    pub(crate) fn initial(&self) -> f32 {
+        let held = self.shared.with(|shared| shared.pending.take());
+        held.flatten().unwrap_or_default()
+    }
+
+    fn command(&self, op: MotionOp) {
+        self.shared.push(Patch::Motion(self.id(), op));
+    }
+
+    #[track_caller]
+    pub fn get(&self) -> f32 {
+        let (id, handle) = (self.id(), self.shared);
+        self.shared.demand(
+            |shared| &shared.value,
+            |shared| {
+                let live = shared
+                    .pending
+                    .pending()
+                    .or_else(|| handle.sample(|_, layers, at| layers.motion(id, at))?);
+                live.unwrap_or_default()
+            },
+        )
+    }
+
+    pub(crate) fn publish(&self, layers: &LayerModel, at: f64) {
+        let id = self.id();
+        self.shared.with(|shared| {
+            if let Some(slot) = shared.value.observed()
+                && let Some(current) = layers.motion(id, at)
+            {
+                slot.set_if_changed(current);
             }
-            shared.queue.push(Patch::Motion(id, op));
         });
     }
 
-    pub fn get(&self) -> f32 {
-        if !self.shared.is_alive() {
-            return 0.0;
-        }
-        self.shared
-            .with_untracked(|shared| shared.value.get_untracked())
+    pub(crate) fn follows(&self) -> bool {
+        let observed = self.shared.with(|shared| shared.value.observed().is_some());
+        observed.unwrap_or(false)
     }
 
-    pub fn value(&self) -> f32 {
-        if !self.shared.is_alive() {
-            return 0.0;
-        }
-        let id = self.id;
-        self.shared.with_untracked(|shared| {
-            if !shared.followed.replace(true) {
-                shared.queue.push(Patch::Motion(id, MotionOp::Follow));
-            }
-            shared.value.get()
-        })
+    pub(crate) fn ack(&self, seq: u64) {
+        self.shared.with(|shared| shared.pending.ack(seq));
     }
 
     pub fn set(&self, value: f32) {
-        self.command(MotionOp::Set(value), Some(value));
+        let seq = self.shared.with(|shared| {
+            let seq = shared.pending.propose(value);
+            shared.value.publish(|| value);
+            seq
+        });
+        if let Some(seq) = seq {
+            self.command(MotionOp::Set(seq, value));
+        }
     }
 
     pub fn animate_to(&self, target: f32, timing: impl Into<Timing>) -> Animation {
@@ -136,15 +168,12 @@ impl Motion {
 
     fn animate(&self, target: f32, velocity: Option<f32>, timing: Timing) -> Animation {
         let (done, animation) = Animation::pending();
-        self.command(
-            MotionOp::Animate {
-                target,
-                velocity,
-                timing,
-                done,
-            },
-            None,
-        );
+        self.command(MotionOp::Animate {
+            target,
+            velocity,
+            timing,
+            done,
+        });
         animation
     }
 
@@ -157,19 +186,16 @@ impl Motion {
 
     pub fn decay(&self, velocity: f32, decay: Decay) -> Animation {
         let (done, animation) = Animation::pending();
-        self.command(
-            MotionOp::Decay {
-                velocity,
-                decay,
-                done,
-            },
-            None,
-        );
+        self.command(MotionOp::Decay {
+            velocity,
+            decay,
+            done,
+        });
         animation
     }
 
     pub fn stop(&self) {
-        self.command(MotionOp::Stop, None);
+        self.command(MotionOp::Stop);
     }
 }
 
@@ -282,6 +308,16 @@ pub enum MotionProp {
     Value(f32),
     Motion(Motion),
     Mapped(MappedMotion),
+}
+
+impl MotionProp {
+    pub(crate) fn binding(self) -> Option<(MotionId, MotionMap)> {
+        match self {
+            MotionProp::Value(_) => None,
+            MotionProp::Motion(motion) => Some((motion.id(), MotionMap::IDENTITY)),
+            MotionProp::Mapped(mapped) => Some(mapped.binding()),
+        }
+    }
 }
 
 impl PropFrom<MappedMotion> for MotionProp {

@@ -5,14 +5,15 @@ use rouge_core::testing::{
 };
 use rouge_core::view;
 use rouge_core::{
-    Color, DragEvent, DragPhase, Edges, Key, KeyEvent, Keyframes, Menu, MenuItem, Modifiers, Point,
-    PointerButton, Rect, ScrollState, Scrollable, Size, Styled, TouchPhase, Ui, UiPalette, View,
-    canvas, div, dynamic, keyboard_inset, modifiers, pct, safe_area, scroll, show, text,
+    Anchor, Color, DragEvent, DragPhase, Edges, Key, KeyEvent, Menu, MenuItem, Modifiers, Point,
+    PointerButton, Rect, Scrollable, Size, Styled, TouchPhase, Ui, UiPalette, View, anchor, canvas,
+    div, dynamic, keyboard_inset, modifiers, pct, safe_area, scroll, scroll_handle, show, text,
     window_scope, window_size, zoom,
 };
 use rouge_reactive::{
     Signal, effect, provide_context, resource, signal, spawn, spawn_blocking, use_context,
 };
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 #[rouge_core::test]
@@ -240,24 +241,27 @@ fn a_commit_after_a_resize_carries_the_exact_pixel_size() -> TestResult {
     let (mut ui, size) = TestUiBuilder::default().build_with(|| (div(), window_size()));
     ui.resize((301, 201), 2.0);
     ui.update();
-    assert_eq!(ui.commit().size, Some((301, 201)));
+    let image = ui.render()?;
+    assert_eq!((image.width, image.height), (301, 201));
     assert_eq!(size.get_untracked(), Size::new(150.5, 100.5));
     Ok(())
 }
 
 #[rouge_core::test]
-fn a_commit_at_an_unchanged_size_does_not_repeat_it() {
+fn a_commit_at_an_unchanged_size_does_not_repeat_it() -> TestResult {
     let mut ui = TestUiBuilder::default()
         .size(120.0, 80.0)
         .scale(1.5)
         .build(div);
-    assert_eq!(ui.commit().size, Some((180, 120)), "the first commit");
+    assert!(!ui.commit().is_empty(), "the first commit");
     ui.set_size(Size::new(120.0, 80.0));
     ui.update();
-    assert_eq!(ui.commit().size, None);
+    assert!(ui.commit().is_empty());
     ui.set_size(Size::new(100.0, 80.0));
     ui.update();
-    assert_eq!(ui.commit().size, Some((150, 120)));
+    let image = ui.render()?;
+    assert_eq!((image.width, image.height), (150, 120));
+    Ok(())
 }
 
 #[rouge_core::test]
@@ -593,7 +597,7 @@ fn a_captured_pointer_keeps_delivering_moves_and_the_release_even_outside_the_wi
                 e.capture();
                 note("down", e.position.x);
             });
-        div().size_full().child(handle)
+        div().size_full().pl(4.0).pt(2.0).child(handle)
     });
     ui.pointer_moved(Point::new(10.0, 10.0));
     ui.pointer_down(PointerButton::Primary);
@@ -666,7 +670,7 @@ fn drags_start_past_the_slop_report_velocity_and_replace_the_click() -> TestResu
             .size(40.0)
             .on_drag(move |drag| events.update(|events| events.push(*drag)))
             .on_click(move |_| click());
-        div().size_full().child(handle)
+        div().size_full().pl(4.0).pt(2.0).child(handle)
     });
     ui.pointer_moved(Point::new(10.0, 10.0));
     ui.pointer_down(PointerButton::Primary);
@@ -694,6 +698,8 @@ fn drags_start_past_the_slop_report_velocity_and_replace_the_click() -> TestResu
         Point::new(10.0, 10.0),
         "it starts where the pointer went down"
     );
+    assert_eq!(events[0].local_start, Point::new(6.0, 8.0));
+    assert_eq!(events[0].size, Size::new(40.0, 40.0));
     assert_eq!(events[1].translation, Point::new(20.0, 0.0));
     assert_eq!(events[2].delta, Point::new(20.0, 0.0));
     assert_eq!(
@@ -716,13 +722,13 @@ fn drags_start_past_the_slop_report_velocity_and_replace_the_click() -> TestResu
 
 #[rouge_core::test]
 fn pointer_events_and_tracked_bounds_see_through_padding_scroll_and_transforms() {
-    let bounds = signal(Rect::ZERO);
+    let target = anchor();
     let seen = signal(None);
     let mut ui = TestUi::new(move || {
-        let target = div()
+        let box_view = div()
             .size(40.0)
             .translate_x(20.0)
-            .track_bounds(bounds)
+            .anchor(target)
             .on_pointer_down(move |event| {
                 seen.set(Some((
                     event.local(),
@@ -733,18 +739,24 @@ fn pointer_events_and_tracked_bounds_see_through_padding_scroll_and_transforms()
         div().size_full().p(10.0).child(
             scroll()
                 .size(80.0)
-                .child(div().h(300.0).pt(30.0).child(target)),
+                .child(div().h(300.0).pt(30.0).child(box_view)),
         )
     });
     ui.advance(0.0);
-    assert_eq!(bounds.get(), Rect::new(30.0, 40.0, 40.0, 40.0));
+    assert_eq!(target.bounds(), Rect::new(30.0, 40.0, 40.0, 40.0));
+    assert_eq!(target.layout(), Rect::new(10.0, 40.0, 40.0, 40.0));
     ui.pointer_moved(Point::new(50.0, 50.0));
     ui.scroll(Point::new(0.0, -20.0));
     ui.advance(0.0);
     assert_eq!(
-        bounds.get(),
+        target.bounds(),
         Rect::new(30.0, 20.0, 40.0, 40.0),
         "scrolled without layout"
+    );
+    assert_eq!(
+        target.layout(),
+        Rect::new(10.0, 40.0, 40.0, 40.0),
+        "layout coordinates ignore scroll and transforms"
     );
     ui.set_modifiers(Modifiers::SHIFT);
     ui.click(Point::new(35.0, 25.0));
@@ -786,7 +798,7 @@ fn pass_through_elements_let_pointer_events_reach_what_is_behind_them() {
 #[rouge_core::test]
 fn spawned_tasks_and_resources_update_the_ui_when_polled() -> TestResult {
     let id = signal(1u32);
-    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let (release, gate) = channel::<()>();
     let mut ui = TestUi::new(move || {
         let user = resource(
             move || id.get(),
@@ -890,7 +902,7 @@ fn a_touch_cancel_ends_the_press_without_a_click() {
 #[rouge_core::test]
 fn a_touch_on_a_drag_target_drags_it_instead_of_panning() {
     let events = signal(Vec::<DragPhase>::new());
-    let state = signal(ScrollState::default());
+    let scroller = scroll_handle();
     let mut ui = TestUi::new(move || {
         let handle = div()
             .w_full()
@@ -901,7 +913,7 @@ fn a_touch_on_a_drag_target_drags_it_instead_of_panning() {
             scroll()
                 .w(100.0)
                 .h(100.0)
-                .scroll_state(state)
+                .scroll_handle(scroller)
                 .child(content),
         )
     });
@@ -913,7 +925,7 @@ fn a_touch_on_a_drag_target_drags_it_instead_of_panning() {
         events.get_untracked(),
         [DragPhase::Start, DragPhase::Move, DragPhase::End]
     );
-    assert_eq!(state.get_untracked().offset.y, 0.0);
+    assert_eq!(scroller.offset().y, 0.0);
 }
 
 #[rouge_core::test]
@@ -1018,13 +1030,13 @@ fn writes_wait_in_the_queue_until_flushed_and_lay_out_on_the_next_frame() {
 
 #[rouge_core::test]
 fn geometry_observers_feed_back_until_the_layout_settles_in_the_same_frame() {
-    let (first, second) = (signal(Size::ZERO), signal(Size::ZERO));
+    let (first, second) = (anchor(), anchor());
     let ui = TestUi::new(move || {
-        let half = |size: Signal<Size>| move || size.get().width / 2.0;
+        let half = |target: Anchor| move || target.size().width / 2.0;
         div()
             .flex()
-            .child(div().w(40.0).h(10.0).track_size(first))
-            .child(div().test_id("b").w(half(first)).h(10.0).track_size(second))
+            .child(div().w(40.0).h(10.0).anchor(first))
+            .child(div().test_id("b").w(half(first)).h(10.0).anchor(second))
             .child(div().test_id("c").w(half(second)).h(10.0))
     });
     let width = |ui: &TestUi, name| ui.bounds_of(name).map(|bounds| bounds.size.width);
@@ -1040,13 +1052,13 @@ fn geometry_observers_feed_back_until_the_layout_settles_in_the_same_frame() {
 
 #[rouge_core::test]
 fn a_layout_that_never_settles_stops_feeding_back_and_waits_for_the_next_frame() {
-    let measured = signal(Size::ZERO);
+    let measured = anchor();
     let mut ui = TestUi::new(move || {
         div().flex().child(
             div()
-                .w(move || measured.get().width + 10.0)
+                .w(move || measured.size().width + 10.0)
                 .h(10.0)
-                .track_size(measured),
+                .anchor(measured),
         )
     });
     assert_eq!(ui.stats().relayouts, 4);
@@ -1057,7 +1069,7 @@ fn a_layout_that_never_settles_stops_feeding_back_and_waits_for_the_next_frame()
 
 #[rouge_core::test]
 fn a_canvas_resized_by_measurement_feedback_draws_at_its_settled_size_in_the_same_frame() {
-    let measured = signal(Size::ZERO);
+    let measured = anchor();
     let ui = TestUi::new(move || {
         let drawn = canvas(|painter| {
             let size = painter.size();
@@ -1065,16 +1077,13 @@ fn a_canvas_resized_by_measurement_feedback_draws_at_its_settled_size_in_the_sam
         });
         div()
             .flex()
-            .child(div().w(40.0).h(10.0).track_size(measured))
-            .child(drawn.h(10.0).w(move || measured.get().width / 2.0))
+            .child(div().w(40.0).h(10.0).anchor(measured))
+            .child(drawn.h(10.0).w(move || measured.size().width / 2.0))
     });
     let drawn = ui.bounds_of("drawn").map(|bounds| bounds.size.width);
     assert_eq!(drawn, Some(20.0));
     assert_eq!(ui.stats().relayouts, 1);
 }
-
-#[derive(Clone, Copy)]
-struct Refresh;
 
 #[rouge_core::test]
 fn the_clear_color_is_the_root_background_or_the_theme_canvas() {
@@ -1102,23 +1111,23 @@ fn a_frame_without_observers_lays_out_exactly_once() {
 #[rouge_core::test]
 fn a_size_observer_sees_the_new_size_in_the_same_frame_with_one_relayout() -> TestResult {
     let width = signal(40.0);
-    let measured = signal(Size::ZERO);
+    let measured = anchor();
     let mut ui = TestUi::new(move || {
         div()
             .flex()
-            .child(div().w(move || width.get()).h(10.0).track_size(measured))
+            .child(div().w(move || width.get()).h(10.0).anchor(measured))
             .child(
                 div()
                     .test_id("follower")
                     .h(10.0)
-                    .w(move || measured.get().width / 2.0),
+                    .w(move || measured.size().width / 2.0),
             )
     });
     let before = ui.stats();
     width.set(80.0);
     ui.advance(0.0);
     let work = ui.stats() - before;
-    assert_eq!(measured.get_untracked().width, 80.0);
+    assert_eq!(measured.size().width, 80.0);
     assert_eq!(ui.rect_of("follower")?.size.width, 40.0);
     assert_eq!(
         (work.layouts, work.relayouts),
@@ -1133,12 +1142,14 @@ fn a_commit_carries_the_scale_its_content_was_painted_at_whenever_it_changes() -
     let (mut ui, zoom) = TestUiBuilder::default()
         .scale(2.0)
         .build_with(|| (div().size_full().bg(Color::RED), zoom()));
-    assert_eq!(ui.commit().scale, Some(2.0));
+    assert!(!ui.commit().is_empty());
+    assert_eq!(ui.scale(), 2.0);
     ui.advance(0.0);
-    assert_eq!(ui.commit().scale, None, "an unchanged scale is not resent");
+    assert!(ui.commit().is_empty(), "an unchanged scale is not resent");
     zoom.set(0.75);
     ui.advance(0.0);
-    assert_eq!(ui.commit().scale, Some(1.5), "zoom reaches the compositor");
+    assert!(!ui.commit().is_empty(), "zoom reaches the compositor");
+    assert_eq!(ui.scale(), 1.5);
     Ok(())
 }
 
@@ -1151,55 +1162,6 @@ fn the_clock_counts_from_the_epoch_the_host_shares_with_the_compositor() -> Test
     ui.set_epoch(epoch);
     assert!(ui.time() >= 5.0, "time is measured from the shared epoch");
     Ok(())
-}
-
-#[rouge_core::test]
-fn tracked_bounds_riding_on_a_looping_slide_keep_the_ui_following_only_while_mounted() {
-    let (shown, bounds) = (signal(true), signal(Rect::ZERO));
-    let mut ui = TestUi::new(move || {
-        div().size(40.0).animate(slide()).child(show(
-            move || shown.get(),
-            move || div().size(10.0).track_bounds(bounds),
-        ))
-    });
-    ui.update_at(0.0);
-    assert_eq!(ui.next_frame(), Wake::Now, "the bounds move with the slide");
-    ui.update_at(0.5);
-    assert_eq!(
-        bounds.get_untracked().origin.x,
-        20.0,
-        "and are published as it runs"
-    );
-
-    shown.set(false);
-    ui.update_at(0.6);
-    assert_eq!(ui.next_frame(), Wake::Idle, "nothing watches the slide");
-
-    shown.set(true);
-    ui.update_at(0.7);
-    assert_eq!(
-        ui.next_frame(),
-        Wake::Now,
-        "a newly mounted observer is followed"
-    );
-}
-
-#[rouge_core::test]
-fn a_size_observer_does_not_follow_a_moving_parent() {
-    let measured = signal(Size::ZERO);
-    let mut ui = TestUi::new(move || {
-        div()
-            .size(40.0)
-            .animate(slide())
-            .child(div().size(10.0).track_size(measured))
-    });
-    ui.update_at(0.0);
-    assert_eq!(measured.get_untracked(), Size::new(10.0, 10.0));
-    assert_eq!(
-        ui.next_frame(),
-        Wake::Idle,
-        "a transform cannot change a size"
-    );
 }
 
 #[rouge_core::test]
@@ -1218,6 +1180,9 @@ fn named_bounds_lists_every_element_with_a_test_id_in_tree_order() -> TestResult
     assert_eq!(bounds[1].1.size, Size::new(12.0, 12.0));
     Ok(())
 }
+
+#[derive(Clone, Copy)]
+struct Refresh;
 
 fn edged() -> impl View {
     let edges = canvas(|painter| {
@@ -1254,13 +1219,6 @@ fn clicker() -> (TestUi, Signal<u32>) {
         div().size_full().bg(Color::WHITE).child(target)
     });
     (ui, clicks)
-}
-
-fn slide() -> Keyframes {
-    Keyframes::new()
-        .at(0.0, |pose| pose.translate_x(0.0))
-        .at(1.0, |pose| pose.translate_x(40.0))
-        .repeat()
 }
 
 fn footer() -> impl View {

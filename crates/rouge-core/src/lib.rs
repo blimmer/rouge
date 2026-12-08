@@ -1,4 +1,5 @@
 pub mod access;
+mod anchor;
 mod animation;
 mod back;
 mod canvas;
@@ -10,6 +11,7 @@ mod editable;
 mod event;
 mod explain;
 mod focus;
+mod handle;
 mod image;
 pub mod inspect;
 mod keymap;
@@ -17,6 +19,7 @@ mod length;
 mod motion;
 mod occlusion;
 mod outline;
+mod overlay;
 mod path;
 mod prop;
 mod scroll;
@@ -33,8 +36,10 @@ mod ui;
 mod view;
 mod window;
 
+pub use anchor::{Anchor, anchor};
 pub use animation::{
-    Decay, Ease, Keyframes, LayerProp, LayoutTransition, Pose, Spring, Timing, Tween,
+    Decay, Ease, Keyframes, LayerProp, LayoutTransition, Pose, PoseProp, RectFence, SpanFence,
+    Spring, Timing, Tween,
 };
 pub use back::on_back;
 pub use canvas::{Canvas, Continuation, Icon, Measure, Painter, TextHit, TextRun, canvas, icon};
@@ -42,9 +47,8 @@ pub use clipboard::{Clipboard, ClipboardMedia, MemoryClipboard, PasteRequest};
 #[cfg(not(target_arch = "wasm32"))]
 pub use compositor::{Captured, ThreadError, spawn};
 pub use compositor::{
-    Commit, CompositorActor, CompositorEvent, Content, EffectSlot, Events, Frame, LayerChanges,
-    LayerDelta, LayerId, LayerModel, LayerPose, Layers, Mailbox, Message, MotionId, Nested, Pacing,
-    ScrollLinked, ScrollState, SurfaceOp, WindowConfig, WindowId, mailbox,
+    Commit, CompositorActor, CompositorEvent, Credit, Events, Frame, Leader, Link, Mailbox,
+    Message, Pacing, ScrollExtent, WindowConfig, WindowId, mailbox,
 };
 pub use container::{
     COMPACT_WIDTH, Container, InputKind, container_size, input, is_compact, keyboard_inset,
@@ -65,12 +69,14 @@ pub use length::{Length, auto, pct, px};
 pub use motion::{Animation, Completion, MappedMotion, Motion, MotionProp, motion};
 pub use occlusion::{occlude, occlusions};
 pub use outline::{Outline, OutlineDiff, OutlineNode};
+pub use overlay::{Placed, Placement};
 pub use path::{Path, PathBuilder};
 pub use prop::{AnyEffect, IntoProp, Prop, PropFrom};
 pub use rouge_editor as editor;
 pub use rouge_theme::{Rgba, Role, UiPalette};
 pub use scroll::{
-    Align, RowHeight, RowKey, Scrollable, VirtualList, VirtualListHandle, VirtualRows, scroll,
+    Align, Keyed, KeyedBy, Revised, RowHeight, ScrollHandle, Scrollable, VirtualFn, VirtualItems,
+    VirtualList, VirtualListHandle, VirtualSource, scroll, scroll_handle, virtual_items,
     virtual_list, virtual_list_handle, virtual_row_index,
 };
 pub use selection::TextBreak;

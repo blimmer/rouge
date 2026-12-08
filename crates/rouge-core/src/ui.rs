@@ -11,7 +11,7 @@ use crate::event::{
 use crate::explain::{Explanation, PatchEvent};
 use crate::inspect::{Input, Journal, Session, Snapshot, Target};
 use crate::keymap::Keymap;
-use crate::motion::UiContext;
+use crate::motion::{Clock, UiContext};
 use crate::occlusion::Occlusions;
 use crate::outline::Outline;
 use crate::style::Dirty;
@@ -20,8 +20,8 @@ use crate::theme::Theme;
 use crate::timing::{FrameObservers, FrameTiming};
 use crate::tree::edit::EditOp;
 use crate::tree::{
-    ActionHandler, EditTransaction, Editor, ElementId, Event, FrameStats, Listeners, On,
-    PaintCache, Tree, emit,
+    ActionHandler, EditTransaction, Editor, ElementId, Event, FrameStats, Listeners, MeasuredRows,
+    On, PaintCache, Tree, emit,
 };
 use crate::view::{BuildCx, Patch, Queue, View};
 use crate::window::{
@@ -38,6 +38,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::mem::take;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -89,6 +90,7 @@ struct Drag {
     element: ElementId,
     axis: Option<DragAxis>,
     start: Point,
+    local_start: Point,
     last: Point,
     started: bool,
     ticked: f64,
@@ -135,9 +137,7 @@ pub struct Ui {
     touch: Option<Touch>,
     modifiers: Signal<Modifiers>,
     clicks: Option<(f64, Point, u32)>,
-    epoch: Instant,
-    clock: Option<f64>,
-    following: bool,
+    clock: Rc<Cell<Clock>>,
     committed_clear: Option<Color>,
     committed_scale: Option<f32>,
     pixels: Option<(u32, u32)>,
@@ -152,6 +152,17 @@ pub struct Ui {
     explaining: Option<FrameStats>,
     journal: Option<Box<Journal>>,
     pub(crate) session: Session,
+}
+
+struct Turn {
+    clock: Rc<Cell<Clock>>,
+    previous: Clock,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.clock.set(self.previous);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,7 +202,8 @@ impl Ui {
         root: impl FnOnce() -> T,
     ) -> Ui {
         let queue = Queue::default();
-        let mut tree = Tree::new(size, queue.clone());
+        let clock = Rc::new(Cell::new(Clock::new(Instant::now())));
+        let mut tree = Tree::new(size, queue.clone(), clock.clone());
         let scope = Scope::root();
         let viewport = size;
         let device_scale = scope.run(|| signal(1.0));
@@ -218,6 +230,7 @@ impl Ui {
                 let safe_area = signal(Edges::ZERO);
                 let keyboard_inset = signal(0.0);
                 Container::window(
+                    scope,
                     size.read_only(),
                     safe_area.read_only(),
                     keyboard_inset.read_only(),
@@ -226,15 +239,20 @@ impl Ui {
                 InputKind::provide(input.read_only());
                 let back = BackStack::provide();
                 provide_context(Occlusions::new());
-                provide_context(UiContext::new(queue.clone()));
+                provide_context(UiContext::new(
+                    queue.clone(),
+                    tree.layers.share(),
+                    clock.clone(),
+                ));
                 provide_context(frame_observers);
                 let keymap = Keymap(signal(Vec::new()));
                 provide_context(keymap);
                 tree.observe_keymap(keymap);
                 let theme = Theme::provide(system_palette(appearance));
                 tree.set_theme(theme);
+                let parent = tree.content();
                 let mut cx = BuildCx {
-                    parent: tree.content(),
+                    parent,
                     tree: &mut tree,
                     queue: &queue,
                     text: &mut text_system,
@@ -281,9 +299,7 @@ impl Ui {
             touch: None,
             modifiers,
             clicks: None,
-            epoch: Instant::now(),
-            clock: None,
-            following: false,
+            clock,
             committed_clear: None,
             committed_scale: None,
             pixels: None,
@@ -301,37 +317,65 @@ impl Ui {
         }
     }
 
+    fn mutate<T>(&mut self, f: impl FnOnce(&mut Tree) -> T) -> T {
+        let (tree, scope) = (&mut self.tree, self.scope);
+        scope.run(|| batch(|| f(tree)))
+    }
+
+    fn set_pinned(&self, pinned: Option<f64>) -> Clock {
+        let previous = self.clock.get();
+        self.clock.set(Clock { pinned, ..previous });
+        previous
+    }
+
+    fn pin(&self, now: f64) -> Turn {
+        let previous = self.set_pinned(Some(now));
+        Turn {
+            clock: self.clock.clone(),
+            previous,
+        }
+    }
+
+    fn turn(&self) -> Turn {
+        self.pin(self.time())
+    }
+
     pub fn update(&mut self) -> bool {
-        self.clock = None;
-        self.step(self.epoch.elapsed().as_secs_f64())
+        self.set_pinned(None);
+        self.step(self.time())
     }
 
     pub fn update_at(&mut self, now: f64) -> bool {
-        self.clock = Some(now);
+        self.set_pinned(Some(now));
         self.step(now)
     }
 
     fn catch_up(&mut self) {
-        let before = self.tree.layers.time();
-        self.tree.layers.advance(self.time());
-        if self.tree.layers.time() > before {
-            self.scope.run(|| self.tree.publish_motions());
+        let now = self.time();
+        if self.tree.layers.read().time() >= now {
+            return;
         }
+        self.tree.layers.advance(now);
+        let (tree, scope) = (&self.tree, self.scope);
+        scope.run(|| tree.publish_motions());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn pin_clock(&mut self, now: f64) {
-        self.clock = Some(now);
+        self.set_pinned(Some(now));
     }
 
     fn step(&mut self, now: f64) -> bool {
         let _update = trace_span!("update").entered();
-        let animating = self.tree.layers.is_animating();
+        let _turn = self.pin(now);
+        let animating = self.tree.layers.read().is_animating();
         self.timed(|t| &mut t.advance, |ui| ui.advance(now));
         self.timed(|t| &mut t.flush, Ui::flush);
         self.timed(|t| &mut t.publish, Ui::publish);
         self.timed(|t| &mut t.flush, Ui::flush);
         self.settle_layout();
+        self.mutate(Tree::sync_links);
+        self.mutate(Tree::demote_settled);
         let changed = self.timed(|t| &mut t.paint, Ui::paint);
         self.timed(
             |t| &mut t.surfaces,
@@ -339,17 +383,22 @@ impl Ui {
                 ui.tree.place_surfaces(ui.cache.scale);
             },
         );
-        self.following = self.tree.following();
         animating || changed
     }
 
     fn advance(&mut self, now: f64) {
-        self.tree.layers.advance(now);
-        self.tree.tick_caret(now);
-        self.tree.tick_selection(now, &mut self.text_system);
-        if let Some((layer, by)) = self.drag_scroll_at(now) {
-            self.tree.scroll_by(layer, Point::new(0.0, by));
-        }
+        let drag_scroll = self.drag_scroll_at(now);
+        let (tree, scope, text_system) = (&mut self.tree, self.scope, &mut self.text_system);
+        scope.run(|| {
+            batch(|| {
+                tree.layers.advance(now);
+                tree.tick_caret(now);
+                tree.tick_selection(now, text_system);
+                if let Some((layer, by)) = drag_scroll {
+                    tree.scroll_by(layer, Point::new(0.0, by));
+                }
+            });
+        });
         if let Some(drag) = &mut self.drag {
             drag.ticked = now;
         }
@@ -367,14 +416,11 @@ impl Ui {
     }
 
     fn settle_layout(&mut self) {
-        self.timed(|t| &mut t.layout, Ui::layout);
-        self.timed(|t| &mut t.publish, Ui::publish);
-        self.timed(|t| &mut t.flush, Ui::flush);
-        for pass in 1..=MAX_RELAYOUTS {
+        for pass in 0..=MAX_RELAYOUTS {
             if !self.timed(|t| &mut t.layout, Ui::layout) {
                 break;
             }
-            self.tree.stats.relayouts += 1;
+            self.tree.stats.relayouts += u64::from(pass > 0);
             self.timed(|t| &mut t.publish, Ui::publish);
             self.timed(|t| &mut t.flush, Ui::flush);
             if pass == MAX_RELAYOUTS && self.tree.dirty().needs_layout() {
@@ -384,43 +430,53 @@ impl Ui {
                 );
             }
         }
+        self.tree.clear_pending_scroll();
     }
 
     pub fn flush(&mut self) {
+        let _turn = self.turn();
         self.catch_up();
         poll_tasks();
         loop {
+            let (tree, queue, text_system, explaining, explained) = (
+                &mut self.tree,
+                &self.queue,
+                &mut self.text_system,
+                self.explaining.is_some(),
+                &mut self.explained,
+            );
             self.scope.run(|| {
                 batch(|| {
-                    while let Some((patch, origin)) = self.queue.pop() {
-                        let theme = self.tree.theme().map(|theme| (theme, None));
-                        let traced = self.explaining.is_some().then(|| {
-                            self.tree.probe();
-                            (patch.target(), self.tree.stats.elements_created)
+                    while let Some((patch, origin)) = queue.pop() {
+                        let theme = tree.theme().map(|theme| (theme, None));
+                        let parent = tree.content();
+                        let traced = explaining.then(|| {
+                            tree.probe();
+                            (patch.target(), tree.stats.elements_created)
                         });
                         patch.apply(&mut BuildCx {
-                            parent: self.tree.content(),
-                            tree: &mut self.tree,
-                            queue: &self.queue,
-                            text: &mut self.text_system,
+                            parent,
+                            tree,
+                            queue,
+                            text: text_system,
                             theme,
                         });
-                        self.tree.stats.patches += 1;
+                        tree.stats.patches += 1;
                         if let Some(((element, change), created)) = traced {
                             let target = element.map_or_else(
                                 || "window".to_owned(),
-                                |element| self.tree.describe(element),
+                                |element| tree.describe(element),
                             );
-                            self.explained.push(PatchEvent {
+                            explained.push(PatchEvent {
                                 origin,
                                 target,
                                 change,
-                                created: self.tree.stats.elements_created - created,
-                                invalidated: self.tree.take_probe(),
+                                created: tree.stats.elements_created - created,
+                                invalidated: tree.take_probe(),
                             });
                         }
                     }
-                    self.tree.settle_focus();
+                    tree.settle_focus();
                 });
             });
             self.apply_zoom();
@@ -429,38 +485,63 @@ impl Ui {
                 break;
             }
         }
-        self.tree.resolve_styles();
-        self.tree.publish_bindings();
+        self.mutate(Tree::resolve_styles);
+        let (tree, scope) = (&self.tree, self.scope);
+        scope.run(|| tree.publish_bindings());
     }
 
     fn publish(&mut self) {
         let _publish = trace_span!("publish").entered();
-        self.tree.publish();
+        let (tree, scope) = (&self.tree, self.scope);
+        scope.run(|| tree.publish());
     }
 
     fn layout(&mut self) -> bool {
         self.laid_out = Some(self.pixel_size());
-        if !self.tree.layout(&mut self.text_system) {
+        let (tree, scope, text_system) = (&mut self.tree, self.scope, &mut self.text_system);
+        let measured = scope.run(|| {
+            batch(|| {
+                let measured = tree.layout(text_system)?;
+                measured.into_iter().for_each(MeasuredRows::deliver);
+                Some(())
+            })
+        });
+        if measured.is_none() {
             return false;
         }
         if self.pointer.is_some() {
             let _hover = trace_span!("hover").entered();
-            self.tree.set_pointer(self.pointer);
+            let pointer = self.pointer;
+            self.mutate(|tree| tree.set_pointer(pointer));
         }
         true
     }
 
     fn paint(&mut self) -> bool {
-        self.tree.paint(&mut self.cache, &mut self.text_system)
+        let (tree, scope, cache, text_system) = (
+            &mut self.tree,
+            self.scope,
+            &mut self.cache,
+            &mut self.text_system,
+        );
+        scope.run(|| batch(|| tree.paint(cache, text_system)))
+    }
+
+    pub fn repaint_all(&mut self) {
+        self.cache.restart();
+        self.tree.invalidate_paint();
     }
 
     pub fn set_visible(&mut self, visible: bool) {
-        self.tree.set_window_visible(visible);
-        self.tree.place_surfaces(self.cache.scale);
+        let scale = self.cache.scale;
+        self.mutate(|tree| {
+            tree.set_window_visible(visible);
+            tree.place_surfaces(scale);
+        });
     }
 
     pub fn has_surfaces(&self) -> bool {
-        self.tree.layers.has_surfaces()
+        self.tree.layers.read().has_surfaces()
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance) {
@@ -521,29 +602,34 @@ impl Ui {
             let at = drag.ticked + DRAG_SCROLL_FRAME;
             self.drag_scroll_at(at).map_or(Wake::Idle, |_| Wake::At(at))
         });
-        self.pending()
+        let tree = &self.tree;
+        self.pending_in(tree)
             .sooner(drag_scroll)
-            .sooner(self.tree.caret_wake(now))
-            .sooner(self.tree.selection_wake(now))
+            .sooner(tree.caret_wake(now))
+            .sooner(tree.selection_wake(now))
     }
 
     pub fn activity(&self) -> Wake {
-        let rests = self.tree.layers.rests_at().map_or(Wake::Idle, Wake::At);
-        self.pending().sooner(rests)
+        let tree = &self.tree;
+        let rests = tree.layers.read().rests_at().map_or(Wake::Idle, Wake::At);
+        self.pending_in(tree).sooner(rests)
     }
 
-    fn pending(&self) -> Wake {
-        if !self.queue.is_empty() || self.tree.dirty() != Dirty::None || self.following {
+    fn pending_in(&self, tree: &Tree) -> Wake {
+        if !self.queue.is_empty() || tree.dirty() != Dirty::None || tree.following() {
             return Wake::Now;
         }
-        self.tree
-            .layers
-            .completion_deadline()
+        let deadline = tree.layers.completion_deadline().into_iter();
+        let crossing = tree.fence_crossing(self.time());
+        deadline
+            .chain(crossing)
+            .chain(tree.settle_deadline(self.time()))
+            .reduce(f64::min)
             .map_or(Wake::Idle, Wake::At)
     }
 
     pub fn is_animating(&self) -> bool {
-        self.tree.layers.is_animating()
+        self.tree.layers.read().is_animating()
     }
 
     pub fn set_size(&mut self, size: Size) {
@@ -583,6 +669,7 @@ impl Ui {
 
     pub fn set_input(&mut self, input: InputKind) {
         self.input.set_if_changed(input);
+        self.mutate(Tree::sync_inputs);
     }
 
     pub fn set_device_scale(&mut self, scale: f32) {
@@ -642,12 +729,12 @@ impl Ui {
     }
 
     pub fn time(&self) -> f64 {
-        self.clock
-            .unwrap_or_else(|| self.epoch.elapsed().as_secs_f64())
+        self.clock.get().now()
     }
 
     pub fn set_epoch(&mut self, epoch: Instant) {
-        self.epoch = epoch;
+        let current = self.clock.get();
+        self.clock.set(Clock { epoch, ..current });
     }
 
     pub fn commit(&mut self) -> Commit {
@@ -656,13 +743,17 @@ impl Ui {
         let clear = self.clear_color();
         let scale = self.cache.scale;
         let size = self.laid_out.unwrap_or_else(|| self.pixel_size());
+        let (surfaces, layers) = {
+            let tree = &mut self.tree;
+            (tree.take_surface_ops(), tree.layers.commit())
+        };
         let commit = Commit {
             size: (self.committed_size.replace(size) != Some(size)).then_some(size),
             scale: (self.committed_scale.replace(scale) != Some(scale)).then_some(scale),
             clear: (self.committed_clear.replace(clear) != Some(clear)).then_some(clear),
             atlas: self.cache.atlas.take_uploads(),
-            surfaces: self.tree.take_surface_ops(),
-            ..self.tree.layers.commit()
+            surfaces,
+            ..layers
         };
         self.measuring.commit += started.elapsed();
         self.committed_timing.absorb(take(&mut self.measuring));
@@ -671,7 +762,9 @@ impl Ui {
 
     pub fn handle(&mut self, event: CompositorEvent) {
         match event {
-            CompositorEvent::Surface(id, status) => self.tree.surface_status(id, status),
+            CompositorEvent::Surface(id, status) => {
+                self.mutate(|tree| tree.surface_status(id, status));
+            }
             CompositorEvent::Presented(frame) => {
                 let ui = take(&mut self.committed_timing);
                 let Some(composite) = frame.composite else {
@@ -764,16 +857,17 @@ impl Ui {
         if !self.queue.is_empty() {
             reasons.push("patches are queued".to_owned());
         }
-        match self.tree.dirty() {
+        let tree = &self.tree;
+        match tree.dirty() {
             Dirty::None => {}
             Dirty::Composite => reasons.push("a layer changed".to_owned()),
             Dirty::Paint => reasons.push("a paint is pending".to_owned()),
             Dirty::Layout => reasons.push("a layout is pending".to_owned()),
         }
-        if self.following {
+        if tree.following() {
             reasons.push("a view follows a moving layer".to_owned());
         }
-        let animating = self.tree.animating();
+        let animating = tree.animating();
         if !animating.is_empty() {
             let shown: Vec<&str> = animating
                 .iter()
@@ -787,7 +881,7 @@ impl Ui {
                 String::new()
             };
             reasons.push(format!("animating: {}{rest}", shown.join(", ")));
-        } else if self.tree.layers.is_animating() {
+        } else if tree.layers.read().is_animating() {
             reasons.push("a motion value is animating".to_owned());
         }
         reasons
@@ -833,17 +927,18 @@ impl Ui {
     }
 
     pub fn text_index_at(&self, position: Point) -> Option<usize> {
-        self.tree
-            .hit_test(position)
+        let tree = &self.tree;
+        tree.hit_test(position)
             .iter()
             .rev()
-            .find_map(|id| self.tree.text_hit(*id, position))
+            .find_map(|id| tree.text_hit(*id, position))
             .map(|hit| hit.index)
     }
 
     pub fn bounds_at(&self, position: Point) -> Option<Rect> {
-        let hit = self.tree.hit_test(position);
-        hit.last().map(|id| self.tree.window_bounds(*id))
+        let tree = &self.tree;
+        let hit = tree.hit_test(position);
+        hit.last().map(|id| tree.window_bounds(*id))
     }
 
     pub fn text_cursor_area(&self) -> Option<Rect> {
@@ -855,6 +950,7 @@ impl Ui {
     }
 
     pub fn edit_text(&mut self, transaction: EditTransaction) -> bool {
+        let _turn = self.turn();
         self.flush();
         let Some(id) = self.tree.focused() else {
             return false;
@@ -871,8 +967,9 @@ impl Ui {
     }
 
     pub fn accepts_text(&self) -> bool {
-        let path = self.tree.focus_path();
-        self.tree.focused().is_some() && !self.tree.listeners(&path, On::Ime).is_empty()
+        let tree = &self.tree;
+        let path = tree.focus_path();
+        tree.focused().is_some() && !tree.listeners(&path, On::Ime).is_empty()
     }
 
     pub fn accessibility_tree(&mut self) -> TreeUpdate {
@@ -888,6 +985,7 @@ impl Ui {
     }
 
     pub fn accessibility_action(&mut self, request: ActionRequest) -> bool {
+        let _turn = self.turn();
         if request.target_tree != TreeId::ROOT {
             return false;
         }
@@ -905,8 +1003,13 @@ impl Ui {
                 true
             }
             (Action::Click, _) => {
-                let clicked = !self.tree.listeners(&path, On::Click).is_empty();
-                let position = self.tree.window_bounds(id).center();
+                let (clicked, position) = {
+                    let tree = &self.tree;
+                    (
+                        !tree.listeners(&path, On::Click).is_empty(),
+                        tree.window_bounds(id).center(),
+                    )
+                };
                 self.clicks = None;
                 self.dispatch(&path, On::Click, position, PointerButton::Primary);
                 clicked
@@ -937,8 +1040,7 @@ impl Ui {
     }
 
     fn invoke_tree(&mut self, f: impl FnOnce(&mut Tree)) {
-        let tree = &mut self.tree;
-        self.scope.run(|| batch(|| f(tree)));
+        self.mutate(f);
         self.flush();
     }
 
@@ -965,11 +1067,13 @@ impl Ui {
 
     fn refresh_pointer(&mut self) {
         self.flush();
-        self.tree.set_pointer(self.pointer);
+        let pointer = self.pointer;
+        self.mutate(|tree| tree.set_pointer(pointer));
         self.flush();
     }
 
     pub fn pointer_moved(&mut self, position: Point) {
+        let _turn = self.turn();
         self.pointer = Some(position);
         self.outside = false;
         self.refresh_pointer();
@@ -977,13 +1081,16 @@ impl Ui {
         let button = self.held.unwrap_or(PointerButton::Primary);
         self.dispatch(&path, On::PointerMove, position, button);
         if self.held == Some(PointerButton::Primary) {
-            self.tree
-                .move_selection(position, DRAG_SLOP, &mut self.text_system);
+            let (tree, scope, text_system) = (&mut self.tree, self.scope, &mut self.text_system);
+            scope.run(|| {
+                batch(|| tree.move_selection(position, DRAG_SLOP, text_system));
+            });
         }
         self.drag_moved(position);
     }
 
     pub fn pointer_left(&mut self) {
+        let _turn = self.turn();
         self.outside = true;
         if self.held.is_none() {
             self.pointer = None;
@@ -996,6 +1103,7 @@ impl Ui {
     }
 
     pub fn clear_focus(&mut self) {
+        let _turn = self.turn();
         self.flush();
         if self.tree.is_composing() {
             self.ime(ImeEvent::Preedit {
@@ -1003,11 +1111,12 @@ impl Ui {
                 cursor: None,
             });
         }
-        self.tree.set_focus(None, false);
+        self.mutate(|tree| tree.set_focus(None, false));
         self.flush();
     }
 
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
+        let _turn = self.turn();
         if self.modifiers.get_untracked() != modifiers {
             self.modifiers.set(modifiers);
             self.refresh_pointer();
@@ -1015,8 +1124,9 @@ impl Ui {
     }
 
     pub fn focus_next(&mut self, reverse: bool) -> bool {
+        let _turn = self.turn();
         self.flush();
-        let moved = self.tree.focus_next(reverse);
+        let moved = self.mutate(|tree| tree.focus_next(reverse));
         self.flush();
         moved
     }
@@ -1026,12 +1136,17 @@ impl Ui {
     }
 
     pub(crate) fn dispatch_action_ref(&mut self, action: &dyn Any) -> bool {
+        let _turn = self.turn();
         self.flush();
-        let path = self.tree.focus_path();
-        let handlers = self.tree.action_handlers(&path, action.type_id());
+        let (path, handlers) = {
+            let tree = &self.tree;
+            let path = tree.focus_path();
+            let handlers = tree.action_handlers(&path, action.type_id());
+            (path, handlers)
+        };
         if handlers.is_empty()
             && let Some(action) = action.downcast_ref::<EditAction>()
-            && self.tree.select_edit(&path, *action)
+            && self.mutate(|tree| tree.select_edit(&path, *action))
         {
             self.flush();
             return true;
@@ -1045,11 +1160,13 @@ impl Ui {
     }
 
     pub(crate) fn invoke(&mut self, f: impl FnOnce()) {
+        let _turn = self.turn();
         self.scope.run(|| batch(f));
         self.flush();
     }
 
     pub fn key_down(&mut self, event: KeyEvent) -> bool {
+        let _turn = self.turn();
         self.lift(Input::Key(&event));
         if event.key == Key::Escape && self.drag.as_ref().is_some_and(|drag| drag.started) {
             self.release_press();
@@ -1063,14 +1180,20 @@ impl Ui {
         if self.key_event(&event, On::KeyDown) {
             return true;
         }
-        let path = self.tree.focus_path();
-        if let Some((action, handlers)) = self.tree.binding(&path, &event) {
+        let (path, binding) = {
+            let tree = &self.tree;
+            let path = tree.focus_path();
+            let binding = tree.binding(&path, &event);
+            (path, binding)
+        };
+        if let Some((action, handlers)) = binding {
             return self.invoke_action(&*action, &handlers);
         }
         let selected = if event.key == Key::Escape {
-            self.tree.escape_selection(&path)
+            self.mutate(|tree| tree.escape_selection(&path))
         } else {
-            EditAction::from_key(&event).is_some_and(|action| self.tree.select_edit(&path, action))
+            EditAction::from_key(&event)
+                .is_some_and(|action| self.mutate(|tree| tree.select_edit(&path, action)))
         };
         if selected {
             self.flush();
@@ -1097,6 +1220,7 @@ impl Ui {
     }
 
     pub fn go_back(&mut self) -> bool {
+        let _turn = self.turn();
         let back = self.back;
         let handled = self.scope.run(|| back.go_back());
         if handled {
@@ -1129,6 +1253,7 @@ impl Ui {
     }
 
     pub fn key_up(&mut self, event: KeyEvent) -> bool {
+        let _turn = self.turn();
         self.key_event(&event, On::KeyUp)
     }
 
@@ -1139,6 +1264,7 @@ impl Ui {
     }
 
     pub fn ime(&mut self, event: ImeEvent) {
+        let _turn = self.turn();
         if let ImeEvent::Commit(text) = &event {
             self.lift(Input::Text(text));
         }
@@ -1147,8 +1273,11 @@ impl Ui {
 
     fn emit_focused(&mut self, on: On, event: Event<'_>) {
         self.flush();
-        let path = self.tree.focus_path();
-        let listeners = self.tree.listeners(&path, on);
+        let listeners = {
+            let tree = &self.tree;
+            let path = tree.focus_path();
+            tree.listeners(&path, on)
+        };
         self.emit(&listeners, event);
     }
 
@@ -1157,6 +1286,7 @@ impl Ui {
     }
 
     fn press(&mut self, button: PointerButton, touch: bool) {
+        let _turn = self.turn();
         let Some(position) = self.pointer else { return };
         self.held = Some(button);
         let now = self.time();
@@ -1171,23 +1301,31 @@ impl Ui {
         let clicks = self.clicks.map_or(1, |(_, _, count)| count);
         self.lift(Input::Down(button, clicks, touch));
         if button == PointerButton::Primary {
-            self.tree.press();
-            self.tree.focus_pointer();
+            self.mutate(|tree| {
+                tree.press();
+                tree.focus_pointer();
+            });
         }
         let path = self.tree.hover_path().to_vec();
         self.dispatch(&path, On::PointerDown, position, button);
         if button == PointerButton::Primary {
             let clicks = self.clicks.map_or(1, |(_, _, count)| count);
             let shift = self.modifiers.get_untracked().shift;
-            self.tree.press_selection(&path, position, clicks, shift);
-            self.tree
-                .press_edit(&path, position, clicks, shift, &mut self.text_system);
+            let (tree, scope, text_system) = (&mut self.tree, self.scope, &mut self.text_system);
+            scope.run(|| {
+                batch(|| {
+                    tree.press_selection(&path, position, clicks, shift);
+                    tree.press_edit(&path, position, clicks, shift, text_system);
+                });
+            });
             let samples = Samples::new(self.time(), position);
-            let targets = self.tree.listeners(&path, On::Drag);
+            let tree = &self.tree;
+            let targets = tree.listeners(&path, On::Drag);
             self.drag = targets.first().map(|(element, _)| Drag {
                 element: *element,
-                axis: self.tree.drag_axis(*element),
+                axis: tree.drag_axis(*element),
                 start: position,
+                local_start: tree.to_local(*element, position),
                 last: position,
                 started: false,
                 ticked: now,
@@ -1197,6 +1335,7 @@ impl Ui {
     }
 
     pub fn pointer_up(&mut self, button: PointerButton) {
+        let _turn = self.turn();
         let Some(position) = self.pointer else { return };
         self.lift(Input::Up);
         self.held = None;
@@ -1216,14 +1355,14 @@ impl Ui {
         self.flush();
         let path = self.tree.pointer_path().to_vec();
         self.dispatch(&path, On::PointerUp, position, button);
-        let selected = primary && self.tree.release_selection();
+        let selected = primary && self.mutate(Tree::release_selection);
         if selected {
             self.clicks = None;
         }
-        self.tree.release_capture();
+        self.mutate(Tree::release_capture);
         self.refresh_pointer();
         let clicked = if primary {
-            self.tree.release()
+            self.mutate(Tree::release)
         } else {
             Vec::new()
         };
@@ -1236,6 +1375,7 @@ impl Ui {
     }
 
     pub fn pointer_cancel(&mut self) {
+        let _turn = self.turn();
         self.release_press();
         self.touch = None;
         self.pointer_left();
@@ -1249,12 +1389,15 @@ impl Ui {
             self.drag_event(&drag, DragPhase::Cancel, position);
         }
         self.held = None;
-        self.tree.release_selection();
-        self.tree.release_capture();
-        self.tree.release();
+        self.mutate(|tree| {
+            tree.release_selection();
+            tree.release_capture();
+            tree.release();
+        });
     }
 
     pub fn touch(&mut self, phase: TouchPhase, position: Point) {
+        let _turn = self.turn();
         match phase {
             TouchPhase::Start => {
                 if self.touch.is_some() {
@@ -1317,19 +1460,24 @@ impl Ui {
     }
 
     pub fn file_drop(&mut self, phase: FileDropPhase, paths: Vec<PathBuf>) -> bool {
+        let _turn = self.turn();
         self.flush();
         let position = self.pointer;
-        let path = match position {
-            Some(_) => self.tree.hover_path().to_vec(),
-            None => self.tree.focus_path(),
+        let listeners = {
+            let tree = &self.tree;
+            let path = match position {
+                Some(_) => tree.hover_path().to_vec(),
+                None => tree.focus_path(),
+            };
+            tree.listeners(&path, On::FileDrop)
         };
-        let listeners = self.tree.listeners(&path, On::FileDrop);
         let event = FileDropEvent::new(phase, position, paths);
         self.emit(&listeners, Event::FileDrop(&event));
         event.stopped.get()
     }
 
     pub fn scroll(&mut self, delta: Point) -> bool {
+        let _turn = self.turn();
         if self.pointer.is_none() {
             return false;
         }
@@ -1338,7 +1486,7 @@ impl Ui {
         let handled = if !self.scroll_event(delta) {
             true
         } else if let Some(layer) = self.scroll_target(by, false) {
-            self.tree.scroll_by(layer, by);
+            self.mutate(|tree| tree.scroll_by(layer, by));
             true
         } else {
             false
@@ -1348,11 +1496,15 @@ impl Ui {
     }
 
     pub fn pinch(&mut self, scale: f32) -> bool {
+        let _turn = self.turn();
         let Some(position) = self.pointer.filter(|_| scale.is_finite() && scale > 0.0) else {
             return false;
         };
         self.flush();
-        let listeners = self.tree.listeners(self.tree.hover_path(), On::Pinch);
+        let listeners = {
+            let tree = &self.tree;
+            tree.listeners(tree.hover_path(), On::Pinch)
+        };
         let event = PinchEvent::new(position, scale);
         self.emit(&listeners, Event::Pinch(&event));
         self.refresh_pointer();
@@ -1360,6 +1512,7 @@ impl Ui {
     }
 
     pub fn scroll_drag(&mut self, delta: Point) {
+        let _turn = self.turn();
         self.lift(Input::Scroll(delta));
         let by = Point::ZERO - delta;
         if self.scroll_event(delta) {
@@ -1375,20 +1528,21 @@ impl Ui {
             drag.travel = drag.travel + by;
             drag.samples.push(now, drag.travel);
             if let Some(layer) = layer {
-                self.tree.scroll_drag(layer, by);
+                self.mutate(|tree| tree.scroll_drag(layer, by));
             }
         }
         self.refresh_pointer();
     }
 
     pub fn scroll_release(&mut self) {
+        let _turn = self.turn();
         let Some(drag) = self.scrolling.take() else {
             return;
         };
         let velocity = drag.samples.velocity(self.time());
         self.catch_up();
         if let Some(layer) = drag.layer {
-            self.tree.scroll_release(layer, velocity);
+            self.mutate(|tree| tree.scroll_release(layer, velocity));
         }
     }
 
@@ -1397,19 +1551,23 @@ impl Ui {
             return false;
         };
         self.flush();
-        let listeners = self.tree.listeners(self.tree.hover_path(), On::Scroll);
+        let listeners = {
+            let tree = &self.tree;
+            tree.listeners(tree.hover_path(), On::Scroll)
+        };
         let event = ScrollEvent::new(position, delta);
         self.emit(&listeners, Event::Scroll(&event));
         !event.stopped.get()
     }
 
     pub(crate) fn scroll_target(&self, by: Point, elastic: bool) -> Option<LayerId> {
-        let targets = self.tree.scroll_targets();
+        let tree = &self.tree;
+        let targets = tree.scroll_targets();
         let moves = |layer: &&LayerId| {
-            self.tree
-                .layers
-                .scroll(**layer)
-                .is_some_and(|s| s.clamp(s.offset + by) != s.offset)
+            tree.layers
+                .read()
+                .scroll(**layer, tree.now())
+                .is_some_and(|s| s.extent.clamp(s.offset + by) != s.offset)
         };
         targets
             .iter()
@@ -1435,7 +1593,7 @@ impl Ui {
         if !drag.started {
             drag.started = true;
             let path = self.tree.hover_path().to_vec();
-            self.tree.capture(&path, drag.element);
+            self.mutate(|tree| tree.capture(&path, drag.element));
             self.drag_event(&drag, DragPhase::Start, drag.start);
         }
         self.drag_event(&drag, DragPhase::Move, position);
@@ -1445,11 +1603,19 @@ impl Ui {
 
     fn drag_event(&mut self, drag: &Drag, phase: DragPhase, position: Point) {
         self.flush();
-        let listeners = self.tree.listeners(&[drag.element], On::Drag);
+        let (listeners, size) = {
+            let tree = &self.tree;
+            (
+                tree.listeners(&[drag.element], On::Drag),
+                tree.size_of(drag.element),
+            )
+        };
         let event = DragEvent {
             phase,
             position,
             start: drag.start,
+            local_start: drag.local_start,
+            size,
             delta: if phase == DragPhase::Move {
                 position - drag.last
             } else {
@@ -1459,32 +1625,35 @@ impl Ui {
             velocity: drag.samples.velocity(self.time()),
         };
         self.emit(&listeners, Event::Drag(&event));
+        self.flush();
     }
 
     fn dispatch(&mut self, path: &[ElementId], on: On, position: Point, button: PointerButton) {
         self.flush();
         if on == On::Click {
-            self.tree.text_click(path, position);
+            self.scope.run(|| self.tree.text_click(path, position));
             self.flush();
         }
         let listeners = self.tree.listeners(path, on);
         let mut event = PointerEvent::new(position, button);
         event.modifiers = self.modifiers.get_untracked();
         event.click_count = self.clicks.map_or(1, |(_, _, count)| count);
-        let tree = &self.tree;
         let target = Cell::new(None);
-        self.scope.run(|| {
-            emit(&listeners, Event::Pointer(&event), |element| {
-                if !event.captured.get() {
-                    target.set(Some(element));
-                }
-                event.local.set(tree.to_local(element, position));
-                event.size.set(tree.size_of(element));
+        {
+            let tree = &self.tree;
+            self.scope.run(|| {
+                emit(&listeners, Event::Pointer(&event), |element| {
+                    if !event.captured.get() {
+                        target.set(Some(element));
+                    }
+                    event.local.set(tree.to_local(element, position));
+                    event.size.set(tree.size_of(element));
+                });
             });
-        });
+        }
         let captured = target.take().filter(|_| event.captured.get());
         if let Some(element) = captured.filter(|_| on == On::PointerDown) {
-            self.tree.capture(path, element);
+            self.mutate(|tree| tree.capture(path, element));
         }
         self.flush();
     }

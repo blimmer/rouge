@@ -8,6 +8,16 @@ impl Occlusions {
     pub(crate) fn new() -> Self {
         Self(signal(Vec::new()))
     }
+
+    fn read(self) -> Vec<Rect> {
+        self.0.with(|regions| {
+            regions
+                .iter()
+                .filter_map(Memo::try_get)
+                .filter(|rect| !rect.is_empty())
+                .collect()
+        })
+    }
 }
 
 #[track_caller]
@@ -21,11 +31,5 @@ pub fn occlude(region: impl Fn() -> Rect + 'static) {
 }
 
 pub fn occlusions() -> Vec<Rect> {
-    expect_context::<Occlusions>().0.with(|regions| {
-        regions
-            .iter()
-            .filter_map(Memo::try_get)
-            .filter(|rect| !rect.is_empty())
-            .collect()
-    })
+    expect_context::<Occlusions>().read()
 }

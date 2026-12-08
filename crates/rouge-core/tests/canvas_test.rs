@@ -1,8 +1,11 @@
-use rouge_core::testing::{BLUE, GREEN, RED, TestResult, TestUiBuilder, WHITE, assert_near};
-use rouge_core::{
-    Canvas, Color, Path, Point, Rect, Styled, TextHit, TextRun, TextStyle, canvas, div, icon,
+use rouge_core::testing::{
+    BLUE, GREEN, LINEAR, RED, TestResult, TestUiBuilder, WHITE, assert_near,
 };
-use rouge_reactive::{Signal, signal};
+use rouge_core::{
+    Canvas, Color, Path, Point, Rect, RectFence, Styled, TextHit, TextRun, TextStyle, Wake, anchor,
+    canvas, div, icon, motion, show,
+};
+use rouge_reactive::{Signal, effect, signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -316,31 +319,9 @@ fn wrapped_runs_mark_each_continuation_line_at_the_given_edge() -> TestResult {
     Ok(())
 }
 
-const PARAGRAPH: &str = "Measured canvases wrap their text runs to the width they are given \
-    and report the wrapped height to layout, so rows can grow to fit long lines.";
-const LINE: f32 = 14.0 * 1.4;
-const PADDING: f32 = 4.0;
-
-fn wrapped(content: Signal<String>, color: Signal<Color>) -> Canvas {
-    let run = move |width: f32| {
-        TextRun::new(
-            content.get(),
-            Point::new(0.0, PADDING / 2.0),
-            &TextStyle::default(),
-            color.get(),
-        )
-        .wrap(width)
-        .tag(1)
-        .name("body")
-    };
-    canvas(move |painter| painter.run(run(painter.size().width)))
-        .measure(move |measure, width| measure.text(&run(width)).max().y + PADDING / 2.0)
-}
-
 #[rouge_core::test]
 fn tracked_ranges_report_their_window_bounds() -> TestResult {
-    let word = signal(Rect::ZERO);
-    let whole = signal(Rect::ZERO);
+    let (word, whole) = (anchor(), anchor());
     let mut ui = TestUiBuilder::default().size(300.0, 100.0).build(move || {
         let drawing = canvas(move |painter| {
             let style = TextStyle::default();
@@ -356,7 +337,7 @@ fn tracked_ranges_report_their_window_bounds() -> TestResult {
         div().size_full().p(20.0).child(drawing.w(200.0).h(80.0))
     });
     ui.advance(0.0);
-    let (word, whole) = (word.get_untracked(), whole.get_untracked());
+    let (word, whole) = (word.bounds(), whole.bounds());
     assert!(word.size.width > 0.0 && word.size.height > 0.0, "{word:?}");
     assert!(
         word.origin.x > whole.origin.x,
@@ -380,9 +361,115 @@ fn tracked_ranges_report_their_window_bounds() -> TestResult {
     Ok(())
 }
 
+#[rouge_core::test]
+fn a_text_anchor_releases_its_bounds_when_the_run_or_canvas_disappears() -> TestResult {
+    let (word, track, mounted) = (anchor(), signal(true), signal(true));
+    let mut ui = TestUiBuilder::default().build(move || {
+        let drawing = move || {
+            canvas(move |painter| {
+                if track.get() {
+                    painter.run(
+                        TextRun::new("hello", Point::ZERO, &TextStyle::default(), Color::BLACK)
+                            .track_range(0..5, word),
+                    );
+                }
+            })
+            .size(80.0)
+        };
+        div().p(16.0).child(show(move || mounted.get(), drawing))
+    });
+    let measured = word.fenced_memo(|rect| (rect, RectFence::OPEN));
+    let seen = signal(Rect::ZERO);
+    effect(move || seen.set(measured.get()));
+    ui.advance(0.0);
+    let placed = word.bounds();
+    assert!(!placed.is_empty());
+    for (toggle, value, expected) in [
+        (track, false, Rect::ZERO),
+        (track, true, placed),
+        (mounted, false, Rect::ZERO),
+    ] {
+        toggle.set(value);
+        ui.advance(0.0);
+        assert_eq!(word.bounds(), expected);
+        assert_eq!(seen.get_untracked(), placed);
+    }
+    Ok(())
+}
+
+#[rouge_core::test]
+fn a_tracked_range_follows_a_moving_parent_only_while_observed() -> TestResult {
+    let (word, watching, seen) = (anchor(), signal(false), signal(Rect::ZERO));
+    let (mut ui, x) = TestUiBuilder::default()
+        .size(300.0, 100.0)
+        .build_with(move || {
+            let x = motion(0.0);
+            effect(move || {
+                if watching.get() {
+                    seen.set(word.bounds());
+                }
+            });
+            let drawing = canvas(move |painter| {
+                let style = TextStyle::default();
+                painter.run(
+                    TextRun::new("hello world", Point::new(10.0, 5.0), &style, Color::BLACK)
+                        .track_range(6..11, word),
+                );
+            });
+            let row = div().size_full().translate_x(x);
+            (row.child(drawing.w(200.0).h(80.0)), x)
+        });
+    ui.advance(0.0);
+    let resting = word.bounds().origin.x;
+    drop(x.animate_to(100.0, LINEAR));
+    ui.run(0.5);
+    assert_eq!(
+        ui.next_frame(),
+        Wake::At(1.0),
+        "an unobserved range wakes the UI only when the move ends"
+    );
+    assert_near_f32(
+        word.bounds().origin.x,
+        resting + 50.0,
+        "but reads its live bounds on demand",
+    );
+
+    watching.set(true);
+    ui.advance(0.0);
+    assert_eq!(ui.next_frame(), Wake::Now, "an observed range follows");
+    ui.run(0.25);
+    assert_near_f32(
+        seen.get_untracked().origin.x,
+        resting + 75.0,
+        "and is published as it moves",
+    );
+    Ok(())
+}
+
 fn assert_near_f32(actual: f32, expected: f32, message: &str) {
     assert!(
         (actual - expected).abs() < 0.5,
         "{message}: {actual} vs {expected}"
     );
+}
+
+const PARAGRAPH: &str = "Measured canvases wrap their text runs to the width they are given \
+    and report the wrapped height to layout, so rows can grow to fit long lines.";
+const LINE: f32 = 14.0 * 1.4;
+const PADDING: f32 = 4.0;
+
+fn wrapped(content: Signal<String>, color: Signal<Color>) -> Canvas {
+    let run = move |width: f32| {
+        TextRun::new(
+            content.get(),
+            Point::new(0.0, PADDING / 2.0),
+            &TextStyle::default(),
+            color.get(),
+        )
+        .wrap(width)
+        .tag(1)
+        .name("body")
+    };
+    canvas(move |painter| painter.run(run(painter.size().width)))
+        .measure(move |measure, width| measure.text(&run(width)).max().y + PADDING / 2.0)
 }

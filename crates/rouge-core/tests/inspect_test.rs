@@ -2,9 +2,8 @@ use crate::common::counter;
 use rouge_core::inspect::{Expectation, Gesture, Missing, OutlineQuery, Step, StepError, Target};
 use rouge_core::testing::{TestError, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{
-    Color, Point, Size, Styled, View, div, dynamic, input, keyboard_inset, safe_area, text,
+    Color, Point, Styled, View, anchor, div, dynamic, input, keyboard_inset, safe_area, text,
 };
-use rouge_reactive::signal;
 use std::assert_matches;
 
 #[test]
@@ -175,11 +174,11 @@ fn a_click_that_would_land_on_another_element_names_it() {
 #[rouge_core::test]
 fn a_ui_that_never_settles_says_what_keeps_it_busy() {
     let mut ui = TestUi::new(|| {
-        let size = signal(Size::ZERO);
+        let box_anchor = anchor();
         div()
-            .w(move || size.get().width + 1.0)
+            .w(move || box_anchor.size().width + 1.0)
             .h(10.0)
-            .track_size(size)
+            .anchor(box_anchor)
     });
     let error = ui.wait_for_idle().map_err(|error| error.to_string());
     let error = error.unwrap_err();

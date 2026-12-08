@@ -6,7 +6,7 @@ use rouge_core::{
     Animation, Color, Decay, DragPhase, Motion, Point, PointerButton, Spring, Styled, div, motion,
     show,
 };
-use rouge_reactive::signal;
+use rouge_reactive::{effect, signal, untrack};
 use rouge_render::headless::Image;
 use std::future::Future;
 use std::pin::{Pin, pin};
@@ -54,10 +54,10 @@ fn animate_to_runs_in_the_compositor_and_can_be_sampled_and_awaited() -> TestRes
 }
 
 #[rouge_core::test]
-fn a_motion_read_with_value_drives_layout_on_every_frame() -> TestResult {
+fn a_motion_read_in_a_prop_drives_layout_on_every_frame() -> TestResult {
     let (mut ui, width) = TestUiBuilder::default().build_with(|| {
         let width = motion(20.0);
-        let bar = view! { <div test_id="bar" h=10.0 w={move || width.value()}/> };
+        let bar = view! { <div test_id="bar" h=10.0 w={move || width.get()}/> };
         (bar, width)
     });
     assert_eq!(ui.rect_of("bar")?.size.width, 20.0);
@@ -77,6 +77,41 @@ fn a_motion_read_with_value_drives_layout_on_every_frame() -> TestResult {
     ui.wait_for_idle()?;
     assert_eq!(ui.rect_of("bar")?.size.width, 120.0);
     assert_eq!(ui.next_frame(), Wake::Idle, "idle once settled");
+    Ok(())
+}
+
+#[rouge_core::test]
+fn get_subscribes_inside_an_effect_and_samples_outside_one() -> TestResult {
+    let watching = signal(false);
+    let (mut ui, (x, seen)) = TestUiBuilder::default().build_with(move || {
+        let (x, seen) = (motion(0.0), signal(0.0));
+        effect(move || {
+            let value = if watching.get() {
+                x.get()
+            } else {
+                untrack(|| x.get())
+            };
+            seen.set(value);
+        });
+        (div().size_full(), (x, seen))
+    });
+    drop(x.animate_to(100.0, LINEAR));
+    ui.run(0.5);
+    assert_eq!(
+        ui.next_frame(),
+        Wake::At(1.0),
+        "an untracked read wakes the UI only when the animation ends"
+    );
+    assert_eq!(seen.get_untracked(), 0.0, "nor re-run its reader");
+
+    watching.set(true);
+    assert_eq!(ui.next_frame(), Wake::Now, "a tracked read follows");
+    ui.run(0.25);
+    assert!(
+        (seen.get_untracked() - 75.0).abs() < 1.0,
+        "and sees every frame: {}",
+        seen.get_untracked()
+    );
     Ok(())
 }
 

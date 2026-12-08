@@ -1,5 +1,6 @@
 use super::layers::Slot;
 use super::{Element, ElementId, Interaction, Tree};
+use crate::compositor::LayerModel;
 use crate::event::{
     Chord, Cursor, DragEvent, FileDropEvent, FocusEvent, ImeEvent, KeyEvent, PinchEvent,
     PointerEvent, ScrollEvent,
@@ -202,19 +203,27 @@ impl Tree {
     }
 
     pub(crate) fn hit_test(&self, point: Point) -> Vec<ElementId> {
+        let (layers, at) = (self.layers.read(), self.now());
         let mut path = Vec::new();
-        self.hit_test_in(self.root, point, &mut path);
+        self.hit_test_in(self.root, point, &layers, at, &mut path);
         path
     }
 
-    fn hit_test_in(&self, id: ElementId, point: Point, path: &mut Vec<ElementId>) -> bool {
+    fn hit_test_in(
+        &self,
+        id: ElementId,
+        point: Point,
+        layers: &LayerModel,
+        at: f64,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
         let element = &self.elements[id];
-        if element.unseen() {
+        if element.unseen() || element.faded() {
             return false;
         }
         let through = |slot: Slot, point: Point| {
             let layer = element.layer(slot);
-            let Some(pose) = layer.and_then(|layer| self.layers.pose(layer.id)) else {
+            let Some(pose) = layer.and_then(|layer| layers.pose(layer.id, at)) else {
                 return Some(point);
             };
             let inverse = pose
@@ -237,7 +246,7 @@ impl Tree {
                 .children
                 .iter()
                 .rev()
-                .any(|child| self.hit_test_in(*child, point, path))
+                .any(|child| self.hit_test_in(*child, point, layers, at, path))
         });
         if hit_child || (inside && !element.flags.pass_through) {
             return true;

@@ -1,17 +1,18 @@
 use crate::access::{AccessOp, Live, Role, Semantics};
-use crate::animation::{Keyframes, LayerProp, LayoutTransition, Timing};
+use crate::anchor::{Anchor, anchor};
+use crate::animation::{Keyframes, LayoutTransition, Timing};
 use crate::canvas::{PaintOp, TextHit};
 use crate::clipboard::{ClipboardTarget, Pasted};
-use crate::compositor::{EffectSlot, MotionId, ScrollLinked, ScrollState};
+use crate::compositor::{EffectSlot, Leader, Link, MotionId};
 use crate::container::{COMPACT_WIDTH, Container, InputKind, input};
 use crate::event::{
     Cursor, DragAxis, DragEvent, FileDropEvent, FocusEvent, ImeEvent, IntoChord, Key, KeyEvent,
     PinchEvent, PointerEvent, ScrollEvent,
 };
 use crate::focus::FocusHandle;
-use crate::motion::{MotionOp, MotionProp};
-use crate::prop::{AnyEffect, IntoProp, Prop, PropFrom};
-use crate::scroll::{Scrollable, scroll_key};
+use crate::motion::{MotionOp, UiContext};
+use crate::prop::{AnyEffect, IntoProp, Prop};
+use crate::scroll::{ScrollHandle, Scrollable};
 use crate::style::{Declaration, DelegateStyle, StyleDelta, StyleState, Styled};
 use crate::text::{SpanStyle, TextAlign, TextStyle, TextSystem, TextWrap, WrapIndent};
 use crate::theme::{Fill, Theme};
@@ -22,10 +23,8 @@ use crate::tree::{
 use crate::window::Sent;
 use rouge_editor::BlockId;
 use rouge_macros::component;
-use rouge_reactive::{
-    ReadSignal, Scope, Signal, effect, observer, provide_context, run_in, signal, use_context,
-};
-use rouge_render::{BlendMode, EffectInstance, ImageData, Mask, Point, Rect, Size};
+use rouge_reactive::{ReadSignal, Scope, effect, observer, provide_context, run_in, use_context};
+use rouge_render::{BlendMode, EffectInstance, ImageData, Mask, Point, Rect};
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -48,10 +47,8 @@ pub(crate) enum Op {
     Cursor(Option<Cursor>),
     State(Interaction, bool),
     Condition(usize, bool),
-    LayerProp(LayerProp, MotionProp, bool),
-    Effect(EffectSlot, EffectInstance),
-    ScrollLink(u64, ScrollLinked),
-    ScrollTo(Point, bool),
+    Effect(EffectSlot, Option<EffectInstance>),
+    Link(Leader, Link),
     LayoutTransition(LayoutTransition),
     Access(AccessOp),
     TestId(String),
@@ -70,10 +67,8 @@ impl Op {
             Op::Cursor(cursor) => tree.set_cursor(id, cursor),
             Op::State(which, on) => tree.set_state(id, which, on),
             Op::Condition(index, on) => tree.set_condition(id, index, on),
-            Op::LayerProp(prop, value, animate) => tree.set_layer_prop(id, prop, value, animate),
             Op::Effect(slot, effect) => tree.set_layer_effect(id, slot, effect),
-            Op::ScrollLink(key, link) => tree.set_scroll_link(id, key, link),
-            Op::ScrollTo(offset, anchored) => tree.scroll_to(id, offset, anchored),
+            Op::Link(leader, link) => tree.set_link(id, leader, link),
             Op::LayoutTransition(transition) => tree.set_layout_transition(id, transition),
             Op::Access(op) => tree.set_access(id, op),
             Op::TestId(name) => tree.set_test_id(id, name),
@@ -96,6 +91,7 @@ pub(crate) enum Patch {
     Paste(ElementId, ClipboardTarget, Pasted),
     Autofocus(ElementId),
     Focus(u64, bool),
+    Scroll(u64, u64, Point, bool),
     Motion(MotionId, MotionOp),
 }
 
@@ -109,10 +105,8 @@ impl Op {
             Op::Cursor(_) => "cursor",
             Op::State(..) => "state",
             Op::Condition(..) => "condition",
-            Op::LayerProp(..) => "layer property",
             Op::Effect(..) => "layer effect",
-            Op::ScrollLink(..) => "scroll link",
-            Op::ScrollTo(..) => "scroll position",
+            Op::Link(..) => "link",
             Op::LayoutTransition(_) => "layout transition",
             Op::Access(_) => "accessibility",
             Op::TestId(_) => "test id",
@@ -132,6 +126,7 @@ impl Patch {
             Patch::Paste(id, ..) => (Some(*id), "paste"),
             Patch::Autofocus(id) => (Some(*id), "autofocus"),
             Patch::Focus(..) => (None, "focus"),
+            Patch::Scroll(..) => (None, "scroll position"),
             Patch::Motion(..) => (None, "motion"),
         }
     }
@@ -146,6 +141,9 @@ impl Patch {
             Patch::Paste(id, target, pasted) => cx.tree.paste(id, &target, pasted, cx.text),
             Patch::Autofocus(id) => cx.tree.autofocus(id),
             Patch::Focus(handle, focus) => cx.tree.focus_handle(handle, focus),
+            Patch::Scroll(handle, seq, offset, anchored) => {
+                cx.tree.scroll_handle(handle, seq, offset, anchored);
+            }
             Patch::Motion(id, op) => cx.tree.motion(id, op),
         }
     }
@@ -301,7 +299,7 @@ pub struct Div {
 }
 
 struct Contained {
-    measured: Signal<Rect>,
+    anchor: Anchor,
     compact_below: f32,
     frame: bool,
 }
@@ -309,6 +307,21 @@ struct Contained {
 #[component]
 pub fn div() -> Div {
     Div::default()
+}
+
+macro_rules! listeners {
+    ($($name:ident($on:path, $variant:ident, $arg:ty);)*) => {
+        $(
+            #[track_caller]
+            pub fn $name(self, f: impl Fn($arg) + 'static) -> Self {
+                self.listen($on, move |event| {
+                    if let Event::$variant(event) = *event {
+                        f(event);
+                    }
+                })
+            }
+        )*
+    };
 }
 
 impl Div {
@@ -334,10 +347,10 @@ impl Div {
 
     pub fn contain(mut self) -> Self {
         if self.contained.is_none() {
-            let measured = signal(Rect::ZERO);
-            self.spec.extras().container = Some(measured);
+            let anchor = anchor();
+            self.spec.extras().anchors.push(anchor);
             self.contained = Some(Contained {
-                measured,
+                anchor,
                 compact_below: COMPACT_WIDTH,
                 frame: false,
             });
@@ -367,9 +380,9 @@ impl Div {
         self
     }
 
-    pub fn when<U>(
+    pub fn when<T>(
         mut self,
-        condition: impl IntoProp<bool, U>,
+        condition: impl IntoProp<bool, T>,
         f: impl FnOnce(StyleDelta) -> StyleDelta,
     ) -> Self {
         let triggers = &mut self.spec.extras().triggers;
@@ -379,10 +392,20 @@ impl Div {
             .bind(condition, move |on| Op::Condition(index, on))
     }
 
+    fn follow_input(&mut self, kind: InputKind) -> usize {
+        let triggers = &mut self.spec.extras().triggers;
+        triggers.push((Trigger::Input(input(), kind), Vec::new()));
+        STATES + triggers.len() - 1
+    }
+
     fn variant(mut self, slot: usize, delta: StyleDelta) -> Self {
         assert!(
             delta.states.is_empty(),
             "rouge-core: a state or condition style cannot nest another state style"
+        );
+        assert!(
+            delta.test_id.is_none() && delta.access_label.is_none(),
+            "rouge-core: a state or condition style cannot set a test id or access label"
         );
         let offset = self
             .spec
@@ -409,16 +432,6 @@ impl Div {
         self
     }
 
-    pub fn test_id<T>(mut self, name: impl IntoProp<String, T>) -> Self {
-        match name.into_prop() {
-            Prop::Static(name) => {
-                self.spec.extras().test_id = Some(name);
-                self
-            }
-            name @ Prop::Dynamic(_) => self.bind(name, Op::TestId),
-        }
-    }
-
     pub fn test_scope(mut self, name: impl ToString) -> Self {
         let extras = self.spec.extras();
         extras.test_id = Some(name.to_string());
@@ -426,12 +439,23 @@ impl Div {
         self
     }
 
-    fn bind<T: 'static, U>(
+    fn bind<T: PartialEq + Clone + 'static, U>(
         self,
         value: impl IntoProp<T, U>,
         mut op: impl FnMut(T) -> Op + 'static,
     ) -> Self {
-        self.write(value.into_prop(), move |value| Some(op(value)))
+        match value.into_prop() {
+            Prop::Static(value) => self.write(Prop::Static(value), move |value| Some(op(value))),
+            value @ Prop::Dynamic(_) => {
+                let mut last = None;
+                self.write(value, move |value| {
+                    (last.as_ref() != Some(&value)).then(|| {
+                        last = Some(value.clone());
+                        op(value)
+                    })
+                })
+            }
+        }
     }
 
     fn write<T: 'static>(
@@ -450,31 +474,22 @@ impl Div {
         self
     }
 
-    fn layer_prop<T>(self, prop: LayerProp, value: impl IntoProp<MotionProp, T>) -> Self {
-        let mut last = None;
-        self.layer().write(value.into_prop(), move |value| {
-            let previous = last.replace(value);
-            (previous != Some(value)).then_some(Op::LayerProp(prop, value, previous.is_some()))
-        })
-    }
-
-    fn apply_effect<T: 'static, U>(self, slot: EffectSlot, effect: impl IntoProp<T, U>) -> Self
-    where
-        AnyEffect: PropFrom<T>,
-    {
-        self.layer().bind(effect, move |effect| {
-            Op::Effect(slot, AnyEffect::prop_from(effect).0)
-        })
-    }
-
-    pub fn scroll_linked<T>(
-        self,
-        state: Signal<ScrollState>,
-        link: impl IntoProp<ScrollLinked, T>,
-    ) -> Self {
-        let key = scroll_key(state);
+    fn apply_effect(self, slot: EffectSlot, effect: Prop<Option<EffectInstance>>) -> Self {
         self.layer()
-            .bind(link, move |link| Op::ScrollLink(key, link))
+            .bind(effect, move |effect| Op::Effect(slot, effect))
+    }
+
+    pub fn linked<T, U>(
+        self,
+        leader: impl IntoProp<Leader, T>,
+        link: impl IntoProp<Link, U>,
+    ) -> Self {
+        let pair = match (leader.into_prop(), link.into_prop()) {
+            (Prop::Static(leader), Prop::Static(link)) => Prop::Static((leader, link)),
+            (leader, link) => Prop::Dynamic(Rc::new(move || (leader.get(), link.get()))),
+        };
+        self.layer()
+            .bind(pair, |(leader, link)| Op::Link(leader, link))
     }
 
     pub(crate) fn scrollable(mut self) -> Self {
@@ -508,139 +523,22 @@ impl Div {
         self
     }
 
-    #[track_caller]
-    pub fn on_click(self, f: impl Fn(&PointerEvent) + 'static) -> Self {
-        self.listen(On::Click, move |event| {
-            if let Event::Pointer(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_pointer_down(self, f: impl Fn(&PointerEvent) + 'static) -> Self {
-        self.listen(On::PointerDown, move |event| {
-            if let Event::Pointer(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_pointer_up(self, f: impl Fn(&PointerEvent) + 'static) -> Self {
-        self.listen(On::PointerUp, move |event| {
-            if let Event::Pointer(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_pointer_move(self, f: impl Fn(&PointerEvent) + 'static) -> Self {
-        self.listen(On::PointerMove, move |event| {
-            if let Event::Pointer(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_key_down(self, f: impl Fn(&KeyEvent) + 'static) -> Self {
-        self.listen(On::KeyDown, move |event| {
-            if let Event::Key(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_key_up(self, f: impl Fn(&KeyEvent) + 'static) -> Self {
-        self.listen(On::KeyUp, move |event| {
-            if let Event::Key(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_focus(self, f: impl Fn(&FocusEvent) + 'static) -> Self {
-        self.listen(On::Focus, move |event| {
-            if let Event::Focus(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_blur(self, f: impl Fn(&FocusEvent) + 'static) -> Self {
-        self.listen(On::Blur, move |event| {
-            if let Event::Focus(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_hover(self, f: impl Fn(bool) + 'static) -> Self {
-        self.listen(On::Hover, move |event| {
-            if let Event::Hover(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_press(self, f: impl Fn(bool) + 'static) -> Self {
-        self.listen(On::Press, move |event| {
-            if let Event::Press(down) = *event {
-                f(down);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_ime(self, f: impl Fn(&ImeEvent) + 'static) -> Self {
-        self.listen(On::Ime, move |event| {
-            if let Event::Ime(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_drag(self, f: impl Fn(&DragEvent) + 'static) -> Self {
-        self.listen(On::Drag, move |event| {
-            if let Event::Drag(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_scroll(self, f: impl Fn(&ScrollEvent) + 'static) -> Self {
-        self.listen(On::Scroll, move |event| {
-            if let Event::Scroll(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_pinch(self, f: impl Fn(&PinchEvent) + 'static) -> Self {
-        self.listen(On::Pinch, move |event| {
-            if let Event::Pinch(event) = *event {
-                f(event);
-            }
-        })
-    }
-
-    #[track_caller]
-    pub fn on_file_drop(self, f: impl Fn(&FileDropEvent) + 'static) -> Self {
-        self.listen(On::FileDrop, move |event| {
-            if let Event::FileDrop(event) = *event {
-                f(event);
-            }
-        })
+    listeners! {
+        on_click(On::Click, Pointer, &PointerEvent);
+        on_pointer_down(On::PointerDown, Pointer, &PointerEvent);
+        on_pointer_up(On::PointerUp, Pointer, &PointerEvent);
+        on_pointer_move(On::PointerMove, Pointer, &PointerEvent);
+        on_key_down(On::KeyDown, Key, &KeyEvent);
+        on_key_up(On::KeyUp, Key, &KeyEvent);
+        on_focus(On::Focus, Focus, &FocusEvent);
+        on_blur(On::Blur, Focus, &FocusEvent);
+        on_hover(On::Hover, Hover, bool);
+        on_press(On::Press, Press, bool);
+        on_ime(On::Ime, Ime, &ImeEvent);
+        on_drag(On::Drag, Drag, &DragEvent);
+        on_scroll(On::Scroll, Scroll, &ScrollEvent);
+        on_pinch(On::Pinch, Pinch, &PinchEvent);
+        on_file_drop(On::FileDrop, FileDrop, &FileDropEvent);
     }
 
     #[track_caller]
@@ -651,26 +549,6 @@ impl Div {
         };
         self.spec.extras().listeners.push((on, Rc::new(listener)));
         self
-    }
-
-    pub fn translate_x<T>(self, value: impl IntoProp<MotionProp, T>) -> Self {
-        self.layer_prop(LayerProp::TranslateX, value)
-    }
-
-    pub fn translate_y<T>(self, value: impl IntoProp<MotionProp, T>) -> Self {
-        self.layer_prop(LayerProp::TranslateY, value)
-    }
-
-    pub fn scale<T>(self, value: impl IntoProp<MotionProp, T>) -> Self {
-        self.layer_prop(LayerProp::Scale, value)
-    }
-
-    pub fn rotate<T>(self, value: impl IntoProp<MotionProp, T>) -> Self {
-        self.layer_prop(LayerProp::Rotate, value)
-    }
-
-    pub fn opacity<T>(self, value: impl IntoProp<MotionProp, T>) -> Self {
-        self.layer_prop(LayerProp::Opacity, value)
     }
 
     pub fn on_activate(mut self, f: impl Fn() + 'static) -> Self {
@@ -716,19 +594,19 @@ impl Div {
         self
     }
 
-    pub fn is_selected<U>(self, selected: impl IntoProp<bool, U>) -> Self {
+    pub fn is_selected<T>(self, selected: impl IntoProp<bool, T>) -> Self {
         self.state(Interaction::Selected, selected)
     }
 
-    pub fn is_checked<U>(self, checked: impl IntoProp<bool, U>) -> Self {
+    pub fn is_checked<T>(self, checked: impl IntoProp<bool, T>) -> Self {
         self.state(Interaction::Checked, checked)
     }
 
-    fn state<U>(self, which: Interaction, on: impl IntoProp<bool, U>) -> Self {
+    fn state<T>(self, which: Interaction, on: impl IntoProp<bool, T>) -> Self {
         self.bind(on, move |on| Op::State(which, on))
     }
 
-    pub fn enabled<U>(self, enabled: impl IntoProp<bool, U>) -> Self {
+    pub fn enabled<T>(self, enabled: impl IntoProp<bool, T>) -> Self {
         self.bind(enabled, |enabled| {
             Op::State(Interaction::Disabled, !enabled)
         })
@@ -765,11 +643,11 @@ impl Div {
         self
     }
 
-    pub fn access_hidden<U>(self, hidden: impl IntoProp<bool, U>) -> Self {
+    pub fn access_hidden<T>(self, hidden: impl IntoProp<bool, T>) -> Self {
         self.access(hidden, AccessOp::Hidden)
     }
 
-    pub(crate) fn access<T: 'static, U>(
+    pub(crate) fn access<T: PartialEq + Clone + 'static, U>(
         mut self,
         value: impl IntoProp<T, U>,
         op: fn(T) -> AccessOp,
@@ -789,7 +667,7 @@ impl Div {
     }
 
     pub fn track_focus(mut self, handle: FocusHandle) -> Self {
-        self.spec.extras().focus.get_or_insert_default().handle = Some(handle.binding());
+        self.spec.extras().focus.get_or_insert_default().handle = Some(handle);
         self
     }
 
@@ -803,8 +681,8 @@ impl Div {
         self
     }
 
-    pub fn focus_scope_with(mut self, tracked_region: Signal<Rect>) -> Self {
-        self.spec.extras().focus_extension = Some(tracked_region);
+    pub fn focus_scope_with(mut self, anchor: Anchor) -> Self {
+        self.spec.extras().focus_extension = Some(anchor);
         self.focus_scope()
     }
 
@@ -813,22 +691,15 @@ impl Div {
         self
     }
 
-    pub fn cursor<U>(self, cursor: impl IntoProp<Option<Cursor>, U>) -> Self {
+    pub fn cursor<T>(self, cursor: impl IntoProp<Option<Cursor>, T>) -> Self {
         self.bind(cursor, Op::Cursor)
     }
 
-    pub fn track_size(mut self, size: Signal<Size>) -> Self {
-        self.spec.extras().size_observer = Some(size);
-        self
-    }
-
-    pub fn track_bounds(mut self, bounds: Signal<Rect>) -> Self {
-        self.spec.extras().bounds_observer = Some(bounds);
-        self
-    }
-
-    pub fn track_paint_region(mut self, region: Signal<crate::PaintRegion>) -> Self {
-        self.spec.extras().paint_region = Some(region);
+    pub fn anchor(mut self, anchor: Anchor) -> Self {
+        let anchors = &mut self.spec.extras().anchors;
+        if !anchors.contains(&anchor) {
+            anchors.push(anchor);
+        }
         self
     }
 
@@ -869,33 +740,37 @@ impl Div {
     pub fn effect<T>(mut self, effect: impl IntoProp<AnyEffect, T>) -> Self {
         let slot = EffectSlot::Content(self.effects);
         self.effects += 1;
-        self.apply_effect(slot, effect)
+        self.apply_effect(slot, effect.into_prop().map(|effect| effect.0))
     }
 
     pub fn backdrop<T>(self, effect: impl IntoProp<AnyEffect, T>) -> Self {
-        self.apply_effect(EffectSlot::Backdrop, effect)
+        self.apply_effect(
+            EffectSlot::Backdrop,
+            effect.into_prop().map(|effect| effect.0),
+        )
     }
 
-    pub fn mask<T>(self, mask: impl IntoProp<Mask, T>) -> Self {
+    pub fn mask<T>(self, mask: impl IntoProp<Option<Mask>, T>) -> Self {
+        let mask = mask
+            .into_prop()
+            .map(|mask| mask.map(|mask| EffectInstance::new(&mask)));
         self.apply_effect(EffectSlot::Mask, mask)
     }
 
-    pub fn blend<T>(self, mode: impl IntoProp<BlendMode, T>) -> Self {
+    pub fn blend<T>(self, mode: impl IntoProp<Option<BlendMode>, T>) -> Self {
+        let mode = mode
+            .into_prop()
+            .map(|mode| mode.map(|mode| EffectInstance::new(&mode)));
         self.apply_effect(EffectSlot::Blend, mode)
     }
 
     pub fn transition(mut self, timing: impl Into<Timing>) -> Self {
-        self.spec.layer.get_or_insert_default().transition = Some(timing.into());
+        self.spec.extras().transition = Some(timing.into());
         self
     }
 
-    pub fn layout_transition<U>(self, transition: impl IntoProp<LayoutTransition, U>) -> Self {
-        let mut last = None;
-        self.layer()
-            .write(transition.into_prop(), move |transition| {
-                (last.replace(transition) != Some(transition))
-                    .then_some(Op::LayoutTransition(transition))
-            })
+    pub fn layout_transition<T>(self, transition: impl IntoProp<LayoutTransition, T>) -> Self {
+        self.bind(transition, Op::LayoutTransition)
     }
 
     pub fn animate(mut self, keyframes: Keyframes) -> Self {
@@ -905,21 +780,18 @@ impl Div {
 }
 
 impl Scrollable for Div {
-    fn scroll_state(mut self, state: Signal<ScrollState>) -> Self {
-        self.spec.extras().scroll.get_or_insert_default().observer = Some(state);
-        self.write(
-            Prop::Dynamic(Box::new(move || {
-                let state = state.get();
-                (state.offset, state.anchored)
-            })),
-            |(offset, anchored)| Some(Op::ScrollTo(offset, anchored)),
-        )
+    fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        let scroll = self.spec.extras().scroll.get_or_insert_default();
+        if !scroll.handles.contains(&handle) {
+            scroll.handles.push(handle);
+        }
+        self
     }
 }
 
 impl Styled for Div {
     fn declare(self, declaration: Prop<Declaration>) -> Self {
-        self.write(declaration, |declaration| Some(Op::Style(declaration)))
+        self.bind(declaration, Op::Style)
     }
 
     fn restyle(mut self, state: StyleState, delta: StyleDelta) -> Self {
@@ -933,14 +805,24 @@ impl Styled for Div {
             StyleState::Compact => {
                 return self.when(|| Container::current().is_compact().get(), |_| delta);
             }
-            StyleState::Touch => {
-                return self.when(|| input().get() == InputKind::Touch, |_| delta);
-            }
-            StyleState::Pointer => {
-                return self.when(|| input().get() == InputKind::Pointer, |_| delta);
-            }
+            StyleState::Touch => self.follow_input(InputKind::Touch),
+            StyleState::Pointer => self.follow_input(InputKind::Pointer),
         };
         self.variant(slot, delta)
+    }
+
+    fn test_id<T>(mut self, name: impl IntoProp<String, T>) -> Self {
+        match name.into_prop() {
+            Prop::Static(name) => {
+                self.spec.extras().test_id = Some(name);
+                self
+            }
+            name @ Prop::Dynamic(_) => self.bind(name, Op::TestId),
+        }
+    }
+
+    fn access_label<T>(self, label: impl IntoProp<String, T>) -> Self {
+        self.access(label, AccessOp::Label)
     }
 }
 
@@ -958,10 +840,21 @@ impl Div {
             self.spec.extras().theme = Some(theme);
             cx.tree.watch_theme(theme);
         }
-        let extras = self.spec.extras.as_deref();
-        if extras.is_some_and(|extras| extras.scroll.is_some()) {
-            let overflow = Declaration::Overflow(Overflow::Scroll);
-            self.writes.push(Write::Now(Op::Style(overflow)));
+        if let Some(extras) = self.spec.extras.as_deref() {
+            if let Some(context) = use_context::<UiContext>() {
+                for anchor in &extras.anchors {
+                    anchor.attach(&context);
+                }
+                if let Some(scroll) = extras.scroll.as_ref() {
+                    for handle in &scroll.handles {
+                        handle.attach(&context);
+                    }
+                }
+            }
+            if extras.scroll.is_some() {
+                let overflow = Declaration::Overflow(Overflow::Scroll);
+                self.writes.push(Write::Now(Op::Style(overflow)));
+            }
         }
         let id = cx.tree.create_element(self.spec);
         let mut first: Option<Rc<RefCell<Vec<Op>>>> = None;
@@ -1005,9 +898,11 @@ impl Div {
             if provided.is_empty() && contained.is_none() {
                 build(cx);
             } else {
-                Scope::new().run(|| {
+                let scope = Scope::new();
+                scope.run(|| {
                     if let Some(contained) = contained {
-                        let nested = Container::nested(contained.measured, contained.compact_below);
+                        let nested =
+                            Container::nested(scope, contained.anchor, contained.compact_below);
                         nested.provide();
                         if overlay.is_some() {
                             nested.host(overlay);
@@ -1032,7 +927,7 @@ impl Div {
 pub struct Text(pub(crate) Div);
 
 #[component]
-pub fn text<U>(children: impl IntoProp<String, U>) -> Text {
+pub fn text<T>(children: impl IntoProp<String, T>) -> Text {
     let mut div = div();
     div.spec.kind = Kind::Text(Box::default());
     Text(div.bind(children, Op::Content))
@@ -1053,11 +948,7 @@ impl Text {
         Text(div)
     }
 
-    pub fn test_id(self, name: impl Into<String>) -> Self {
-        Text(self.0.test_id(name.into()))
-    }
-
-    pub fn spans<U>(self, spans: impl IntoProp<Vec<(Range<usize>, SpanStyle)>, U>) -> Self {
+    pub fn spans<T>(self, spans: impl IntoProp<Vec<(Range<usize>, SpanStyle)>, T>) -> Self {
         self.text_prop(spans, TextOp::Spans)
     }
 
@@ -1085,11 +976,11 @@ impl Text {
         Text(self.0.heading_level(level))
     }
 
-    pub fn access_hidden<U>(self, hidden: impl IntoProp<bool, U>) -> Self {
+    pub fn access_hidden<T>(self, hidden: impl IntoProp<bool, T>) -> Self {
         Text(self.0.access_hidden(hidden))
     }
 
-    pub(crate) fn text_prop<T: 'static, U>(
+    pub(crate) fn text_prop<T: PartialEq + Clone + 'static, U>(
         self,
         value: impl IntoProp<T, U>,
         op: fn(T) -> TextOp,
@@ -1104,15 +995,15 @@ impl Text {
         self
     }
 
-    pub fn text_size<U>(self, size: impl IntoProp<f32, U>) -> Self {
+    pub fn text_size<T>(self, size: impl IntoProp<f32, T>) -> Self {
         Styled::text_size(self, size)
     }
 
-    pub fn color<U>(self, color: impl IntoProp<Fill, U>) -> Self {
+    pub fn color<T>(self, color: impl IntoProp<Fill, T>) -> Self {
         self.text_color(color)
     }
 
-    pub fn weight<U>(self, weight: impl IntoProp<f32, U>) -> Self {
+    pub fn weight<T>(self, weight: impl IntoProp<f32, T>) -> Self {
         self.font_weight(weight)
     }
 
@@ -1140,7 +1031,7 @@ impl Text {
         self.text_style(|style| style.tab_size = columns)
     }
 
-    pub fn cursor<U>(self, cursor: impl IntoProp<Option<Cursor>, U>) -> Self {
+    pub fn cursor<T>(self, cursor: impl IntoProp<Option<Cursor>, T>) -> Self {
         Text(self.0.cursor(cursor))
     }
 }

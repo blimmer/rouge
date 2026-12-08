@@ -2,9 +2,10 @@ use super::edit::EditScope;
 use super::events::{Event, Listener, On};
 use super::{Element, ElementId, Interaction, Tree, Walk};
 use crate::event::FocusEvent;
+use crate::focus::FocusHandle;
 use crate::style::Dirty;
 use crate::window::{Sent, WindowCommand};
-use rouge_reactive::{Signal, batch};
+use rouge_reactive::batch;
 use rouge_render::Point;
 use std::rc::Rc;
 
@@ -13,7 +14,7 @@ pub(super) type ReplacedFocus = (u64, Option<(String, Point, Box<EditScope>)>);
 #[derive(Clone, Copy, Default)]
 pub(crate) struct FocusSpec {
     pub tab_index: i32,
-    pub handle: Option<(u64, Signal<bool>)>,
+    pub handle: Option<FocusHandle>,
 }
 
 impl Element {
@@ -62,7 +63,7 @@ impl Tree {
             return;
         }
         (self.focused, self.focus_visible) = (target, visible);
-        let mut calls: Vec<(Vec<Listener>, Option<Signal<bool>>, bool)> = Vec::new();
+        let mut calls: Vec<(Vec<Listener>, Option<FocusHandle>, bool)> = Vec::new();
         if previous != target {
             Rc::make_mut(&mut self.clipboard_target);
             for (id, on) in [(previous, false), (target, true)] {
@@ -70,10 +71,7 @@ impl Tree {
                     continue;
                 };
                 let handlers = element.listeners(if on { On::Focus } else { On::Blur });
-                let handle = element
-                    .focus()
-                    .and_then(|focus| focus.handle)
-                    .map(|(_, focused)| focused);
+                let handle = element.focus().and_then(|focus| focus.handle);
                 calls.push((handlers, handle, on));
                 let leaves = id.map_or_default(|id| self.edit_leaves(id));
                 for (leaf, _) in leaves {
@@ -97,8 +95,8 @@ impl Tree {
         let event = FocusEvent { visible };
         batch(|| {
             for (handlers, handle, on) in &calls {
-                if let Some(focused) = handle.filter(|focused| focused.is_alive()) {
-                    focused.set_if_changed(*on);
+                if let Some(handle) = handle {
+                    handle.publish(*on);
                 }
                 for handler in handlers {
                     handler(&Event::Focus(&event));
@@ -187,7 +185,7 @@ impl Tree {
             return;
         };
         let element = &mut self.elements[focused];
-        if let Some((handle, _)) = element.focus().and_then(|focus| focus.handle) {
+        if let Some(handle) = element.focus().and_then(|focus| focus.handle) {
             let text = element.kind.text();
             let content = text.map_or_else(String::new, |text| text.content.clone());
             let scroll = text.map_or(Point::ZERO, |text| text.inset - text.offset());
@@ -195,16 +193,16 @@ impl Tree {
                 .extras
                 .as_deref_mut()
                 .and_then(|e| e.edit_scope.take());
-            self.replaced_focus = Some((handle, scope.map(|scope| (content, scroll, scope))));
+            self.replaced_focus = Some((handle.id(), scope.map(|scope| (content, scroll, scope))));
         }
     }
 
     pub(super) fn forget_focus(&mut self) {
         let elements = &self.elements;
-        self.handles.retain(|_, (element, focused)| {
+        self.handles.retain(|_, (element, handle)| {
             let alive = elements.contains_key(*element);
-            if !alive && focused.is_alive() {
-                focused.set_if_changed(false);
+            if !alive {
+                handle.publish(false);
             }
             alive
         });
@@ -262,10 +260,10 @@ impl Tree {
                 .extras()
                 .and_then(|extras| extras.focus_extension)
         };
-        let tracked = |id: ElementId| {
+        let has_anchor = |id: ElementId, target| {
             self.elements[id]
                 .extras()
-                .and_then(|extras| extras.bounds_observer)
+                .is_some_and(|extras| extras.anchors.contains(&target))
         };
         let scope = if let Some(focused) = self.focused {
             let path = self.chain(focused);
@@ -274,8 +272,12 @@ impl Tree {
                 if Some(id) == owner {
                     break;
                 }
-                if let Some(region) = tracked(id) {
-                    let found = self.reachable(self.root, |scope| extension(scope) == Some(region));
+                if let Some(extras) = self.elements[id].extras()
+                    && !extras.anchors.is_empty()
+                {
+                    let found = self.reachable(self.root, |scope| {
+                        extension(scope).is_some_and(|target| extras.anchors.contains(&target))
+                    });
                     if let Some(scope) = found.last() {
                         owner = Some(scope);
                         break;
@@ -292,10 +294,10 @@ impl Tree {
                 .is_some_and(|focus| focus.tab_index >= 0)
         };
         let mut stops: Vec<_> = self.reachable(scope.unwrap_or(self.root), stop).collect();
-        if let Some(region) = scope.and_then(extension)
-            && !region.get_untracked().is_empty()
-        {
-            for id in self.reachable(self.root, |id| tracked(id) == Some(region)) {
+        if let Some(target) = scope.and_then(extension) {
+            for id in self.reachable(self.root, |id| {
+                has_anchor(id, target) && !self.shown_bounds(id).is_empty()
+            }) {
                 stops.extend(self.reachable(id, stop));
             }
         }

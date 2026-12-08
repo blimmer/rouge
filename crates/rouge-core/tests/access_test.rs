@@ -4,8 +4,8 @@ use accesskit_consumer::NodeRef;
 use rouge_core::access::{Action, ActionData, Decrement, Increment, Live, Role, Toggled};
 use rouge_core::testing::{AccessNode, TestError, TestResult, TestUi, TestUiBuilder};
 use rouge_core::{
-    Div, EditAction, ImeEvent, Point, Rect, ScrollState, Scrollable, Styled, div, editable, scroll,
-    show, text, view,
+    Div, EditAction, ImeEvent, Point, Rect, Scrollable, Styled, div, editable, scroll,
+    scroll_handle, show, text, view,
 };
 use rouge_reactive::signal;
 use std::error::Error;
@@ -142,10 +142,10 @@ fn mounting_and_hiding_change_the_tree() -> TestResult {
 #[rouge_core::test]
 fn bounds_follow_layout_transforms_and_scrolling() -> TestResult {
     let shift = signal(0.0);
-    let state = signal(ScrollState::default());
+    let handle = scroll_handle();
     let mut ui = TestUiBuilder::default().size(100.0, 100.0).build(move || {
         scroll()
-            .scroll_state(state)
+            .scroll_handle(handle)
             .size_full()
             .child(div().h(40.0).translate_x(shift).child(tile("Moved")))
             .children((0..10).map(|index| tile(&format!("Tile {index}"))))
@@ -166,7 +166,7 @@ fn bounds_follow_layout_transforms_and_scrolling() -> TestResult {
     assert!(ui.perform(Role::Button, "Tile 3", Action::ScrollIntoView)?);
     ui.run(0.5);
     assert_eq!(bounds(&mut ui, "Tile 3")?, Rect::new(0.0, 60.0, 20.0, 40.0));
-    assert_eq!(state.get_untracked().offset, Point::new(0.0, 100.0));
+    assert_eq!(handle.offset(), Point::new(0.0, 100.0));
     Ok(())
 }
 

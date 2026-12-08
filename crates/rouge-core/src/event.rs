@@ -480,6 +480,8 @@ pub struct DragEvent {
     pub phase: DragPhase,
     pub position: Point,
     pub start: Point,
+    pub local_start: Point,
+    pub size: Size,
     pub delta: Point,
     pub translation: Point,
     pub velocity: Point,

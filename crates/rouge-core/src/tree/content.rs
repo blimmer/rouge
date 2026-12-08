@@ -6,8 +6,10 @@ use crate::style::Dirty;
 use crate::text::{TextLayout, TextStyle, TextSystem};
 use crate::theme::Fill;
 use crate::view::TextOp;
+use rouge_reactive::Signal;
 use rouge_render::{Color, ImageData, Point, Size};
 use rouge_theme::Role;
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -151,9 +153,11 @@ impl Tree {
         };
         let mut overflow = 0.0_f32;
         let mut marks = Vec::new();
+        let mut tracked = FxHashMap::default();
         for op in &mut ops {
             if let PaintOp::Text(shaped) = op {
                 shape_run(shaped, system);
+                tracked.extend(shaped.tracked());
                 overflow = overflow.max(shaped.overflow());
                 marks.extend(shaped.continuation_marks());
             }
@@ -163,14 +167,17 @@ impl Tree {
             shape_run(&mut shaped, system);
             PaintOp::Text(shaped)
         }));
-        if let Some(observer) = canvas.overflow.filter(|o| o.is_alive()) {
+        if let Some(observer) = canvas.overflow.filter(Signal::is_alive) {
             observer.set_if_changed(overflow);
         }
-        let tracks = ops
-            .iter()
-            .any(|op| matches!(op, PaintOp::Text(shaped) if shaped.run.track.is_some()));
+        for anchor in canvas.tracked.keys() {
+            if !tracked.contains_key(anchor) {
+                anchor.unbind(id);
+            }
+        }
+        canvas.tracked = tracked;
         canvas.ops = ops;
-        if tracks && !self.observers.contains(&id) {
+        if !canvas.tracked.is_empty() && !self.observers.contains(&id) {
             self.observers.push(id);
         }
         let Some(element) = self.elements.get_mut(id) else {
