@@ -203,7 +203,8 @@ impl TestSurface {
             match event {
                 SurfaceEvent::Configure(config) => self.config = Some(config),
                 SurfaceEvent::Detached => self.detached = true,
-                SurfaceEvent::Attached | SurfaceEvent::FrameRequest { .. } => {}
+                SurfaceEvent::Attached => self.painter = None,
+                SurfaceEvent::FrameRequest { .. } => {}
             }
             self.log.push(event);
         }
