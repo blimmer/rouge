@@ -5,7 +5,7 @@ use rouge_widgets::*;
 
 #[rouge_core::test]
 fn bundled_faces_and_lucide_paths_render() -> TestResult {
-    assert_eq!(bundled_fonts().count(), 8);
+    assert_eq!(bundled_fonts().count(), 12);
     let mut ui =
         component_test().build(|| div().child(Icon::new(IconName::Plus, Color::WHITE).size(48.0)));
     assert_eq!(ui.pixel(24, 24)?, [255; 4]);

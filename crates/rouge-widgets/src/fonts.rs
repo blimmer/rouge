@@ -43,11 +43,15 @@ impl Default for Fonts {
     }
 }
 
-const FACES: [&[u8]; 8] = [
+const FACES: [&[u8]; 12] = [
     include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
     include_bytes!("../assets/fonts/inter/Inter-Medium.ttf"),
     include_bytes!("../assets/fonts/inter/Inter-SemiBold.ttf"),
     include_bytes!("../assets/fonts/inter/Inter-Bold.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-Italic.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-MediumItalic.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-SemiBoldItalic.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-BoldItalic.ttf"),
     include_bytes!("../assets/fonts/lilex/Lilex-Regular.ttf"),
     include_bytes!("../assets/fonts/lilex/Lilex-Bold.ttf"),
     include_bytes!("../assets/fonts/lilex/Lilex-Italic.ttf"),
